@@ -651,12 +651,15 @@ func _run_smoke_test() -> void:
 	for i in 8:
 		await get_tree().physics_frame
 	assert(player.position.y > 0.1)
-	assert(player.left_leg.rotation.z < -0.45 and player.right_leg.rotation.z > 0.45)
-	assert(absf(player.left_leg.rotation.z + player.right_leg.rotation.z) < 0.04)
-	assert(player.left_knee.rotation.x < -0.25 and player.right_knee.rotation.x < -0.25)
+	assert(player.left_leg.rotation.x < -0.5 and player.right_leg.rotation.x > 0.5)
+	assert(absf(player.left_leg.rotation.x + player.right_leg.rotation.x) < 0.06)
+	assert(absf(player.left_leg.rotation.z) < 0.05 and absf(player.right_leg.rotation.z) < 0.05)
+	assert(player.left_knee.rotation.x < player.right_knee.rotation.x - 0.3)
+	assert(player.left_knee.rotation.x < -0.45 and player.right_knee.rotation.x > -0.3)
 	for i in 600:
 		await get_tree().physics_frame
 	assert(absf(player.left_leg.rotation.z) < 0.05 and absf(player.right_leg.rotation.z) < 0.05)
+	assert(absf(player.left_leg.rotation.x) < 0.68 and absf(player.right_leg.rotation.x) < 0.68)
 	assert(distance > 100.0)
 	assert(entities.size() > 0)
 	pause_run()
@@ -936,5 +939,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: cybernetic-character/start/input/splayed-jump/mirrored-slide-direction/generation/pause/ballistic-arc/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/recovery/restart")
+	print("SMOKE_TEST_PASS: cybernetic-character/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/recovery/restart")
 	get_tree().quit(0)

@@ -15,9 +15,9 @@ const HEAD_RADIUS := 0.35
 const BODY_SCALE := (RUNNER_HEIGHT - HEAD_RADIUS * 2.0) / (2.4 - HEAD_RADIUS)
 const HEAD_Y := RUNNER_HEIGHT - HEAD_RADIUS
 const HEAD_OFFSET := HEAD_Y - 2.06 * BODY_SCALE
-const JUMP_LEG_SPLAY := 0.62
-const JUMP_THIGH_ANGLE := -0.18
-const JUMP_KNEE_BEND := -0.42
+const JUMP_STRIDE_ANGLE := 0.72
+const JUMP_LEAD_KNEE_BEND := -0.12
+const JUMP_TRAIL_KNEE_BEND := -0.68
 
 var lane := 1
 var vertical_velocity := 0.0
@@ -457,12 +457,12 @@ func tick(delta: float, speed: float) -> void:
 	var mirror_slide := sliding and slide_direction > 0
 	var raise_left := sliding and mirror_slide
 	var raise_right := sliding and not mirror_slide
-	var left_thigh_target := JUMP_THIGH_ANGLE if airborne else (1.35 if raise_left else (0.55 if sliding else -swing * 0.72))
-	var right_thigh_target := JUMP_THIGH_ANGLE if airborne else (1.35 if raise_right else (0.55 if sliding else swing * 0.72))
-	var left_shin_target := JUMP_KNEE_BEND if airborne else (-1.65 if raise_left else (0.05 if sliding else (-0.08 - maxf(0.0, swing) * 0.72 if running else -0.08)))
-	var right_shin_target := JUMP_KNEE_BEND if airborne else (-1.65 if raise_right else (0.05 if sliding else (-0.08 - maxf(0.0, -swing) * 0.72 if running else -0.08)))
-	var left_hip_target := -JUMP_LEG_SPLAY if airborne else (-0.55 if raise_left else 0.0)
-	var right_hip_target := JUMP_LEG_SPLAY if airborne else (0.55 if raise_right else 0.0)
+	var left_thigh_target := -JUMP_STRIDE_ANGLE if airborne else (1.35 if raise_left else (0.55 if sliding else -swing * 0.72))
+	var right_thigh_target := JUMP_STRIDE_ANGLE if airborne else (1.35 if raise_right else (0.55 if sliding else swing * 0.72))
+	var left_shin_target := JUMP_TRAIL_KNEE_BEND if airborne else (-1.65 if raise_left else (0.05 if sliding else (-0.08 - maxf(0.0, swing) * 0.72 if running else -0.08)))
+	var right_shin_target := JUMP_LEAD_KNEE_BEND if airborne else (-1.65 if raise_right else (0.05 if sliding else (-0.08 - maxf(0.0, -swing) * 0.72 if running else -0.08)))
+	var left_hip_target := -0.55 if raise_left else 0.0
+	var right_hip_target := 0.55 if raise_right else 0.0
 	var left_arm_target := (-0.7 if mirror_slide else -0.5) if sliding else swing
 	var right_arm_target := (-0.5 if mirror_slide else -0.7) if sliding else -swing
 	var left_elbow_target := (-0.55 if mirror_slide else -0.45) if sliding else -0.3 - maxf(0.0, -swing) * 0.25
@@ -473,7 +473,7 @@ func tick(delta: float, speed: float) -> void:
 	right_arm.rotation.x = lerpf(right_arm.rotation.x, right_arm_target, pose_blend)
 	left_leg.rotation.x = lerpf(left_leg.rotation.x, left_thigh_target, pose_blend)
 	right_leg.rotation.x = lerpf(right_leg.rotation.x, right_thigh_target, pose_blend)
-	# Airborne legs open symmetrically; slide hip rolls retain their own pose.
+	# Airborne hips stay neutral while the thighs hold a fore-aft running stride.
 	left_leg.rotation.z = lerpf(left_leg.rotation.z, left_hip_target, pose_blend)
 	right_leg.rotation.z = lerpf(right_leg.rotation.z, right_hip_target, pose_blend)
 	left_knee.rotation.x = lerpf(left_knee.rotation.x, left_shin_target, pose_blend)
