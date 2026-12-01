@@ -56,13 +56,13 @@ Set `TEST_URL` to test a different deployed URL, or `CHROME_BIN` to use an insta
 
 ## Game systems
 
-- **Three-lane movement** with smooth lateral interpolation and an articulated low-poly runner.
+- **Three-lane movement** with smooth lateral interpolation and an articulated runner. The web edition uses an ivory-and-orange stick figure with rounded limbs and a spherical head.
 - **Three obstacle responses:** jump low data barriers, slide under overhead trace beams, and change lanes around full-height firewalls.
 - **Procedural pattern director** with a deliberately readable opening, nine pattern types, breather rows, and guaranteed safe responses. Speed rises from 18 to 34 m/s.
 - **Data shards** worth 100 points, particle bursts, synthesized sound effects, and chain notifications every ten shards.
 - **Score and progression:** distance earns 10 points per metre; best score and lifetime shard count are saved in `user://matrix_runner.cfg`.
 - **Complete flow:** animated menu, launch prompt, HUD, pause/resume, signal-lost summary, retry, and return to menu.
-- **Matrix-inspired world:** Japanese katakana and symbolic 3D glyph rain, recycled neon road sectors, wireframe architecture, fog, circuit seams, and scanlines.
+- **Matrix-inspired world:** dense Japanese katakana and symbolic 3D glyph rain (192 layered streams in the web edition), recycled neon road sectors, wireframe architecture, fog, circuit seams, and scanlines.
 - **Accessibility:** sound toggle, reduced-motion mode, keyboard focus styling, automatic pause on focus loss, and touch controls.
 
 ## Project map
