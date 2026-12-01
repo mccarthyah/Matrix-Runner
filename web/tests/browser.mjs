@@ -63,6 +63,8 @@ try {
   await waitForState('menu');
   const visual = (await snapshot()).visual;
   assert.equal(visual.runnerHead, 'SphereGeometry', 'runner has a volumetric spherical head');
+  assert.ok(Math.abs(visual.runnerHeight - 2.75 * 0.75) < 0.0001, 'runner is exactly 25% shorter');
+  assert.equal(visual.headRadius, 0.35, 'head radius stays unchanged');
   assert.ok(visual.rainStreams >= 160, 'dense multi-layer glyph rain is active');
   await page.screenshot({ path: `${output}menu.png` });
   assert.equal(await page.$eval('#menu-screen', (node) => node.classList.contains('is-hidden')), false);
@@ -84,6 +86,13 @@ try {
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.y === 0, { timeout: 15_000 });
   await page.keyboard.press('KeyS');
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideTime > 0);
+  await page.waitForFunction(() => {
+    const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
+    return pose.bodyTilt > 0.95 && pose.headTilt < -1.2 && pose.rightKnee < -1.2;
+  });
+  const slidePose = (await snapshot()).player;
+  assert.ok(slidePose.rightKnee < slidePose.leftKnee - 1, 'one knee folds up while the other leg extends');
+  assert.ok(slidePose.rightThigh > 0.7, 'raised thigh keeps the bent knee visible');
   await page.screenshot({ path: `${output}slide.png` });
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideTime === 0);
   await page.screenshot({ path: `${output}gameplay.png` });
