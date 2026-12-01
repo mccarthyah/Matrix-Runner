@@ -92,8 +92,20 @@ try {
   assert.equal((await snapshot()).player.lane, 1, 'keyboard lane return');
   await page.keyboard.press('Space');
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.y > 0.05);
+  await page.waitForFunction(() => {
+    const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
+    return pose.y > 0.2 && pose.leftHipRoll < -0.45 && pose.rightHipRoll > 0.45
+      && pose.leftKnee < -0.25 && pose.rightKnee < -0.25;
+  });
+  const jumpPose = (await snapshot()).player;
+  assert.ok(Math.abs(jumpPose.leftHipRoll + jumpPose.rightHipRoll) < 0.04, 'jump splays both legs symmetrically');
+  await page.screenshot({ path: `${output}splayed-jump.png` });
   await page.keyboard.press('KeyS'); // Fast fall from a jump.
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.y === 0, { timeout: 15_000 });
+  await page.waitForFunction(() => {
+    const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
+    return Math.abs(pose.leftHipRoll) < 0.05 && Math.abs(pose.rightHipRoll) < 0.05;
+  });
   await page.keyboard.press('KeyS');
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideTime > 0);
   await page.waitForFunction(() => {
@@ -550,7 +562,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/cybernetic-character/menu/input/jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/cybernetic-character/menu/input/splayed-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } finally {
   await browser.close();
