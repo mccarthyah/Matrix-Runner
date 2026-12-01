@@ -29,8 +29,8 @@ for (let attempt = 0; attempt < 60; attempt += 1) {
 }
 
 const browserArgs = process.env.CHROME_BIN
-  ? [...Chromium.args.filter((arg) => !arg.startsWith('--headless')), '--headless=new']
-  : Chromium.args;
+  ? [...Chromium.args.filter((arg) => !arg.startsWith('--headless')), '--headless=new', '--disable-dev-shm-usage']
+  : [...Chromium.args, '--disable-dev-shm-usage'];
 const browser = await puppeteer.launch({
   args: [...browserArgs, '--window-size=1280,720'],
   defaultViewport: { width: 1280, height: 720, deviceScaleFactor: 1 },

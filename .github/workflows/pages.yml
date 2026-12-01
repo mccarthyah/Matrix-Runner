@@ -44,7 +44,16 @@ jobs:
           npm run preview -- --port 4173 > /tmp/matrix-runner-preview.log 2>&1 &
           PREVIEW_PID=$!
           trap 'kill "$PREVIEW_PID" 2>/dev/null || true' EXIT
-          npm run test:browser
+          set -o pipefail
+          npm run test:browser 2>&1 | tee /tmp/matrix-browser-test.log
+          TEST_STATUS=${PIPESTATUS[0]}
+          if [[ "$TEST_STATUS" -ne 0 ]]; then
+            while IFS= read -r line; do
+              echo "::error title=WebGL browser test::${line//'%'/'%25'}"
+            done < <(tail -35 /tmp/matrix-browser-test.log)
+            cat /tmp/matrix-runner-preview.log
+            exit "$TEST_STATUS"
+          fi
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
         with:
