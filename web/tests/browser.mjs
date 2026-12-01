@@ -63,9 +63,15 @@ try {
   await page.waitForFunction(() => Boolean(window.__MATRIX_RUNNER__), { timeout: 60_000 });
   await waitForState('menu');
   const visual = (await snapshot()).visual;
-  assert.equal(visual.runnerHead, 'SphereGeometry', 'runner has a volumetric spherical head');
+  assert.equal(visual.runnerHead, 'SphereGeometry', 'runner retains the volumetric helmet shell');
   assert.ok(Math.abs(visual.runnerHeight - 2.75 * 0.75) < 0.0001, 'runner is exactly 25% shorter');
-  assert.equal(visual.headRadius, 0.35, 'head radius stays unchanged');
+  assert.equal(visual.headRadius, 0.35, 'helmet radius stays unchanged');
+  assert.equal(visual.character.torso, 'CylinderGeometry', 'runner has a shaped armor torso');
+  assert.ok(visual.character.armorPanels >= 18, 'runner has layered ceramic armor');
+  assert.equal(visual.character.visorVisible, true, 'wraparound visor is visible');
+  assert.equal(visual.character.powerSpineVisible, true, 'illuminated rear power spine is visible');
+  assert.equal(visual.character.armoredBoots, 2);
+  assert.equal(visual.character.gloves, 2);
   assert.ok(visual.rainStreams >= 160, 'dense multi-layer glyph rain is active');
   await page.screenshot({ path: `${output}menu.png` });
   assert.equal(await page.$eval('#menu-screen', (node) => node.classList.contains('is-hidden')), false);
@@ -536,7 +542,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/menu/input/jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/cybernetic-character/menu/input/jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } finally {
   await browser.close();

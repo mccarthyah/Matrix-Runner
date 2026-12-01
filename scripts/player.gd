@@ -1,5 +1,5 @@
 extends Node3D
-## Matching native/web stick figure with independent head, elbow and knee pivots.
+## Matching native/web cybernetic runner with independent head, elbow and knee pivots.
 
 signal landed
 signal jumped
@@ -26,6 +26,9 @@ var invulnerable := false
 
 var visual: Node3D
 var torso: MeshInstance3D
+var backpack: MeshInstance3D
+var visor: MeshInstance3D
+var armor_panels: Array[MeshInstance3D] = []
 var head_pivot: Node3D
 var head: MeshInstance3D
 var left_arm: Node3D
@@ -45,6 +48,7 @@ var trail: GPUParticles3D
 var recovery_glyphs: Array[Dictionary] = []
 var recovery_time := 0.0
 var mat_body: StandardMaterial3D
+var mat_suit: StandardMaterial3D
 var mat_accent: StandardMaterial3D
 var mat_visor: StandardMaterial3D
 
@@ -54,42 +58,76 @@ func _ready() -> void:
 	position = Vector3(0, 0, 4.0)
 
 func _build_materials() -> void:
-	# Warm ivory/orange separates the analog runner from the green simulation.
+	# Ivory ceramic armor, a graphite pressure suit, and orange power conduits.
 	mat_body = StandardMaterial3D.new()
-	mat_body.albedo_color = Color("ffead2")
+	mat_body.albedo_color = Color("e9eee8")
 	mat_body.emission_enabled = true
-	mat_body.emission = Color("6b2812")
-	mat_body.emission_energy_multiplier = 0.3
-	mat_body.metallic = 0.06
-	mat_body.roughness = 0.48
+	mat_body.emission = Color("302d25")
+	mat_body.emission_energy_multiplier = 0.18
+	mat_body.metallic = 0.22
+	mat_body.roughness = 0.34
+	mat_suit = StandardMaterial3D.new()
+	mat_suit.albedo_color = Color("111b1c")
+	mat_suit.emission_enabled = true
+	mat_suit.emission = Color("03110f")
+	mat_suit.emission_energy_multiplier = 0.18
+	mat_suit.metallic = 0.16
+	mat_suit.roughness = 0.72
 	mat_accent = StandardMaterial3D.new()
-	mat_accent.albedo_color = Color("ff5b28")
+	mat_accent.albedo_color = Color("ff682e")
 	mat_accent.emission_enabled = true
-	mat_accent.emission = Color("a82308")
-	mat_accent.emission_energy_multiplier = 0.7
-	mat_accent.metallic = 0.12
-	mat_accent.roughness = 0.4
+	mat_accent.emission = Color("c9370d")
+	mat_accent.emission_energy_multiplier = 1.15
+	mat_accent.metallic = 0.28
+	mat_accent.roughness = 0.3
 	mat_visor = StandardMaterial3D.new()
-	mat_visor.albedo_color = Color("160e13")
-	mat_visor.roughness = 0.24
+	mat_visor.albedo_color = Color("061416")
+	mat_visor.emission_enabled = true
+	mat_visor.emission = Color("063b35")
+	mat_visor.emission_energy_multiplier = 0.62
+	mat_visor.metallic = 0.85
+	mat_visor.roughness = 0.12
 
 func _build_runner() -> void:
 	visual = Node3D.new()
 	add_child(visual)
-	torso = _capsule(visual, Vector3(0, _body_y(1.57), 0), 0.13, 0.68 * BODY_SCALE + 0.26, mat_body)
-	_capsule(visual, Vector3(0, _body_y(1.59), 0.127), 0.026, 0.42 * BODY_SCALE + 0.052, mat_accent)
-	_sphere(visual, Vector3(0, _body_y(1.06), 0), Vector3(0.18, 0.13, 0.14), mat_accent)
-	_sphere(visual, Vector3(0, _body_y(2.06), 0), Vector3.ONE * 0.09, mat_accent)
+	torso = _armor_cylinder(visual, Vector3(0, _body_y(1.56), 0), 0.29, 0.2, 0.68 * BODY_SCALE, mat_body, 0.66)
+	torso.name = "LayeredCeramicTorso"
+	_armor(_box(visual, Vector3(0, _body_y(1.6), -0.16), Vector3(0.39, 0.4 * BODY_SCALE, 0.065), mat_body))
+	backpack = _box(visual, Vector3(0, _body_y(1.57), 0.165), Vector3(0.3, 0.44 * BODY_SCALE, 0.105), mat_suit)
+	backpack.name = "IlluminatedPowerSpine"
+	_armor(_box(visual, Vector3(0, _body_y(1.57), 0.224), Vector3(0.18, 0.32 * BODY_SCALE, 0.025), mat_visor))
+	for x in [-0.105, 0.105]:
+		_box(visual, Vector3(x, _body_y(1.57), 0.247), Vector3(0.026, 0.3 * BODY_SCALE, 0.018), mat_accent)
+	_box(visual, Vector3(0, _body_y(1.25), 0.02), Vector3(0.38, 0.055, 0.26), mat_accent)
+	_sphere(visual, Vector3(0, _body_y(1.06), 0), Vector3(0.23, 0.15, 0.17), mat_suit)
+	_armor(_sphere(visual, Vector3(0, _body_y(1.08), 0.11), Vector3(0.19, 0.12, 0.08), mat_body))
+	_armor_cylinder(visual, Vector3(0, _body_y(2.01), 0), 0.105, 0.115, 0.16, mat_suit, 1.0)
 
-	# The head keeps its original volume while the complete figure is 25% shorter.
+	# The original head volume is retained as a closed, human-sized helmet.
 	head_pivot = Node3D.new()
 	head_pivot.position = Vector3(0, _body_y(2.06), 0)
 	visual.add_child(head_pivot)
 	head = _sphere(head_pivot, Vector3(0, HEAD_OFFSET, 0), Vector3.ONE * HEAD_RADIUS, mat_body)
-	head.name = "RoundStickmanHead"
-	for x in [-0.115, 0.115]:
-		_sphere(head_pivot, Vector3(x, HEAD_OFFSET + 0.03, -0.323), Vector3(0.042, 0.052, 0.025), mat_visor)
-	_sphere(head_pivot, Vector3(0, HEAD_OFFSET, 0.342), Vector3(0.058, 0.058, 0.018), mat_accent)
+	head.name = "CyberneticHelmet"
+	visor = _sphere(head_pivot, Vector3(0, HEAD_OFFSET + 0.035, -0.294), Vector3(0.295, 0.14, 0.105), mat_visor)
+	visor.name = "WraparoundDarkVisor"
+	for x in [-0.326, 0.326]:
+		_sphere(head_pivot, Vector3(x, HEAD_OFFSET + 0.01, 0), Vector3(0.045, 0.115, 0.13), mat_suit)
+		_sphere(head_pivot, Vector3(x * 1.015, HEAD_OFFSET + 0.01, 0.015), Vector3(0.018, 0.055, 0.055), mat_accent)
+	_box(head_pivot, Vector3(0, HEAD_OFFSET + 0.02, 0.327), Vector3(0.22, 0.15, 0.035), mat_suit)
+	_box(head_pivot, Vector3(0, HEAD_OFFSET + 0.025, 0.35), Vector3(0.04, 0.09, 0.018), mat_accent)
+	var helmet_band := TorusMesh.new()
+	helmet_band.inner_radius = 0.297
+	helmet_band.outer_radius = 0.333
+	helmet_band.rings = 32
+	helmet_band.ring_segments = 8
+	var band_instance := MeshInstance3D.new()
+	band_instance.mesh = helmet_band
+	band_instance.material_override = mat_suit
+	band_instance.rotation.x = PI * 0.5
+	band_instance.position = Vector3(0, HEAD_OFFSET - 0.13, 0)
+	head_pivot.add_child(band_instance)
 
 	var left_arm_parts := _limb(Vector3(-0.32, _body_y(1.94), 0), false)
 	left_arm = left_arm_parts.pivot
@@ -175,21 +213,35 @@ func _limb(pivot_pos: Vector3, leg: bool) -> Dictionary:
 	visual.add_child(pivot)
 	var upper_length := (0.43 if leg else 0.35) * BODY_SCALE
 	var lower_length := (0.43 if leg else 0.34) * BODY_SCALE
-	var radius := 0.087 if leg else 0.073
-	_capsule(pivot, Vector3(0, -upper_length * 0.5, 0), radius, upper_length, mat_body)
-	_sphere(pivot, Vector3.ZERO, Vector3.ONE * radius * 1.32, mat_accent)
+	var radius := 0.09 if leg else 0.076
+	_capsule(pivot, Vector3(0, -upper_length * 0.5, 0), radius, upper_length, mat_suit)
+	_armor_cylinder(pivot, Vector3(0, -upper_length * 0.43, 0), radius * 1.34, radius * 1.08, upper_length * 0.64, mat_body, 0.88)
+	_box(pivot, Vector3(0, -upper_length * 0.43, radius * 0.93), Vector3(radius * 0.42, upper_length * 0.38, 0.025), mat_accent)
+	_sphere(pivot, Vector3.ZERO, Vector3.ONE * radius * 1.4, mat_suit)
+	var shoulder_radii := Vector3(radius * 1.3, radius * 0.95, radius * 1.15) if leg else Vector3(radius * 1.72, radius * 1.12, radius * 1.45)
+	_armor(_sphere(pivot, Vector3(0, -0.025, 0), shoulder_radii, mat_body))
 
 	var lower_pivot := Node3D.new()
 	lower_pivot.position.y = -upper_length
 	lower_pivot.rotation.x = -0.08 if leg else -0.3
 	pivot.add_child(lower_pivot)
-	_sphere(lower_pivot, Vector3.ZERO, Vector3.ONE * radius * 1.15, mat_accent)
-	_capsule(lower_pivot, Vector3(0, -lower_length * 0.5, 0), radius * 0.88, lower_length, mat_body)
+	_sphere(lower_pivot, Vector3.ZERO, Vector3.ONE * radius * 1.18, mat_suit)
+	_armor(_sphere(lower_pivot, Vector3(0, -0.018, -radius * 0.72), Vector3(radius * 1.18, radius * 0.88, radius * 0.62), mat_body))
+	_capsule(lower_pivot, Vector3(0, -lower_length * 0.5, 0), radius * 0.9, lower_length, mat_suit)
+	_armor_cylinder(lower_pivot, Vector3(0, -lower_length * 0.5, 0), radius * 1.13, radius * 0.88, lower_length * 0.68, mat_body, 0.86)
+	_box(lower_pivot, Vector3(0, -lower_length * 0.48, radius * 0.83), Vector3(radius * 0.36, lower_length * 0.38, 0.022), mat_accent)
 	if leg:
-		var foot := _capsule(lower_pivot, Vector3(0, -lower_length - 0.025, -0.1), 0.09, 0.33, mat_accent)
+		var foot := _capsule(lower_pivot, Vector3(0, -lower_length - 0.025, -0.1), 0.105, 0.39, mat_suit)
 		foot.rotation.x = PI * 0.5
+		foot.name = "ArmoredRunningBoot"
+		_box(lower_pivot, Vector3(0, -lower_length - 0.09, -0.11), Vector3(0.19, 0.035, 0.32), mat_accent)
+		_armor(_box(lower_pivot, Vector3(0, -lower_length + 0.005, 0.025), Vector3(0.17, 0.12, 0.16), mat_body))
+		pivot.set_meta("boot", foot)
 	else:
-		_sphere(lower_pivot, Vector3(0, -lower_length, 0), Vector3.ONE * 0.088, mat_accent)
+		var glove := _sphere(lower_pivot, Vector3(0, -lower_length - 0.012, 0), Vector3(0.095, 0.115, 0.088), mat_suit)
+		glove.name = "GraphiteGlove"
+		_armor_cylinder(lower_pivot, Vector3(0, -lower_length + 0.045, 0), 0.094, 0.086, 0.065, mat_accent, 1.0)
+		pivot.set_meta("glove", glove)
 	return {"pivot": pivot, "lower": lower_pivot}
 
 func _build_trail() -> void:
@@ -276,6 +328,34 @@ func update_powerup_effects(delta: float, magnet_active: bool, boost_active: boo
 	powerup_ring.scale = Vector3.ONE if reduced_motion else Vector3.ONE * (1.0 + sin(powerup_time * (12.0 if boost_active else 6.0)) * 0.09)
 	if not reduced_motion:
 		powerup_ring.rotation.y += delta * (3.2 if boost_active else 1.4)
+
+func _armor(mesh_instance: MeshInstance3D) -> MeshInstance3D:
+	armor_panels.append(mesh_instance)
+	return mesh_instance
+
+func _armor_cylinder(parent: Node3D, pos: Vector3, top_radius: float, bottom_radius: float, height: float, material: Material, depth_scale: float = 0.85) -> MeshInstance3D:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = top_radius
+	mesh.bottom_radius = bottom_radius
+	mesh.height = height
+	mesh.radial_segments = 8
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.material_override = material
+	instance.position = pos
+	instance.scale.z = depth_scale
+	parent.add_child(instance)
+	return _armor(instance)
+
+func _box(parent: Node3D, pos: Vector3, size: Vector3, material: Material) -> MeshInstance3D:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.material_override = material
+	instance.position = pos
+	parent.add_child(instance)
+	return instance
 
 func _sphere(parent: Node3D, pos: Vector3, radii: Vector3, material: Material) -> MeshInstance3D:
 	var mesh := SphereMesh.new()
@@ -397,8 +477,10 @@ func tick(delta: float, speed: float) -> void:
 	# The head tucks forward relative to the reclined torso, not head-first.
 	head_pivot.rotation.x = lerpf(head_pivot.rotation.x, -1.4 if sliding else 0.0, pose_blend)
 	visual.rotation.x = lerpf(visual.rotation.x, 1.0 if sliding else (0.10 if enabled else 0.0), pose_blend)
-	visual.rotation.y = lerpf(visual.rotation.y, float(slide_direction) if sliding else 0.0, pose_blend)
-	visual.position.y = lerpf(visual.position.y, 0.16 if sliding else 0.0, 1.0 - exp(-delta * 18.0))
+	var target_yaw := float(slide_direction) if sliding else (sin(run_time) * 0.035 if running else 0.0)
+	visual.rotation.y = lerpf(visual.rotation.y, target_yaw, pose_blend)
+	var target_y := 0.16 if sliding else (absf(sin(run_time)) * 0.035 if running else 0.0)
+	visual.position.y = lerpf(visual.position.y, target_y, 1.0 - exp(-delta * 18.0))
 	if not enabled:
 		visual.position.y = sin(run_time * 0.35) * 0.025
 	visual.rotation.z = lerpf(visual.rotation.z, (LANE_X[lane] - position.x) * -0.07, 1.0 - exp(-delta * 10.0))

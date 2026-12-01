@@ -631,6 +631,11 @@ func _run_smoke_test() -> void:
 	assert(state == State.RUNNING)
 	assert(player.enabled)
 	assert(player.head.mesh is SphereMesh)
+	assert(player.torso.mesh is CylinderMesh)
+	assert(player.visor.visible and player.backpack.visible)
+	assert(player.armor_panels.size() >= 18)
+	assert(player.left_arm.has_meta("glove") and player.right_arm.has_meta("glove"))
+	assert(player.left_leg.has_meta("boot") and player.right_leg.has_meta("boot"))
 	assert(is_equal_approx(player.RUNNER_HEIGHT, 2.75 * 0.75))
 	assert(is_equal_approx(player.HEAD_RADIUS, 0.35))
 	assert(world.glyph_streams.size() == 192)
@@ -924,5 +929,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: start/input/jump/mirrored-slide-direction/generation/pause/ballistic-arc/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/recovery/restart")
+	print("SMOKE_TEST_PASS: cybernetic-character/start/input/jump/mirrored-slide-direction/generation/pause/ballistic-arc/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/recovery/restart")
 	get_tree().quit(0)
