@@ -46,6 +46,12 @@ The first obstacle collision while stable causes a **CONNECTION UNSTABLE** state
 
 After exactly 10 seconds of active gameplay, the tremor and pulse stop, the glyphs disappear, the stable signal treatment returns, and the allowance recharges. Pausing freezes recovery and the glyph stream; restarting or returning to the menu clears them. Reduced-motion mode keeps a steady low-intensity warning and static glyphs but disables camera shake and glyph movement.
 
+## Fatal shatter and results
+
+A fatal collision enters a distinct **dying** state instead of immediately opening the results panel. The intact runner is replaced by **96 small tetrahedral/box fragments** sampled from the actual posed armor meshes in the WebGL and Godot editions respectively. Ivory, graphite, visor, and orange materials are retained. Pieces burst outward, spin, fall under light gravity, and bounce softly on the causeway.
+
+The sequence lasts **1.4 seconds** at full motion. World travel, entity animation, particles, and fragment physics ease from normal speed to **18% speed** over the first 0.22 seconds, while score distance, spawning, collection, collisions, and recovery timers stop at impact. Power-ups and recovery glyphs clear immediately; best-score progress is saved at impact. Only after the shatter does the results panel appear. Quick restart and menu return clear all fragments and restore the intact runner. Reduced motion shortens the sequence to **0.75 seconds**, bottoms out at 45% speed, and reduces fragment velocity and spin to 35%.
+
 ## Scoring and difficulty
 
 - Distance: **10 points / metre**.

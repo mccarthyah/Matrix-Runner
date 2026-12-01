@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import {
   BASE_SPEED, MAX_SPEED, BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS,
   BARRIER_ARC_REFERENCE_SPEED, BOOST_DURATION, BOOST_MULTIPLIER,
+  DEATH_DURATION, DEATH_SLOW_SCALE, REDUCED_DEATH_DURATION,
   JUMP_APEX_TIME, MAGNET_DURATION, MAGNET_PULL, MAGNET_RANGE,
   PLAYER_COLLECTION_HEIGHT, POWERUP_ROW_INTERVAL, POWERUP_Z_OFFSET,
-  STUMBLE_DURATION, EntityKind, clampLane, collidesWith, createPattern,
+  STUMBLE_DURATION, EntityKind, clampLane, collidesWith, createPattern, deathTimeScale,
   isObstacleKind, isPowerupKind, jumpHeightAt, powerupDuration, powerupForRow,
   resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
   shardsClearSolids, speedForDistance,
@@ -56,6 +57,16 @@ test('one unstable-connection window is allowed, a second hit loses, and recover
   assert.deepEqual(resolveObstacleHit(9.99), { gameOver: true, stumbleTime: 0 });
   assert.deepEqual(resolveObstacleHit(0.01), { gameOver: true, stumbleTime: 0 });
   assert.deepEqual(resolveObstacleHit(-0.01), { gameOver: false, stumbleTime: 10 });
+});
+
+test('fatal shatter eases into slow motion and offers a softer reduced-motion sequence', () => {
+  assert.equal(deathTimeScale(0), 1);
+  assert.equal(deathTimeScale(-1), 1);
+  assert.ok(deathTimeScale(0.11) < 1 && deathTimeScale(0.11) > DEATH_SLOW_SCALE);
+  assert.equal(deathTimeScale(0.22), DEATH_SLOW_SCALE);
+  assert.equal(deathTimeScale(DEATH_DURATION), DEATH_SLOW_SCALE);
+  assert.equal(deathTimeScale(REDUCED_DEATH_DURATION, true), 0.45);
+  assert.ok(REDUCED_DEATH_DURATION < DEATH_DURATION);
 });
 
 test('all nine procedural patterns always have a solution', () => {

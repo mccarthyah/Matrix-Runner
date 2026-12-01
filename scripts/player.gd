@@ -50,6 +50,11 @@ var powerup_time := 0.0
 var trail: GPUParticles3D
 var recovery_glyphs: Array[Dictionary] = []
 var recovery_time := 0.0
+var shatter_root: Node3D
+var shatter_mesh: BoxMesh
+var shatter_pieces: Array[Dictionary] = []
+var shatter_active := false
+var shatter_time := 0.0
 var mat_body: StandardMaterial3D
 var mat_suit: StandardMaterial3D
 var mat_accent: StandardMaterial3D
@@ -58,6 +63,14 @@ var mat_visor: StandardMaterial3D
 func _ready() -> void:
 	_build_materials()
 	_build_runner()
+	shatter_root = Node3D.new()
+	shatter_root.name = "ShatteredRunnerArmor"
+	add_child(shatter_root)
+	shatter_root.top_level = true
+	shatter_root.global_transform = Transform3D.IDENTITY
+	shatter_root.visible = false
+	shatter_mesh = BoxMesh.new()
+	shatter_mesh.size = Vector3.ONE
 	position = Vector3(0, 0, 4.0)
 
 func _build_materials() -> void:
@@ -387,7 +400,88 @@ func _capsule(parent: Node3D, pos: Vector3, radius: float, height: float, materi
 	parent.add_child(instance)
 	return instance
 
+func clear_shatter() -> void:
+	for data in shatter_pieces:
+		var node: Node3D = data.node
+		if is_instance_valid(node):
+			shatter_root.remove_child(node)
+			node.queue_free()
+	shatter_pieces.clear()
+	shatter_active = false
+	shatter_time = 0.0
+	shatter_root.visible = false
+
+func shatter(reduced_motion: bool = false) -> void:
+	clear_shatter()
+	var sources: Array[MeshInstance3D] = []
+	for node in visual.find_children("*", "MeshInstance3D", true, false):
+		if node is MeshInstance3D:
+			sources.append(node)
+	# Weight the broad helmet and torso so every body region contributes fragments.
+	var weighted_sources: Array[MeshInstance3D] = sources.duplicate()
+	for i in 10:
+		weighted_sources.append(head)
+	for i in 8:
+		weighted_sources.append(torso)
+	weighted_sources.append(visor)
+	weighted_sources.append(backpack)
+	var center := to_global(Vector3(0, RUNNER_HEIGHT * 0.48, 0))
+	var motion_scale := 0.35 if reduced_motion else 1.0
+	for i in 96:
+		var source: MeshInstance3D = weighted_sources[i % weighted_sources.size()]
+		var bounds := source.get_aabb()
+		var local_point := Vector3(
+			randf_range(bounds.position.x, bounds.end.x),
+			randf_range(bounds.position.y, bounds.end.y),
+			randf_range(bounds.position.z, bounds.end.z)
+		)
+		var world_point := source.to_global(local_point)
+		var piece := MeshInstance3D.new()
+		piece.mesh = shatter_mesh
+		piece.material_override = source.material_override if source.material_override != null else mat_body
+		var size := randf_range(0.04, 0.1)
+		piece.scale = Vector3(size * randf_range(0.65, 1.65), size * randf_range(0.8, 1.8), size * randf_range(0.65, 1.65))
+		piece.rotation = Vector3(randf_range(-PI, PI), randf_range(-PI, PI), randf_range(-PI, PI))
+		shatter_root.add_child(piece)
+		piece.position = world_point
+		var direction := (world_point - center).normalized()
+		if direction.length_squared() < 0.0001:
+			direction = Vector3(randf_range(-0.5, 0.5), 0.3, 0.5).normalized()
+		var velocity := (direction * randf_range(1.2, 3.6) + Vector3(randf_range(-0.55, 0.55), randf_range(1.3, 3.4), randf_range(0.4, 2.2))) * motion_scale
+		var spin := Vector3(randf_range(-5.0, 5.0), randf_range(-5.0, 5.0), randf_range(-5.0, 5.0)) * motion_scale
+		shatter_pieces.append({"node": piece, "velocity": velocity, "spin": spin})
+	visual.hide()
+	shadow.hide()
+	ring.hide()
+	powerup_ring.hide()
+	trail.emitting = false
+	shatter_root.visible = true
+	shatter_active = true
+
+func tick_shatter(delta: float) -> void:
+	if not shatter_active:
+		return
+	shatter_time += delta
+	for data in shatter_pieces:
+		var node: Node3D = data.node
+		var velocity: Vector3 = data.velocity
+		var spin: Vector3 = data.spin
+		velocity.y -= 7.5 * delta
+		node.position += velocity * delta
+		node.rotation += spin * delta
+		if node.position.y < 0.035:
+			node.position.y = 0.035
+			if velocity.y < 0.0:
+				velocity.y *= -0.28
+			velocity.x *= 0.78
+			velocity.z *= 0.78
+		data.velocity = velocity
+
 func reset() -> void:
+	clear_shatter()
+	visual.show()
+	shadow.show()
+	ring.show()
 	lane = 1
 	position = Vector3(0, 0, 4.0)
 	vertical_velocity = 0.0

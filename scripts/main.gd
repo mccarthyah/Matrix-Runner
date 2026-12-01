@@ -16,6 +16,9 @@ const STUMBLE_DURATION := 10.0
 const MAGNET_DURATION := 8.0
 const BOOST_DURATION := 6.0
 const BOOST_MULTIPLIER := 1.35
+const DEATH_DURATION := 1.4
+const REDUCED_DEATH_DURATION := 0.75
+const DEATH_SLOW_SCALE := 0.18
 const MAGNET_RANGE := 14.0
 const MAGNET_PULL := 12.0
 const POWERUP_ROW_INTERVAL := 5
@@ -25,7 +28,7 @@ const PLAYER_COLLECTION_HEIGHT := 1.1
 const BARRIER_ARC_TIME_OFFSETS := [0.2, 0.1, 0.0, -0.1, -0.2]
 const BARRIER_ARC_REFERENCE_SPEED := 24.0
 
-enum State { MENU, RUNNING, PAUSED, GAME_OVER }
+enum State { MENU, RUNNING, DYING, PAUSED, GAME_OVER }
 
 var state := State.MENU
 var world: Node3D
@@ -52,6 +55,9 @@ var shake_time := 0.0
 var stumble_time := 0.0
 var magnet_time := 0.0
 var boost_time := 0.0
+var death_time := 0.0
+var death_scale := 1.0
+var death_old_best := 0
 var smashed_obstacles := 0
 var menu_time := 0.0
 var swipe_start := Vector2.ZERO
@@ -139,6 +145,8 @@ func start_run() -> void:
 	magnet_time = 0.0
 	boost_time = 0.0
 	smashed_obstacles = 0
+	death_time = 0.0
+	death_scale = 1.0
 	next_row_at = 24.0
 	row_index = 0
 	state = State.RUNNING
@@ -177,6 +185,8 @@ func return_to_menu() -> void:
 	magnet_time = 0.0
 	boost_time = 0.0
 	smashed_obstacles = 0
+	death_time = 0.0
+	death_scale = 1.0
 	player.reset()
 	hud.show_menu(best_score)
 	audio.play("click")
@@ -184,9 +194,14 @@ func return_to_menu() -> void:
 func end_run() -> void:
 	if state != State.RUNNING:
 		return
-	state = State.GAME_OVER
+	state = State.DYING
+	death_time = 0.0
+	death_scale = 1.0
+	death_old_best = best_score
 	player.enabled = false
 	player.trail.emitting = false
+	player.shatter(reduced_motion)
+	player.update_recovery_glyphs(0.0, false, true)
 	stumble_time = 0.0
 	magnet_time = 0.0
 	boost_time = 0.0
@@ -194,10 +209,26 @@ func end_run() -> void:
 	shake_time = 0.0 if reduced_motion else 0.45
 	hud.impact()
 	audio.play("hit")
-	var old_best := best_score
 	best_score = maxi(best_score, score)
 	_save()
-	hud.show_results(score, int(distance), shards, best_score, score > old_best and score > 0)
+	hud.game_over.visible = false
+	hud.touch_controls.visible = false
+	hud.toast_time = 0.0
+	hud.toast.text = ""
+	hud.countdown_time = 0.0
+	hud.countdown_label.text = ""
+	hud.update_stats(score, int(distance), shards, speed, 0.0, 0.0, 0.0)
+
+func _death_slow_scale(elapsed_time: float) -> float:
+	var ramp := 0.12 if reduced_motion else 0.22
+	var target := 0.45 if reduced_motion else DEATH_SLOW_SCALE
+	return lerpf(1.0, target, clampf(elapsed_time / ramp, 0.0, 1.0))
+
+func _finish_run() -> void:
+	if state != State.DYING:
+		return
+	state = State.GAME_OVER
+	hud.show_results(score, int(distance), shards, best_score, score > death_old_best and score > 0)
 
 func _handle_obstacle_hit() -> void:
 	if stumble_time > 0.0:
@@ -232,6 +263,8 @@ func _physics_process(delta: float) -> void:
 			player.update_powerup_effects(delta, magnet_time > 0.0, boost_time > 0.0, reduced_motion)
 			_update_camera(delta)
 			_update_entities(travel, delta)
+			if state != State.RUNNING:
+				return
 			player.update_recovery_glyphs(delta, stumble_time > 0.0, reduced_motion)
 			if distance >= next_row_at:
 				_spawn_pattern()
@@ -239,9 +272,23 @@ func _physics_process(delta: float) -> void:
 				var spacing := lerpf(24.0, 17.0, progression)
 				next_row_at = distance + spacing
 			hud.update_stats(score, int(distance), shards, speed, stumble_time, magnet_time, boost_time)
+		State.DYING:
+			death_time += delta
+			death_scale = _death_slow_scale(death_time)
+			var slowed_delta := delta * death_scale
+			var travel := speed * slowed_delta
+			world.advance(travel, slowed_delta)
+			for entity in entities:
+				if is_instance_valid(entity):
+					entity.advance(travel, slowed_delta)
+			player.tick_shatter(slowed_delta)
+			_update_camera(delta)
+			var duration := REDUCED_DEATH_DURATION if reduced_motion else DEATH_DURATION
+			if death_time >= duration:
+				_finish_run()
 		State.GAME_OVER:
-			world.advance(0.0, delta)
-			player.tick(delta, 0.0)
+			world.advance(0.0, delta * death_scale)
+			player.tick_shatter(delta * death_scale)
 			_update_camera(delta)
 		State.PAUSED:
 			pass
@@ -895,15 +942,34 @@ func _run_smoke_test() -> void:
 		await get_tree().physics_frame
 	assert(is_equal_approx(stumble_time, paused_stumble))
 	resume_run()
-	# A different obstacle during the same ten-second window ends the run.
+	# A different obstacle shatters the runner in slow motion before showing results.
 	_clear_entities()
 	_spawn_entity(EntityScript.Kind.WALL, 1, PLAYER_Z)
 	await get_tree().physics_frame
 	await get_tree().physics_frame
+	assert(state == State.DYING)
+	assert(player.shatter_active and player.shatter_pieces.size() == 96)
+	assert(not player.visual.visible and player.shatter_root.visible)
+	assert(not hud.game_over.visible)
+	assert(magnet_time == 0.0 and boost_time == 0.0)
+	assert(player.visible_recovery_glyph_count() == 0)
+	var frozen_distance := distance
+	var first_fragment_position: Vector3 = player.shatter_pieces[0].node.position
+	for i in 30:
+		await get_tree().physics_frame
+	assert(state == State.DYING)
+	assert(death_scale <= DEATH_SLOW_SCALE + 0.001)
+	assert(is_equal_approx(distance, frozen_distance))
+	assert(player.shatter_pieces[0].node.position.distance_to(first_fragment_position) > 0.01)
+	assert(not hud.game_over.visible)
+	for i in 70:
+		await get_tree().physics_frame
 	assert(state == State.GAME_OVER)
+	assert(hud.game_over.visible)
 	start_run()
 	assert(score == 0 and shards == 0 and state == State.RUNNING)
 	assert(stumble_time == 0.0)
+	assert(not player.shatter_active and player.shatter_pieces.is_empty() and player.visual.visible)
 	# After recovery, a new hit grants a fresh instability window rather than ending the run.
 	_clear_entities()
 	player.position = Vector3(0, 0, PLAYER_Z)
@@ -939,5 +1005,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: cybernetic-character/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/recovery/restart")
+	print("SMOKE_TEST_PASS: cybernetic-character/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
 	get_tree().quit(0)

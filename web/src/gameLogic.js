@@ -14,7 +14,19 @@ export const POWERUP_Z_OFFSET = -10;
 export const SHARD_HEIGHT = 1.15;
 export const JUMP_VELOCITY = 11.5;
 export const GRAVITY = 30;
+export const DEATH_DURATION = 1.4;
+export const REDUCED_DEATH_DURATION = 0.75;
+export const DEATH_SLOW_SCALE = 0.18;
 export const JUMP_APEX_TIME = JUMP_VELOCITY / GRAVITY;
+
+export function deathTimeScale(elapsed, reducedMotion = false) {
+  const ramp = reducedMotion ? 0.12 : 0.22;
+  const target = reducedMotion ? 0.45 : DEATH_SLOW_SCALE;
+  const progress = Math.min(1, Math.max(0, elapsed) / ramp);
+  if (progress === 0) return 1;
+  if (progress === 1) return target;
+  return 1 + (target - 1) * progress;
+}
 export const PLAYER_COLLECTION_HEIGHT = 1.1;
 export const BARRIER_ARC_TIME_OFFSETS = Object.freeze([0.2, 0.1, 0, -0.1, -0.2]);
 export const BARRIER_ARC_REFERENCE_SPEED = 24;

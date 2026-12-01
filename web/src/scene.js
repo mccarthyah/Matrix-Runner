@@ -10,6 +10,7 @@ const PALE = 0xc6ffdd;
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 const UNIT_SPHERE = new THREE.SphereGeometry(1, 18, 14);
 const RAIN_PLANE = new THREE.PlaneGeometry(1, 1);
+const SHATTER_GEOMETRY = new THREE.TetrahedronGeometry(1, 0);
 const GLYPHS = '01アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワンΞΣΦΨΩ';
 const RUNNER_HEIGHT = 2.75 * 0.75;
 const HEAD_RADIUS = 0.35;
@@ -257,6 +258,13 @@ export class Runner {
     this.visorMat = material(0x061416, 0x063b35, 0.62, 0.12);
     this.visorMat.metalness = 0.85;
     this.armorPanels = [];
+    this.shatterRoot = new THREE.Group();
+    this.shatterRoot.name = 'Shattered runner armor';
+    this.shatterRoot.visible = false;
+    scene.add(this.shatterRoot);
+    this.shatterPieces = [];
+    this.shatterActive = false;
+    this.shatterTime = 0;
     this.build();
   }
 
@@ -392,7 +400,88 @@ export class Runner {
     return pivot;
   }
 
+  clearShatter() {
+    for (const piece of this.shatterPieces) this.shatterRoot.remove(piece.mesh);
+    this.shatterPieces = [];
+    this.shatterActive = false;
+    this.shatterTime = 0;
+    this.shatterRoot.visible = false;
+  }
+
+  shatter(reducedMotion = false) {
+    this.clearShatter();
+    this.group.updateMatrixWorld(true);
+    const sources = [];
+    this.visual.traverse((node) => { if (node.isMesh) sources.push(node); });
+    // Weight the broad helmet and torso so every body region contributes fragments.
+    const weightedSources = [...sources];
+    for (let i = 0; i < 10; i += 1) weightedSources.push(this.head);
+    for (let i = 0; i < 8; i += 1) weightedSources.push(this.torso);
+    weightedSources.push(this.visor, this.backpack);
+    const center = this.group.position.clone().add(new THREE.Vector3(0, this.height * 0.48, 0));
+    const motionScale = reducedMotion ? 0.35 : 1;
+    for (let i = 0; i < 96; i += 1) {
+      const source = weightedSources[i % weightedSources.length];
+      if (!source.geometry.boundingBox) source.geometry.computeBoundingBox();
+      const bounds = source.geometry.boundingBox;
+      const local = new THREE.Vector3(
+        THREE.MathUtils.lerp(bounds.min.x, bounds.max.x, Math.random()),
+        THREE.MathUtils.lerp(bounds.min.y, bounds.max.y, Math.random()),
+        THREE.MathUtils.lerp(bounds.min.z, bounds.max.z, Math.random()),
+      );
+      const position = source.localToWorld(local);
+      const mesh = new THREE.Mesh(SHATTER_GEOMETRY, source.material);
+      const size = 0.04 + Math.random() * 0.06;
+      mesh.position.copy(position);
+      mesh.scale.set(size * (0.65 + Math.random()), size * (0.8 + Math.random()), size * (0.65 + Math.random()));
+      mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      this.shatterRoot.add(mesh);
+      const direction = position.clone().sub(center);
+      if (direction.lengthSq() < 0.0001) direction.set(Math.random() - 0.5, 0.3, 0.5);
+      direction.normalize();
+      const velocity = direction.multiplyScalar(1.2 + Math.random() * 2.4).add(new THREE.Vector3(
+        (Math.random() - 0.5) * 1.1,
+        1.3 + Math.random() * 2.1,
+        0.4 + Math.random() * 1.8,
+      )).multiplyScalar(motionScale);
+      const spin = new THREE.Vector3(
+        (Math.random() - 0.5) * 10,
+        (Math.random() - 0.5) * 10,
+        (Math.random() - 0.5) * 10,
+      ).multiplyScalar(motionScale);
+      this.shatterPieces.push({ mesh, velocity, spin });
+    }
+    this.visual.visible = false;
+    this.shadow.visible = false;
+    this.ring.visible = false;
+    this.powerupRing.visible = false;
+    this.shatterRoot.visible = true;
+    this.shatterActive = true;
+  }
+
+  tickShatter(delta) {
+    if (!this.shatterActive) return;
+    this.shatterTime += delta;
+    for (const piece of this.shatterPieces) {
+      piece.velocity.y -= 7.5 * delta;
+      piece.mesh.position.addScaledVector(piece.velocity, delta);
+      piece.mesh.rotation.x += piece.spin.x * delta;
+      piece.mesh.rotation.y += piece.spin.y * delta;
+      piece.mesh.rotation.z += piece.spin.z * delta;
+      if (piece.mesh.position.y < 0.035) {
+        piece.mesh.position.y = 0.035;
+        if (piece.velocity.y < 0) piece.velocity.y *= -0.28;
+        piece.velocity.x *= 0.78;
+        piece.velocity.z *= 0.78;
+      }
+    }
+  }
+
   reset() {
+    this.clearShatter();
+    this.visual.visible = true;
+    this.shadow.visible = true;
+    this.ring.visible = true;
     this.lane = 1;
     this.group.position.set(0, 0, 4);
     this.verticalVelocity = 0;
