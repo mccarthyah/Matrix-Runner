@@ -16,8 +16,23 @@ if (process.platform === 'linux' && !existsSync('/usr/lib/x86_64-linux-gnu/libns
   setupLambdaEnvironment('/tmp/al2023/lib');
 }
 
+// Avoid racing a freshly started Vite preview in CI.
+for (let attempt = 0; attempt < 60; attempt += 1) {
+  try {
+    const response = await fetch(baseURL);
+    if (response.ok) break;
+  } catch {
+    // The preview is not listening yet.
+  }
+  if (attempt === 59) throw new Error(`Preview did not become ready at ${baseURL}`);
+  await new Promise((resolve) => setTimeout(resolve, 250));
+}
+
+const browserArgs = process.env.CHROME_BIN
+  ? [...Chromium.args.filter((arg) => !arg.startsWith('--headless')), '--headless=new']
+  : Chromium.args;
 const browser = await puppeteer.launch({
-  args: [...Chromium.args, '--window-size=1280,720'],
+  args: [...browserArgs, '--window-size=1280,720'],
   defaultViewport: { width: 1280, height: 720, deviceScaleFactor: 1 },
   executablePath: process.env.CHROME_BIN || await Chromium.executablePath(),
   headless: true,

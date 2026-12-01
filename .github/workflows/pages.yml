@@ -38,11 +38,17 @@ jobs:
       - run: npm test
       - run: npm run build
       - name: Run WebGL browser smoke test
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
         run: |
           npm run preview -- --port 4173 > /tmp/matrix-runner-preview.log 2>&1 &
           PREVIEW_PID=$!
           trap 'kill "$PREVIEW_PID" 2>/dev/null || true' EXIT
           npm run test:browser
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/dist
