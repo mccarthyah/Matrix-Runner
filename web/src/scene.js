@@ -3,7 +3,10 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { EntityKind, GRAVITY, JUMP_VELOCITY, LANES, SPAWN_Z, isPowerupKind } from './gameLogic.js';
+import {
+  EntityKind, GAP_LENGTH, JUMP_VELOCITY, LANES, PLATFORM_HEIGHT, PLATFORM_LENGTH, SPAWN_Z,
+  isPowerupKind, isTerrainKind, stepVertical,
+} from './gameLogic.js';
 
 const GREEN = 0x42ff91;
 const PALE = 0xc6ffdd;
@@ -280,6 +283,9 @@ export class Runner {
     this.group.add(this.visual);
     this.lane = 1;
     this.verticalVelocity = 0;
+    this.grounded = true;
+    this.groundHeight = 0;
+    this.shatterFloor = 0;
     this.slideTime = 0;
     this.slideDirection = -1;
     this.runTime = 0;
@@ -473,11 +479,13 @@ export class Runner {
     this.shatterPieces = [];
     this.shatterActive = false;
     this.shatterTime = 0;
+    this.shatterFloor = 0;
     this.shatterRoot.visible = false;
   }
 
-  shatter(reducedMotion = false) {
+  shatter(reducedMotion = false, floorY = 0) {
     this.clearShatter();
+    this.shatterFloor = floorY;
     this.group.updateMatrixWorld(true);
     const sources = [];
     this.visual.traverse((node) => { if (node.isMesh) sources.push(node); });
@@ -537,8 +545,8 @@ export class Runner {
       piece.mesh.rotation.x += piece.spin.x * delta;
       piece.mesh.rotation.y += piece.spin.y * delta;
       piece.mesh.rotation.z += piece.spin.z * delta;
-      if (piece.mesh.position.y < 0.035) {
-        piece.mesh.position.y = 0.035;
+      if (piece.mesh.position.y < this.shatterFloor + 0.035) {
+        piece.mesh.position.y = this.shatterFloor + 0.035;
         if (piece.velocity.y < 0) piece.velocity.y *= -0.28;
         piece.velocity.x *= 0.78;
         piece.velocity.z *= 0.78;
@@ -554,6 +562,8 @@ export class Runner {
     this.lane = 1;
     this.group.position.set(0, 0, 4);
     this.verticalVelocity = 0;
+    this.grounded = true;
+    this.groundHeight = 0;
     this.slideTime = 0;
     this.slideDirection = -1;
     this.enabled = false;
@@ -589,15 +599,17 @@ export class Runner {
   }
 
   jump() {
-    if (!this.enabled || this.group.position.y > 0.02) return false;
+    const atBaseGround = this.group.position.y <= 0.02 && Math.abs(this.verticalVelocity) < 0.01;
+    if (!this.enabled || (!this.grounded && !atBaseGround)) return false;
     this.verticalVelocity = JUMP_VELOCITY;
+    this.grounded = false;
     this.slideTime = 0;
     return true;
   }
 
   slide() {
     if (!this.enabled) return false;
-    if (this.group.position.y > 0.05) {
+    if (!this.grounded && this.group.position.y > 0.02) {
       this.verticalVelocity = Math.min(this.verticalVelocity, -15);
       return false;
     }
@@ -606,22 +618,25 @@ export class Runner {
     return true;
   }
 
-  tick(delta, speed, time = 0) {
+  tick(delta, speed, time = 0, supportHeight = 0) {
     this.runTime += delta * (this.enabled ? 7.5 + speed * 0.12 : 1.4);
     const smoothing = 1 - Math.exp(-delta * 15);
     this.group.position.x = THREE.MathUtils.lerp(this.group.position.x, LANES[this.lane], smoothing);
-    if (this.enabled && (this.group.position.y > 0 || this.verticalVelocity > 0)) {
-      this.verticalVelocity -= GRAVITY * delta;
-      this.group.position.y += this.verticalVelocity * delta;
-      if (this.group.position.y <= 0) {
-        this.group.position.y = 0;
-        this.verticalVelocity = 0;
-      }
+    this.groundHeight = supportHeight;
+    if (this.enabled) {
+      const vertical = stepVertical({
+        y: this.group.position.y,
+        verticalVelocity: this.verticalVelocity,
+        grounded: this.grounded,
+      }, delta, supportHeight);
+      this.group.position.y = vertical.y;
+      this.verticalVelocity = vertical.verticalVelocity;
+      this.grounded = vertical.grounded;
     }
     this.slideTime = Math.max(0, this.slideTime - delta);
     const sliding = this.slideTime > 0;
-    const airborne = this.enabled && !sliding && (this.group.position.y > 0.02 || Math.abs(this.verticalVelocity) > 0.01);
-    const running = this.enabled && this.group.position.y < 0.05 && !sliding;
+    const airborne = this.enabled && !sliding && !this.grounded;
+    const running = this.enabled && this.grounded && !sliding;
     const swing = running ? Math.sin(this.runTime) * 0.85 : 0;
     const poseBlend = 1 - Math.exp(-delta * 20);
     const mirrorSlide = sliding && this.slideDirection > 0;
@@ -662,9 +677,13 @@ export class Runner {
     const laneLean = (LANES[this.lane] - this.group.position.x) * -0.07;
     const targetRoll = laneLean + (running ? Math.sin(this.runTime) * 0.018 : 0);
     this.visual.rotation.z = THREE.MathUtils.lerp(this.visual.rotation.z, targetRoll, 1 - Math.exp(-delta * 10));
-    this.shadow.position.y = -this.group.position.y + 0.035;
-    this.ring.position.y = -this.group.position.y + 0.04;
-    const shadowScale = 1 - Math.min(this.group.position.y * 0.1, 0.45);
+    const hasFloor = Number.isFinite(supportHeight);
+    this.shadow.visible = hasFloor;
+    this.ring.visible = hasFloor;
+    const floorHeight = hasFloor ? supportHeight : 0;
+    this.shadow.position.y = -this.group.position.y + floorHeight + 0.035;
+    this.ring.position.y = -this.group.position.y + floorHeight + 0.04;
+    const shadowScale = 1 - Math.min(Math.max(0, this.group.position.y - floorHeight) * 0.1, 0.45);
     this.shadow.scale.setScalar(shadowScale);
     this.ring.scale.setScalar(1 + Math.sin(time * 3) * 0.07);
   }
@@ -793,17 +812,26 @@ export class EntityFactory {
     this.powerupCoreGeometry = new THREE.OctahedronGeometry(0.32, 0);
     this.magnetGlow = neon(0x59ddff, 2.1);
     this.boostGlow = neon(0xffbd59, 2.1);
+    this.void = new THREE.MeshBasicMaterial({ color: 0x000000 });
+    this.platformTop = material(0x071a14, 0x002714, 0.35, 0.82);
   }
 
-  create(kind, lane, z = SPAWN_Z, height = 1.15) {
+  create(kind, lane, z = SPAWN_Z, height, length) {
     const group = new THREE.Group();
+    const sectionHeight = height ?? (kind === EntityKind.PLATFORM ? PLATFORM_HEIGHT : 1.15);
+    const sectionLength = length ?? (kind === EntityKind.GAP ? GAP_LENGTH : PLATFORM_LENGTH);
     group.position.set(LANES[lane], 0, z);
-    group.userData = { kind, lane, spin: Math.random() * 4 };
+    group.userData = {
+      kind, lane, spin: Math.random() * 4,
+      ...(isTerrainKind(kind) ? { height: sectionHeight, length: sectionLength } : {}),
+    };
     if (kind === EntityKind.BARRIER) this.barrier(group);
     if (kind === EntityKind.BEAM) this.beam(group);
     if (kind === EntityKind.WALL) this.wall(group);
-    if (kind === EntityKind.SHARD) this.dataShard(group, height);
-    if (isPowerupKind(kind)) this.powerup(group, kind, height);
+    if (kind === EntityKind.SHARD) this.dataShard(group, sectionHeight);
+    if (isPowerupKind(kind)) this.powerup(group, kind, sectionHeight);
+    if (kind === EntityKind.GAP) this.gap(group, sectionLength);
+    if (kind === EntityKind.PLATFORM) this.platform(group, sectionHeight, sectionLength);
     return group;
   }
 
@@ -830,6 +858,38 @@ export class EntityFactory {
     for (const y of [0.1, 0.65, 1.2, 1.75, 2.3, 2.9]) box(group, [0, y, 0.35], [2.16, 0.035, 0.04], this.glow);
     for (const x of [-0.65, 0, 0.65]) box(group, [x, 1.5, 0.35], [0.025, 2.8, 0.04], this.glow);
     label(group, 'ACCESS\nDENIED', [0, 1.6, 0.39], [1.65, 0.9]);
+  }
+
+  gap(group, length) {
+    // An opaque recessed volume occludes the recycled causeway and reads as a
+    // true opening while gameplay support is removed independently.
+    box(group, [0, -1.2, 0], [2.5, 2.5, length], this.void);
+    for (const x of [-1.19, 1.19]) {
+      box(group, [x, -0.65, 0], [0.035, 1.35, length], this.dark);
+      for (const z of [-length * 0.32, 0, length * 0.32]) {
+        box(group, [x, -0.65, z], [0.025, 1.25, 0.025], this.glow);
+      }
+    }
+    for (const z of [-length * 0.5, length * 0.5]) {
+      box(group, [0, 0.065, z], [2.48, 0.055, 0.09], this.boostGlow);
+    }
+    label(group, '↑  JUMP', [0, 0.28, length * 0.5 + 0.42], [1.65, 0.5], '#ffbd59');
+  }
+
+  platform(group, height, length) {
+    box(group, [0, height - 0.14, 0], [2.35, 0.28, length], this.platformTop);
+    box(group, [0, height - 0.36, 0], [2.15, 0.16, Math.max(0.2, length - 0.15)], this.dark);
+    box(group, [0, height + 0.012, 0], [0.035, 0.022, length], this.glow);
+    for (const x of [-1.15, 1.15]) {
+      box(group, [x, height + 0.015, 0], [0.045, 0.035, length], this.boostGlow);
+      for (const z of [-length * 0.43, length * 0.43]) {
+        box(group, [x, height - 0.35, z], [0.1, 0.7, 0.1], this.dark);
+      }
+    }
+    for (const z of [-length * 0.5, length * 0.5]) {
+      box(group, [0, height + 0.025, z], [2.35, 0.045, 0.075], this.glow);
+    }
+    label(group, '↑  LAND', [0, height + 0.22, length * 0.5 - 0.35], [1.55, 0.45]);
   }
 
   dataShard(group, height) {

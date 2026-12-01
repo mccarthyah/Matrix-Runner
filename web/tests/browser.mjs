@@ -4,7 +4,11 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import Chromium, { inflate, setupLambdaEnvironment } from '@sparticuz/chromium';
-import { BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, JUMP_APEX_TIME, MAX_SPEED, speedForDistance } from '../src/gameLogic.js';
+import {
+  BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, GAP_LENGTH, GRAVITY,
+  JUMP_APEX_TIME, JUMP_VELOCITY, LONG_GAP_LENGTH, MAX_SPEED, PLATFORM_HEIGHT, PLATFORM_LENGTH,
+  speedForDistance,
+} from '../src/gameLogic.js';
 
 const baseURL = process.env.TEST_URL || 'http://127.0.0.1:4173/?test=1';
 const output = new URL('../test-results/', import.meta.url).pathname;
@@ -46,6 +50,20 @@ const browser = await puppeteer.launch({
 const page = await browser.newPage();
 // Software WebGL on CI can advance capped game-time much more slowly than wall time.
 page.setDefaultTimeout(90_000);
+const waitForFunction = page.waitForFunction.bind(page);
+page.waitForFunction = async (condition, ...args) => {
+  try {
+    return await waitForFunction(condition, ...args);
+  } catch (error) {
+    console.error(`BROWSER_WAIT_TIMEOUT: ${String(condition).replace(/\s+/g, ' ').slice(0, 500)}`);
+    const diagnostic = await page.evaluate(() => {
+      const game = window.__MATRIX_RUNNER__;
+      return { snapshot: game?.getSnapshot(), entities: game?.getEntities() };
+    }).catch(() => null);
+    console.error(`BROWSER_WAIT_STATE: ${JSON.stringify(diagnostic)}`);
+    throw error;
+  }
+};
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
 page.on('console', (message) => {
@@ -271,6 +289,110 @@ try {
   });
   await page.waitForFunction((old) => window.__MATRIX_RUNNER__.getSnapshot().shards === old + 1, { timeout: 10_000 }, oldShards);
   console.log('BROWSER_STAGE: ballistic-arc-and-shards');
+
+  // Recessed holes and raised platforms use their real generated dimensions.
+  await page.evaluate(({ gapLength, longLength, platformHeight, platformLength }) => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: true, grounded: true, verticalVelocity: 0 });
+    game.spawn('gap', 1, -9, 0, gapLength);
+    game.spawn('gap', 0, -17, 0, longLength);
+    game.spawn('platform', 0, -17, platformHeight, platformLength);
+    game.spawn('platform', 2, -7, 0.75, 6);
+    game.spawn('gap', 2, -15, 0, 4);
+    game.spawn('platform', 2, -21, 1.15, 5);
+  }, { gapLength: GAP_LENGTH, longLength: LONG_GAP_LENGTH, platformHeight: PLATFORM_HEIGHT, platformLength: PLATFORM_LENGTH });
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  const verticalTerrain = await page.evaluate(() => window.__MATRIX_RUNNER__.getEntities().filter((entity) => ['gap', 'platform'].includes(entity.kind)));
+  assert.equal(verticalTerrain.filter((entity) => entity.kind === 'gap').length, 3);
+  assert.equal(verticalTerrain.filter((entity) => entity.kind === 'platform').length, 3);
+  assert.ok(verticalTerrain.some((entity) => entity.kind === 'platform' && entity.y === PLATFORM_HEIGHT && entity.length === PLATFORM_LENGTH));
+  await page.screenshot({ path: `${output}vertical-course.png` });
+
+  // Time a real jump over a hole using the unchanged ballistic arc.
+  await page.evaluate(({ apexTime, gapLength }) => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false, grounded: true, verticalVelocity: 0 });
+    const runSpeed = game.getSnapshot().speed;
+    game.spawn('gap', 1, 4 - runSpeed * apexTime, 0, gapLength);
+    game.jump();
+  }, { apexTime: JUMP_APEX_TIME, gapLength: GAP_LENGTH });
+  await page.waitForFunction(() => {
+    const game = window.__MATRIX_RUNNER__;
+    const gap = game.getEntities().find((entity) => entity.kind === 'gap');
+    return gap && gap.z > 1.5 && game.getSnapshot().player.y > 1;
+  });
+  await page.screenshot({ path: `${output}gap-jump.png` });
+  await page.waitForFunction(() => {
+    const snap = window.__MATRIX_RUNNER__.getSnapshot();
+    return snap.state === 'running' && snap.player.grounded && Math.abs(snap.player.y) < 0.001;
+  }, { timeout: 10_000 });
+  assert.equal((await snapshot()).visual.shatter.active, false, 'timed jump clears the hole without shattering');
+
+  // Descend onto a real platform, then take off again from its raised support.
+  await page.evaluate(({ platformHeight, platformLength, gravity, velocity }) => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false, grounded: true, verticalVelocity: 0 });
+    const runSpeed = game.getSnapshot().speed;
+    const landingTime = (velocity + Math.sqrt(velocity * velocity - 2 * gravity * platformHeight)) / gravity;
+    game.spawn('platform', 1, 4 - runSpeed * landingTime, platformHeight, platformLength);
+    game.jump();
+  }, { platformHeight: PLATFORM_HEIGHT, platformLength: PLATFORM_LENGTH, gravity: GRAVITY, velocity: JUMP_VELOCITY });
+  await page.waitForFunction((height) => {
+    const game = window.__MATRIX_RUNNER__;
+    const snap = game.getSnapshot();
+    const landed = snap.state === 'running' && snap.player.grounded && Math.abs(snap.player.y - height) < 0.001
+      && Math.abs(snap.player.groundHeight - height) < 0.001;
+    // Do not let a slow CI screenshot/CDP round trip run the fixture off the
+    // short platform before takeoff. Landing and the real jump share this task.
+    if (landed) game.jump();
+    return landed && !game.getSnapshot().player.grounded;
+  }, { timeout: 10_000 }, PLATFORM_HEIGHT);
+  await page.waitForFunction((height) => {
+    const player = window.__MATRIX_RUNNER__.getSnapshot().player;
+    return !player.grounded && player.y > height + 0.15 && player.verticalVelocity > 0;
+  }, { timeout: 5000 }, PLATFORM_HEIGHT);
+  await page.screenshot({ path: `${output}platform-landing.png` });
+
+  // Approaching a platform below its top is a normal instability contact.
+  await page.evaluate(({ platformLength, platformHeight }) => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false, grounded: true, verticalVelocity: 0 });
+    game.spawn('platform', 1, 4 - platformLength * 0.5, platformHeight, platformLength);
+  }, { platformLength: PLATFORM_LENGTH, platformHeight: PLATFORM_HEIGHT });
+  await page.waitForFunction(() => {
+    const snap = window.__MATRIX_RUNNER__.getSnapshot();
+    return snap.state === 'running' && snap.stumbleTime > 9.8;
+  });
+
+  // Even Boost cannot create support over a missed jump.
+  await page.evaluate((gapLength) => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setPowerupTimes({ boost: 6 });
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false, grounded: true, verticalVelocity: 0 });
+    game.spawn('gap', 1, 4, 0, gapLength);
+  }, GAP_LENGTH);
+  await waitForState('dying');
+  const fallImpact = await snapshot();
+  assert.equal(fallImpact.visual.shatter.count, 96);
+  assert.equal(fallImpact.boostTime, 0, 'falling is fatal even during Boost and clears its timer');
+  assert.equal(fallImpact.visual.shatter.floor, -30, 'void fragments do not bounce on invisible ground');
+  assert.equal(await page.$eval('#gameover-screen', (node) => node.classList.contains('is-hidden')), true);
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().deathTime >= 0.45);
+  await page.screenshot({ path: `${output}gap-fall.png` });
+  await waitForState('gameover');
+  await page.click('#retry-button');
+  await waitForState('running');
+  console.log('BROWSER_STAGE: holes-platforms-and-falling');
 
   // The actual director alternates power-ups on its scheduled rows.
   const directedPowerups = await page.evaluate(() => {
@@ -592,7 +714,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/holes/platform-landing/platform-takeoff/void-shatter/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } finally {
   await browser.close();

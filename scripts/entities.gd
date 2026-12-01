@@ -1,10 +1,12 @@
 extends Node3D
 ## Procedural gameplay entities. Patterns always leave a solvable route.
 
-enum Kind { BARRIER, BEAM, WALL, SHARD, MAGNET, BOOST }
+enum Kind { BARRIER, BEAM, WALL, SHARD, MAGNET, BOOST, GAP, PLATFORM }
 
 var kind: Kind = Kind.BARRIER
 var lane := 1
+var section_length := 0.0
+var section_height := 0.0
 var active := false
 var passed := false
 var spin := 0.0
@@ -15,6 +17,8 @@ var dark_mat: StandardMaterial3D
 var shard_mat: StandardMaterial3D
 var magnet_mat: StandardMaterial3D
 var boost_mat: StandardMaterial3D
+var void_mat: StandardMaterial3D
+var platform_mat: StandardMaterial3D
 
 func _ready() -> void:
 	visible = false
@@ -26,6 +30,10 @@ func _ready() -> void:
 	shard_mat = _material(Color("d4fff0"), Color("36ffac"), 3.0)
 	magnet_mat = _material(Color("78e7ff"), Color("32cfff"), 2.8)
 	boost_mat = _material(Color("ffd166"), Color("ff9f38"), 2.8)
+	void_mat = _material(Color.BLACK, Color.BLACK, 0.0)
+	void_mat.metallic = 0.0
+	void_mat.roughness = 1.0
+	platform_mat = _material(Color("071a14"), Color("002714"), 0.35)
 
 func _material(color: Color, emission: Color, energy: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -37,9 +45,11 @@ func _material(color: Color, emission: Color, energy: float) -> StandardMaterial
 	m.roughness = 0.35
 	return m
 
-func configure(new_kind: Kind, new_lane: int, z: float, height: float = 1.15) -> void:
+func configure(new_kind: Kind, new_lane: int, z: float, height: float = 1.15, length: float = 0.0) -> void:
 	kind = new_kind
 	lane = new_lane
+	section_height = height
+	section_length = length if length > 0.0 else (5.4 if kind == Kind.GAP else 4.5)
 	position = Vector3([-2.8, 0.0, 2.8][lane], 0, z)
 	active = true
 	passed = false
@@ -57,6 +67,10 @@ func configure(new_kind: Kind, new_lane: int, z: float, height: float = 1.15) ->
 			_build_shard(height)
 		Kind.MAGNET, Kind.BOOST:
 			_build_powerup(height)
+		Kind.GAP:
+			_build_gap()
+		Kind.PLATFORM:
+			_build_platform()
 
 func _build_barrier() -> void:
 	# Low data firewall: jump it.
@@ -111,6 +125,46 @@ func _build_wall() -> void:
 	label.modulate = Color("76ffad")
 	label.outline_size = 0
 	label.position = Vector3(0, 1.6, 0.38)
+	visual.add_child(label)
+
+func _build_gap() -> void:
+	# Recessed opaque geometry occludes the recycled floor over real no-support zones.
+	_box(Vector3(0, -1.2, 0), Vector3(2.5, 2.5, section_length), void_mat)
+	for x in [-1.19, 1.19]:
+		_box(Vector3(x, -0.65, 0), Vector3(0.035, 1.35, section_length), dark_mat)
+		for z in [-section_length * 0.32, 0.0, section_length * 0.32]:
+			_box(Vector3(x, -0.65, z), Vector3(0.025, 1.25, 0.025), glow_mat)
+	for z in [-section_length * 0.5, section_length * 0.5]:
+		_box(Vector3(0, 0.065, z), Vector3(2.48, 0.055, 0.09), boost_mat)
+	var label := Label3D.new()
+	label.text = "↑  JUMP"
+	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
+	label.font_size = 42
+	label.pixel_size = 0.009
+	label.modulate = Color("ffbd59")
+	label.outline_size = 0
+	label.position = Vector3(0, 0.28, section_length * 0.5 + 0.42)
+	visual.add_child(label)
+
+func _build_platform() -> void:
+	var height := section_height
+	_box(Vector3(0, height - 0.14, 0), Vector3(2.35, 0.28, section_length), platform_mat)
+	_box(Vector3(0, height - 0.36, 0), Vector3(2.15, 0.16, maxf(0.2, section_length - 0.15)), dark_mat)
+	_box(Vector3(0, height + 0.012, 0), Vector3(0.035, 0.022, section_length), glow_mat)
+	for x in [-1.15, 1.15]:
+		_box(Vector3(x, height + 0.015, 0), Vector3(0.045, 0.035, section_length), boost_mat)
+		for z in [-section_length * 0.43, section_length * 0.43]:
+			_box(Vector3(x, height - 0.35, z), Vector3(0.1, 0.7, 0.1), dark_mat)
+	for z in [-section_length * 0.5, section_length * 0.5]:
+		_box(Vector3(0, height + 0.025, z), Vector3(2.35, 0.045, 0.075), glow_mat)
+	var label := Label3D.new()
+	label.text = "↑  LAND"
+	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
+	label.font_size = 38
+	label.pixel_size = 0.009
+	label.modulate = Color("74ffad")
+	label.outline_size = 0
+	label.position = Vector3(0, height + 0.22, section_length * 0.5 - 0.35)
 	visual.add_child(label)
 
 func _build_shard(height: float) -> void:

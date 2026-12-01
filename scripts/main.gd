@@ -24,6 +24,12 @@ const MAGNET_PULL := 12.0
 const POWERUP_ROW_INTERVAL := 5
 const POWERUP_Z_OFFSET := -10.0
 const SHARD_HEIGHT := 1.15
+const PATTERN_COUNT := 13
+const GAP_LENGTH := 5.4
+const LONG_GAP_LENGTH := 14.0
+const PLATFORM_LENGTH := 4.5
+const PLATFORM_HEIGHT := 0.85
+const FALL_DEATH_Y := -0.9
 const PLAYER_COLLECTION_HEIGHT := 1.1
 const BARRIER_ARC_TIME_OFFSETS := [0.2, 0.1, 0.0, -0.1, -0.2]
 const BARRIER_ARC_REFERENCE_SPEED := 24.0
@@ -191,7 +197,7 @@ func return_to_menu() -> void:
 	hud.show_menu(best_score)
 	audio.play("click")
 
-func end_run() -> void:
+func end_run(reason: String = "hit") -> void:
 	if state != State.RUNNING:
 		return
 	state = State.DYING
@@ -200,7 +206,7 @@ func end_run() -> void:
 	death_old_best = best_score
 	player.enabled = false
 	player.trail.emitting = false
-	player.shatter(reduced_motion)
+	player.shatter(reduced_motion, -30.0 if reason == "fall" else 0.0)
 	player.update_recovery_glyphs(0.0, false, true)
 	stumble_time = 0.0
 	magnet_time = 0.0
@@ -259,10 +265,14 @@ func _physics_process(delta: float) -> void:
 			distance += travel
 			score = int(distance * 10.0) + shards * 100
 			world.advance(travel, delta)
-			player.tick(delta, speed)
+			var support_height := _support_height_at(player.position.y, travel)
+			player.tick(delta, speed, support_height)
 			player.update_powerup_effects(delta, magnet_time > 0.0, boost_time > 0.0, reduced_motion)
 			_update_camera(delta)
-			_update_entities(travel, delta)
+			if player.position.y <= FALL_DEATH_Y:
+				end_run("fall")
+			else:
+				_update_entities(travel, delta)
 			if state != State.RUNNING:
 				return
 			player.update_recovery_glyphs(delta, stumble_time > 0.0, reduced_motion)
@@ -324,10 +334,10 @@ func _update_camera(delta: float) -> void:
 		camera.v_offset = lerpf(camera.v_offset, 0.0, 1.0 - exp(-delta * 12.0))
 	camera.look_at(Vector3(player.position.x * lane_follow, 1.25 + player.position.y * 0.1, -7.0), Vector3.UP)
 
-func _spawn_entity(kind: EntityScript.Kind, lane: int, z: float, height: float = SHARD_HEIGHT) -> Node3D:
+func _spawn_entity(kind: EntityScript.Kind, lane: int, z: float, height: float = SHARD_HEIGHT, length: float = 0.0) -> Node3D:
 	var entity := EntityScript.new()
 	entity_root.add_child(entity)
-	entity.configure(kind, lane, z, height)
+	entity.configure(kind, lane, z, height, length)
 	entities.append(entity)
 	return entity
 
@@ -335,8 +345,7 @@ func _spawn_shard_line(lane: int, z: float, count: int = 4) -> void:
 	for i in count:
 		_spawn_entity(EntityScript.Kind.SHARD, lane, z - float(i) * 2.2)
 
-func _spawn_barrier(lane: int, z: float = SPAWN_Z) -> void:
-	_spawn_entity(EntityScript.Kind.BARRIER, lane, z)
+func _spawn_jump_arc(lane: int, z: float) -> void:
 	# Sample the runner's real ballistic path around the jump apex.
 	for offset in BARRIER_ARC_TIME_OFFSETS:
 		var time_offset := float(offset)
@@ -344,8 +353,22 @@ func _spawn_barrier(lane: int, z: float = SPAWN_Z) -> void:
 		var height: float = PLAYER_COLLECTION_HEIGHT + PlayerScript.jump_height_at(sample_time)
 		_spawn_entity(EntityScript.Kind.SHARD, lane, z + time_offset * BARRIER_ARC_REFERENCE_SPEED, height)
 
+func _spawn_barrier(lane: int, z: float = SPAWN_Z) -> void:
+	_spawn_entity(EntityScript.Kind.BARRIER, lane, z)
+	_spawn_jump_arc(lane, z)
+
+func _spawn_gap(lane: int, z: float = SPAWN_Z, length: float = GAP_LENGTH, with_shards: bool = true) -> void:
+	_spawn_entity(EntityScript.Kind.GAP, lane, z, 0.0, length)
+	if with_shards:
+		_spawn_jump_arc(lane, z)
+
+func _spawn_platform(lane: int, z: float, height: float = PLATFORM_HEIGHT, length: float = PLATFORM_LENGTH) -> void:
+	_spawn_entity(EntityScript.Kind.PLATFORM, lane, z, height, length)
+	for i in 5:
+		_spawn_entity(EntityScript.Kind.SHARD, lane, z + 1.8 - float(i) * 0.9, height + SHARD_HEIGHT)
+
 func _spawn_pattern(pattern_override: int = -1) -> void:
-	var pattern := pattern_override if pattern_override >= 0 else rng.randi_range(0, 8)
+	var pattern := pattern_override if pattern_override >= 0 else rng.randi_range(0, PATTERN_COUNT - 1)
 	if pattern_override < 0 and row_index < 2:
 		pattern = [0, 6, 7][row_index]
 	var powerup := _powerup_for_row(row_index)
@@ -384,6 +407,21 @@ func _spawn_pattern(pattern_override: int = -1) -> void:
 		8:
 			_spawn_entity(EntityScript.Kind.BEAM, a, SPAWN_Z)
 			_spawn_shard_line((a + 2) % 3, SPAWN_Z + 4.0, 4)
+		9: # One lane drops away; jump it or choose either solid lane.
+			_spawn_gap(a)
+			_spawn_shard_line(b, SPAWN_Z + 4.0, 4)
+		10: # A full-width break makes jumping the universal response.
+			for lane in 3:
+				_spawn_gap(lane)
+		11: # Optional elevated data route on an island over a long void.
+			_spawn_gap(a, SPAWN_Z, LONG_GAP_LENGTH, false)
+			_spawn_platform(a, SPAWN_Z, PLATFORM_HEIGHT, PLATFORM_LENGTH)
+			_spawn_shard_line(b, SPAWN_Z + 4.0, 4)
+		12: # Raised section, short gap, then a higher landing platform.
+			_spawn_platform(a, SPAWN_Z + 4.0, 0.75, 6.0)
+			_spawn_gap(a, SPAWN_Z - 4.0, 4.0, false)
+			_spawn_platform(a, SPAWN_Z - 10.0, 1.15, 5.0)
+			_spawn_shard_line(b, SPAWN_Z + 4.0, 4)
 	if powerup >= 0:
 		_spawn_powerup(powerup)
 
@@ -393,7 +431,8 @@ func _powerup_for_row(row: int) -> int:
 	return EntityScript.Kind.MAGNET if (row / POWERUP_ROW_INTERVAL) % 2 == 1 else EntityScript.Kind.BOOST
 
 func _spawn_powerup(powerup: int) -> void:
-	var z := SPAWN_Z + POWERUP_Z_OFFSET
+	var has_terrain := entities.any(func(entity): return is_instance_valid(entity) and (entity.kind == EntityScript.Kind.GAP or entity.kind == EntityScript.Kind.PLATFORM))
+	var z := SPAWN_Z + (12.0 if has_terrain else POWERUP_Z_OFFSET)
 	var preferred := rng.randi_range(0, 2)
 	for avoid_walls in [true, false]:
 		for offset in 3:
@@ -410,6 +449,28 @@ func _spawn_powerup(powerup: int) -> void:
 			if not occupied:
 				_spawn_entity(powerup, candidate, z, SHARD_HEIGHT)
 				return
+
+func _lane_for_x(x: float) -> int:
+	return clampi(int(roundf((x + 2.8) / 2.8)), 0, 2)
+
+func _support_height_at(current_y: float, travel: float = 0.0) -> float:
+	var lane := _lane_for_x(player.position.x)
+	var platform_height := -INF
+	var has_gap := false
+	for entity in entities:
+		if not is_instance_valid(entity) or entity.lane != lane:
+			continue
+		if entity.kind != EntityScript.Kind.GAP and entity.kind != EntityScript.Kind.PLATFORM:
+			continue
+		if absf(entity.position.z + travel - PLAYER_Z) > entity.section_length * 0.5:
+			continue
+		if entity.kind == EntityScript.Kind.GAP:
+			has_gap = true
+		elif current_y >= entity.section_height - 0.12:
+			platform_height = maxf(platform_height, entity.section_height)
+	if platform_height > -1000.0:
+		return platform_height
+	return -INF if has_gap else 0.0
 
 func _update_entities(travel: float, delta: float) -> void:
 	for i in range(entities.size() - 1, -1, -1):
@@ -430,6 +491,15 @@ func _update_entities(travel: float, delta: float) -> void:
 			continue
 		var dz := absf(entity.position.z - PLAYER_Z)
 		var dx := absf(entity.position.x - player.position.x)
+		if entity.kind == EntityScript.Kind.PLATFORM and not entity.passed:
+			var near_edge: float = entity.position.z + entity.section_length * 0.5
+			if absf(near_edge - PLAYER_Z) < 0.72:
+				entity.passed = true
+				var hit_side: bool = dx < 1.02 and player.position.y < entity.section_height - 0.12
+				if hit_side and boost_time <= 0.0 and not player.invulnerable:
+					_handle_obstacle_hit()
+					if state != State.RUNNING:
+						return
 		var collectible: bool = entity.kind == EntityScript.Kind.SHARD or entity.kind == EntityScript.Kind.MAGNET or entity.kind == EntityScript.Kind.BOOST
 		if collectible:
 			if dz < 0.95 and dx < 0.9 and absf((player.position.y + 1.1) - entity.position.y) < 1.5:
@@ -698,6 +768,7 @@ func _run_smoke_test() -> void:
 	_jump()
 	assert(player.vertical_velocity > 0.0)
 	player.invulnerable = true
+	next_row_at = 100000.0 # Keep the long animation fixture clear of random vertical rows.
 	for i in 8:
 		await get_tree().physics_frame
 	assert(player.position.y > 0.1)
@@ -713,6 +784,7 @@ func _run_smoke_test() -> void:
 	assert(absf(player.left_leg.rotation.z) < 0.05 and absf(player.right_leg.rotation.z) < 0.05)
 	assert(absf(player.left_leg.rotation.x) < 0.68 and absf(player.right_leg.rotation.x) < 0.68)
 	assert(distance > 100.0)
+	_spawn_pattern(6)
 	assert(entities.size() > 0)
 	pause_run()
 	var paused_distance := distance
@@ -722,7 +794,7 @@ func _run_smoke_test() -> void:
 	resume_run()
 	assert(state == State.RUNNING)
 	# Audit every procedural pattern through the actual native spawn path.
-	for pattern in 9:
+	for pattern in PATTERN_COUNT:
 		_clear_entities()
 		_spawn_pattern(pattern)
 		_assert_shard_placement()
@@ -827,6 +899,72 @@ func _run_smoke_test() -> void:
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	assert(shards == old_shards + 1)
+
+	# A real jump clears a full hole and lands back on the causeway.
+	start_run()
+	_clear_entities()
+	next_row_at = 100000.0
+	player.position = Vector3(0, 0, PLAYER_Z)
+	player.lane = 1
+	_spawn_gap(1, PLAYER_Z - BASE_SPEED * PlayerScript.JUMP_APEX_TIME)
+	_jump()
+	for i in 60:
+		await get_tree().physics_frame
+	assert(state == State.RUNNING)
+	assert(player.grounded and absf(player.position.y) < 0.001)
+
+	# Descending onto a raised platform lands at its top and permits another jump.
+	_clear_entities()
+	player.position = Vector3(0, 1.0, PLAYER_Z)
+	player.vertical_velocity = -2.0
+	player.grounded = false
+	_spawn_entity(EntityScript.Kind.PLATFORM, 1, PLAYER_Z, PLATFORM_HEIGHT, PLATFORM_LENGTH)
+	for i in 4:
+		await get_tree().physics_frame
+	assert(state == State.RUNNING)
+	assert(player.grounded and is_equal_approx(player.position.y, PLATFORM_HEIGHT))
+	assert(is_equal_approx(player.ground_height, PLATFORM_HEIGHT))
+	_jump()
+	assert(not player.grounded and player.vertical_velocity > 0.0)
+	for i in 4:
+		await get_tree().physics_frame
+	assert(player.position.y > PLATFORM_HEIGHT)
+
+	# Approaching below a platform top uses the established instability contact rule.
+	start_run()
+	_clear_entities()
+	next_row_at = 100000.0
+	player.position = Vector3(0, 0, PLAYER_Z)
+	player.lane = 1
+	player.invulnerable = false
+	_spawn_entity(EntityScript.Kind.PLATFORM, 1, PLAYER_Z - PLATFORM_LENGTH * 0.5, PLATFORM_HEIGHT, PLATFORM_LENGTH)
+	for i in 3:
+		await get_tree().physics_frame
+	assert(state == State.RUNNING and stumble_time > 9.0)
+
+	# Missing a hole produces delayed downward shatter even while Boost is active.
+	start_run()
+	_clear_entities()
+	next_row_at = 100000.0
+	player.position = Vector3(0, 0, PLAYER_Z)
+	player.lane = 1
+	player.invulnerable = false
+	boost_time = BOOST_DURATION
+	_spawn_gap(1, PLAYER_Z)
+	for i in 20:
+		await get_tree().physics_frame
+	assert(state == State.DYING)
+	assert(player.shatter_active and player.shatter_pieces.size() == 96)
+	assert(is_equal_approx(player.shatter_floor, -30.0))
+	assert(boost_time == 0.0)
+	assert(not hud.game_over.visible)
+	for i in 30:
+		await get_tree().physics_frame
+	assert(state == State.DYING and death_scale <= DEATH_SLOW_SCALE + 0.001)
+	for i in 70:
+		await get_tree().physics_frame
+	assert(state == State.GAME_OVER and hud.game_over.visible)
+	start_run()
 
 	# Procedural power-ups alternate and use the real native spawn path.
 	assert(_powerup_for_row(0) == -1)
@@ -1010,5 +1148,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
+	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/hole-jump/platform-landing/platform-takeoff/void-shatter/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
 	get_tree().quit(0)
