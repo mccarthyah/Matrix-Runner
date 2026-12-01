@@ -3,6 +3,7 @@ export const PLAYER_Z = 4;
 export const SPAWN_Z = -112;
 export const BASE_SPEED = 18;
 export const MAX_SPEED = 34;
+export const STUMBLE_DURATION = 10;
 export const SHARD_HEIGHT = 1.15;
 export const BARRIER_ARC_OFFSETS = Object.freeze([4.4, 2.2, 0, -2.2, -4.4]);
 export const BARRIER_ARC_HEIGHTS = Object.freeze([SHARD_HEIGHT, 2.35, 3.15, 2.35, SHARD_HEIGHT]);
@@ -31,6 +32,11 @@ export function collidesWith(kind, player) {
   if (kind === EntityKind.BEAM) return player.slideTime <= 0;
   if (kind === EntityKind.WALL) return true;
   return false;
+}
+
+export function resolveObstacleHit(stumbleTime) {
+  if (stumbleTime > 0) return { gameOver: true, stumbleTime: 0 };
+  return { gameOver: false, stumbleTime: STUMBLE_DURATION };
 }
 
 /**

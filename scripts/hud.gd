@@ -13,6 +13,7 @@ signal jump_requested
 signal slide_requested
 
 const GREEN := Color("54ff9f")
+const AMBER := Color("ffd166")
 const PALE := Color("d7ffe6")
 const MUTED := Color("6c9b80")
 const DIM := Color("183e2b")
@@ -34,6 +35,7 @@ var score_label: Label
 var distance_label: Label
 var shard_label: Label
 var speed_label: Label
+var status_label: Label
 var speed_bar: ProgressBar
 var best_menu_label: Label
 var final_score_label: Label
@@ -240,10 +242,10 @@ func _build_game_hud() -> void:
 	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	game_hud.add_child(right)
 	_place(right, Control.PRESET_TOP_RIGHT, Vector2(-300, 28), Vector2(258, 90))
-	var status := _label(right, "●  SIGNAL STABLE", 11, GREEN)
-	status.position = Vector2(0, 0)
-	status.size = Vector2(210, 20)
-	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	status_label = _label(right, "●  SIGNAL STABLE", 11, GREEN)
+	status_label.position = Vector2(0, 0)
+	status_label.size = Vector2(210, 20)
+	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	speed_label = _label(right, "18.0 m/s", 20, PALE, true)
 	speed_label.position = Vector2(0, 26)
 	speed_label.size = Vector2(210, 30)
@@ -394,12 +396,15 @@ func show_results(score: int, distance: int, shards: int, best: int, is_best: bo
 	final_best_label.text = "%06d" % best
 	new_best_label.visible = is_best
 
-func update_stats(score: int, distance: int, shards: int, speed: float) -> void:
+func update_stats(score: int, distance: int, shards: int, speed: float, stumble_remaining: float = 0.0) -> void:
 	score_label.text = "%06d" % score
 	distance_label.text = "%04d m" % distance
 	shard_label.text = "%02d" % shards
 	speed_label.text = "%.1f m/s" % speed
 	speed_bar.value = speed
+	var unstable := stumble_remaining > 0.0
+	status_label.text = "●  STUMBLE // %ds" % ceili(stumble_remaining) if unstable else "●  SIGNAL STABLE"
+	status_label.add_theme_color_override("font_color", AMBER if unstable else GREEN)
 
 func show_toast(text: String, duration: float = 1.0) -> void:
 	toast.text = text

@@ -58,6 +58,7 @@ Set `TEST_URL` to test a different deployed URL, or `CHROME_BIN` to use an insta
 
 - **Three-lane movement** with smooth lateral interpolation and a matching articulated ivory-and-orange stick figure in both editions. The runner is 25% shorter (2.0625 units tall), retains a 0.35-unit spherical head radius, and slides feet first with one knee raised and the head tucked forward. Right slides mirror the left pose; centre slides remember the most recent outer-lane direction.
 - **Three obstacle responses:** jump low data barriers, slide under overhead trace beams, and change lanes around full-height firewalls.
+- **One-stumble recovery:** the first obstacle hit flashes and shakes the screen but continues the run with a 10-second instability countdown. A second hit before recovery ends the run; once stable, the stumble allowance recharges. Pausing freezes the timer, and reduced motion suppresses camera shake while retaining the warning and countdown.
 - **Procedural pattern director** with a deliberately readable opening, nine pattern types, breather rows, and guaranteed safe responses. Speed rises from 18 to 34 m/s.
 - **Data shards** worth 100 points, with five-shard jump arcs over every low barrier and no trails embedded in non-slidable solids. Includes particle bursts, synthesized sound effects, and chain notifications every ten shards.
 - **Score and progression:** distance earns 10 points per metre; best score and lifetime shard count are saved in `user://matrix_runner.cfg`.
@@ -95,7 +96,7 @@ Tested with `4.7.2.stable.official.ed1daf0bf`, using the Linux build supplied in
 GODOT_BIN=/path/to/Godot_v4.7.2-stable_linux.x86_64 ./tests/run_tests.sh
 ```
 
-The gameplay smoke test covers start, lane input, jumping over barriers, sliding under beams, ground and elevated shard collection, every procedural pattern, pause/resume, firewall collision, game over, and restart. It also checks the spherical head, exact height reduction, rain density, raised-knee slide, forward head tuck, fully mirrored right-slide articulation, left/right-to-centre direction memory, and barrier-arc clearance. Browser tests exercise the same direction sequences and capture both mobile outer-lane slides. The layout test checks the HUD, dialogs, and touch controls against viewport bounds. Test runs never overwrite player saves.
+The gameplay smoke test covers start, lane input, jumping over barriers, sliding under beams, ground and elevated shard collection, every procedural pattern, pause/resume, first-hit stumble, duplicate-contact prevention, second-hit game over, timed recovery, recharged grace, and restart. It also checks the spherical head, exact height reduction, rain density, raised-knee slide, forward head tuck, fully mirrored right-slide articulation, left/right-to-centre direction memory, and barrier-arc clearance. Browser tests exercise the same direction and stumble sequences, verify that pausing freezes recovery, and capture desktop/mobile stumble feedback plus both mobile outer-lane slides. The layout test checks the HUD, stumble countdown, dialogs, and touch controls against viewport bounds. Test runs never overwrite player saves.
 
 ## Design notes
 

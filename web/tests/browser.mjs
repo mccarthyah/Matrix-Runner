@@ -233,6 +233,28 @@ try {
     game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false });
     game.spawn('wall', 1, 4);
   });
+  await page.waitForFunction(() => {
+    const snap = window.__MATRIX_RUNNER__.getSnapshot();
+    return snap.state === 'running' && snap.stumbleTime > 9.8 && snap.flashOpacity > 0 && snap.shakeTime > 0;
+  });
+  assert.match(await page.$eval('#signal-label', (node) => node.textContent), /STUMBLE/, 'first hit exposes the recovery countdown');
+  assert.equal(await page.$eval('#app', (node) => node.classList.contains('is-stumbling')), true);
+  await page.screenshot({ path: `${output}stumble.png` });
+  await page.click('#pause-button');
+  await waitForState('paused');
+  const pausedStumble = (await snapshot()).stumbleTime;
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  assert.equal((await snapshot()).stumbleTime, pausedStumble, 'pause freezes stumble recovery');
+  await page.click('#resume-button');
+  await waitForState('running');
+
+  // A second obstacle during the same window ends the run.
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.clearEntities();
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false });
+    game.spawn('wall', 1, 4);
+  });
   await waitForState('gameover');
   await page.screenshot({ path: `${output}gameover.png` });
   assert.equal(await page.$eval('#gameover-screen', (node) => node.classList.contains('is-hidden')), false);
@@ -240,6 +262,30 @@ try {
   await waitForState('running');
   assert.equal((await snapshot()).shards, 0, 'restart resets shards');
   assert.ok((await snapshot()).distance < 20, 'restart resets distance');
+  assert.equal((await snapshot()).stumbleTime, 0, 'restart clears instability');
+
+  // Once stabilized, a later collision earns a fresh ten-second stumble.
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.clearEntities();
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false });
+    game.spawn('wall', 1, 4);
+  });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().stumbleTime > 9.8);
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().shakeTime === 0);
+  await page.evaluate(() => window.__MATRIX_RUNNER__.setStumbleTime(0.05));
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().stumbleTime === 0
+    && document.getElementById('signal-label').textContent === 'SIGNAL STABLE');
+  assert.equal((await snapshot()).state, 'running');
+  assert.equal(await page.$eval('#app', (node) => node.classList.contains('is-stumbling')), false, 'screen stabilizes after recovery');
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.clearEntities();
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false });
+    game.spawn('wall', 1, 4);
+  });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().state === 'running'
+    && window.__MATRIX_RUNNER__.getSnapshot().stumbleTime > 9.8);
 
   // Small-screen layout and touch controls.
   await page.evaluate(() => window.__MATRIX_RUNNER__.menu());
@@ -256,9 +302,25 @@ try {
   assert.equal(await page.$eval('#touch-controls', (node) => node.classList.contains('is-hidden')), false, 'mobile touch controls appear');
   await page.screenshot({ path: `${output}mobile-gameplay.png` });
 
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.clearEntities();
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false });
+    game.spawn('wall', 1, 4);
+  });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().stumbleTime > 9.8);
+  const mobileSignal = await page.$eval('#signal-status', (node) => {
+    const rect = node.getBoundingClientRect();
+    return { display: getComputedStyle(node).display, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+  });
+  assert.equal(mobileSignal.display, 'flex', 'mobile stumble countdown remains visible');
+  assert.ok(mobileSignal.left >= 0 && mobileSignal.right <= 390 && mobileSignal.top >= 0 && mobileSignal.bottom <= 844);
+  await page.screenshot({ path: `${output}mobile-stumble.png` });
+
   // No slide-specific camera movement: continuous lane following frames both outer poses.
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
+    game.start();
     game.clearEntities();
     game.setPlayer({ lane: 0, x: -2.8, y: 0, slideTime: 0, invulnerable: true });
     game.slide();
@@ -301,7 +363,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/menu/input/jump/mirrored-slide-direction/pause/barrier-arc/beam/shard/collision/restart/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/menu/input/jump/mirrored-slide-direction/pause/barrier-arc/beam/shard/stumble/second-hit/recovery/restart/mobile-stumble/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } finally {
   await browser.close();
