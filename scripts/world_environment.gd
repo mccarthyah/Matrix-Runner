@@ -1,0 +1,180 @@
+extends Node3D
+## Procedural cyberpunk world: a recycled neon causeway inside cascading code.
+
+const CHUNK_LENGTH := 24.0
+const CHUNK_COUNT := 9
+const TRACK_WIDTH := 9.6
+const LANES := [-2.8, 0.0, 2.8]
+
+var chunks: Array[Node3D] = []
+var glyph_streams: Array[Dictionary] = []
+var rng := RandomNumberGenerator.new()
+var elapsed := 0.0
+var reduced_motion := false
+
+var mat_floor: StandardMaterial3D
+var mat_edge: StandardMaterial3D
+var mat_dim: StandardMaterial3D
+var mat_dark: StandardMaterial3D
+var mat_building: StandardMaterial3D
+var mat_window: StandardMaterial3D
+var font: Font
+
+func _ready() -> void:
+	rng.seed = 0x4d415452
+	font = load("res://assets/fonts/DotGothic16-Regular.ttf")
+	_make_materials()
+	_build_environment()
+	for i in CHUNK_COUNT:
+		var chunk := _make_chunk(i)
+		chunk.position.z = 12.0 - float(i) * CHUNK_LENGTH
+		add_child(chunk)
+		chunks.append(chunk)
+	_make_code_rain()
+
+func _make_materials() -> void:
+	mat_floor = _material(Color("03120e"), Color("00140b"), 0.35, 0.72)
+	mat_edge = _material(Color("35ff89"), Color("18ff74"), 2.8, 0.35)
+	mat_dim = _material(Color("0c6b3b"), Color("063a20"), 1.0, 0.65)
+	mat_dark = _material(Color("020906"), Color.BLACK, 0.0, 0.85)
+	mat_building = _material(Color("020d0a"), Color("00170d"), 0.25, 0.9)
+	mat_window = _material(Color("18a959"), Color("0cff69"), 1.5, 0.6)
+
+func _material(albedo: Color, emission: Color, energy: float, roughness: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = albedo
+	m.emission_enabled = energy > 0.0
+	m.emission = emission
+	m.emission_energy_multiplier = energy
+	m.roughness = roughness
+	m.metallic = 0.25
+	return m
+
+func _build_environment() -> void:
+	var environment := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color("010806")
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color("1b6e49")
+	env.ambient_light_energy = 0.42
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.fog_enabled = true
+	env.fog_light_color = Color("031b11")
+	env.fog_light_energy = 0.55
+	env.fog_density = 0.011
+	env.fog_sky_affect = 1.0
+	environment.environment = env
+	add_child(environment)
+
+	var key := DirectionalLight3D.new()
+	key.rotation_degrees = Vector3(-52, -28, 0)
+	key.light_color = Color("79ffb0")
+	key.light_energy = 0.65
+	key.shadow_enabled = true
+	key.directional_shadow_max_distance = 55.0
+	add_child(key)
+
+	var rim := DirectionalLight3D.new()
+	rim.rotation_degrees = Vector3(-25, 145, 0)
+	rim.light_color = Color("0cff72")
+	rim.light_energy = 0.45
+	add_child(rim)
+
+func _make_chunk(index: int) -> Node3D:
+	var chunk := Node3D.new()
+	chunk.name = "Sector%02d" % index
+	_box(chunk, Vector3(0, -0.3, 0), Vector3(TRACK_WIDTH, 0.55, CHUNK_LENGTH), mat_floor)
+	# Deep illuminated seams make forward motion readable.
+	for x in [-4.75, -1.4, 1.4, 4.75]:
+		_box(chunk, Vector3(x, 0.005, 0), Vector3(0.035, 0.025, CHUNK_LENGTH), mat_dim if absf(x) < 4.0 else mat_edge)
+	for z in [-11.8, 0.0, 11.8]:
+		_box(chunk, Vector3(0, 0.008, z), Vector3(TRACK_WIDTH, 0.018, 0.035), mat_dim)
+	# Broken lane dashes and chevrons.
+	for lane_x in LANES:
+		for z in [-8.0, 0.0, 8.0]:
+			_box(chunk, Vector3(lane_x, 0.018, z), Vector3(0.22, 0.022, 1.15), mat_dim)
+	# Understructure and side rails.
+	for side in [-1.0, 1.0]:
+		_box(chunk, Vector3(side * 5.05, -0.8, 0), Vector3(0.35, 1.25, CHUNK_LENGTH), mat_dark)
+		_box(chunk, Vector3(side * 5.15, 0.18, 0), Vector3(0.06, 0.08, CHUNK_LENGTH), mat_edge)
+		for z in [-10.0, -5.0, 0.0, 5.0, 10.0]:
+			_box(chunk, Vector3(side * 5.15, 0.05, z), Vector3(0.12, 0.38, 0.12), mat_dim)
+		_build_city_side(chunk, side, index)
+	return chunk
+
+func _build_city_side(chunk: Node3D, side: float, index: int) -> void:
+	for j in 3:
+		var height := rng.randf_range(5.0, 19.0)
+		var width := rng.randf_range(3.0, 6.0)
+		var depth := rng.randf_range(4.5, 7.5)
+		var x := side * rng.randf_range(10.0, 19.0)
+		var z := -8.0 + float(j) * 8.0 + rng.randf_range(-1.5, 1.5)
+		_box(chunk, Vector3(x, height * 0.5 - 2.0, z), Vector3(width, height, depth), mat_building)
+		# Architectural ribs and sparse lit windows.
+		for y in range(1, int(height), 2):
+			if rng.randf() > 0.3:
+				var face_x := x - side * (width * 0.5 + 0.015)
+				_box(chunk, Vector3(face_x, float(y) - 1.8, z), Vector3(0.025, 0.055, depth * 0.72), mat_window if rng.randf() > 0.6 else mat_dim)
+		for local_z in [-depth * 0.42, depth * 0.42]:
+			_box(chunk, Vector3(x - side * (width * 0.5 + 0.025), height * 0.5 - 2.0, z + local_z), Vector3(0.035, height * 0.92, 0.045), mat_dim)
+		# Rooftop antenna.
+		if (index + j) % 2 == 0:
+			_box(chunk, Vector3(x, height - 0.8, z), Vector3(0.045, 3.0, 0.045), mat_dim)
+
+func _make_code_rain() -> void:
+	# Label3D glyphs are geometry in the 3D scene, not a flat background image.
+	for i in 64:
+		var side := -1.0 if i % 2 == 0 else 1.0
+		var stream := Node3D.new()
+		var x := side * rng.randf_range(6.3, 26.0)
+		var z := rng.randf_range(-150.0, 8.0)
+		stream.position = Vector3(x, rng.randf_range(1.0, 17.0), z)
+		add_child(stream)
+		var length := rng.randi_range(7, 16)
+		for j in length:
+			var glyph := Label3D.new()
+			glyph.font = font
+			glyph.text = _random_glyph()
+			glyph.font_size = 42
+			glyph.pixel_size = rng.randf_range(0.009, 0.015)
+			glyph.position.y = -float(j) * 0.62
+			glyph.modulate = Color("a9ffd0") if j == 0 else Color(0.12, 0.95, 0.43, maxf(0.12, 1.0 - float(j) / float(length)))
+			glyph.outline_size = 0
+			glyph.no_depth_test = false
+			glyph.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			stream.add_child(glyph)
+		glyph_streams.append({"node": stream, "speed": rng.randf_range(2.0, 5.5), "reset_y": rng.randf_range(13.0, 23.0), "length": length})
+
+func _random_glyph() -> String:
+	const GLYPHS := "01アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワンΞΣΦΨΩ"
+	return GLYPHS[rng.randi_range(0, GLYPHS.length() - 1)]
+
+func advance(distance: float, delta: float) -> void:
+	elapsed += delta
+	for chunk in chunks:
+		chunk.position.z += distance
+		if chunk.position.z > CHUNK_LENGTH + 12.0:
+			chunk.position.z -= CHUNK_LENGTH * CHUNK_COUNT
+	for stream_data in glyph_streams:
+		var stream: Node3D = stream_data.node
+		stream.position.z += distance * 0.35
+		if stream.position.z > 14.0:
+			stream.position.z -= 164.0
+		if not reduced_motion:
+			stream.position.y -= float(stream_data.speed) * delta
+			if stream.position.y < -float(stream_data.length) * 0.3:
+				stream.position.y = float(stream_data.reset_y)
+				# Refresh only the lead glyph to keep the effect inexpensive.
+				var lead := stream.get_child(0) as Label3D
+				lead.text = _random_glyph()
+
+func _box(parent: Node3D, pos: Vector3, size: Vector3, material: Material) -> MeshInstance3D:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.material_override = material
+	instance.position = pos
+	parent.add_child(instance)
+	return instance

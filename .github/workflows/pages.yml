@@ -1,0 +1,71 @@
+name: Deploy web edition to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+      - arena/3131cff8-matrix-runner
+    paths:
+      - 'web/**'
+      - 'assets/fonts/**'
+      - 'assets/icon.svg'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Run WebGL browser smoke test
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+        run: |
+          npm run preview -- --port 4173 > /tmp/matrix-runner-preview.log 2>&1 &
+          PREVIEW_PID=$!
+          trap 'kill "$PREVIEW_PID" 2>/dev/null || true' EXIT
+          set -o pipefail
+          set +e
+          npm run test:browser 2>&1 | tee /tmp/matrix-browser-test.log
+          TEST_STATUS=${PIPESTATUS[0]}
+          set -e
+          if [[ "$TEST_STATUS" -ne 0 ]]; then
+            while IFS= read -r line; do
+              echo "::error title=WebGL browser test::${line//'%'/'%25'}"
+            done < <(tail -35 /tmp/matrix-browser-test.log)
+            cat /tmp/matrix-runner-preview.log
+            exit "$TEST_STATUS"
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -21,5 +21,18 @@ mono_crash.*.json
 
 # Export outputs
 *.exe
+*.x86_64
+*.zip
+/builds/
+/google_drive/
 # Uncomment if your project does not version PCK files as runtime dependencies.
 # *.pck
+
+# Test and capture artifacts
+/test-results/
+/web/test-results/
+
+# Parallel web edition
+/web/node_modules/
+/web/dist/
+/web/.vite/

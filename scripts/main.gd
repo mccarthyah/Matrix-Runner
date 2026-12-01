@@ -1,0 +1,522 @@
+extends Node3D
+## MATRIX // RUNNER — game state, procedural director, collision and persistence.
+
+const WorldScript = preload("res://scripts/world_environment.gd")
+const PlayerScript = preload("res://scripts/player.gd")
+const EntityScript = preload("res://scripts/entities.gd")
+const HudScript = preload("res://scripts/hud.gd")
+const AudioScript = preload("res://scripts/synth_audio.gd")
+
+const PLAYER_Z := 4.0
+const SPAWN_Z := -112.0
+const SAVE_PATH := "user://matrix_runner.cfg"
+const BASE_SPEED := 18.0
+const MAX_SPEED := 34.0
+
+enum State { MENU, RUNNING, PAUSED, GAME_OVER }
+
+var state := State.MENU
+var world: Node3D
+var player: Node3D
+var camera: Camera3D
+var entity_root: Node3D
+var hud: CanvasLayer
+var audio: Node
+var entities: Array[Node3D] = []
+var rng := RandomNumberGenerator.new()
+
+var distance := 0.0
+var shards := 0
+var score := 0
+var best_score := 0
+var speed := BASE_SPEED
+var elapsed := 0.0
+var next_row_at := 24.0
+var row_index := 0
+var total_shards := 0
+var sound_enabled := true
+var reduced_motion := false
+var shake_time := 0.0
+var menu_time := 0.0
+var swipe_start := Vector2.ZERO
+var swipe_active := false
+var test_mode := false
+
+func _ready() -> void:
+	rng.randomize()
+	_load_save()
+	_build_input_map()
+	entity_root = Node3D.new()
+	entity_root.name = "Entities"
+	add_child(entity_root)
+	world = WorldScript.new()
+	world.name = "DigitalWorld"
+	add_child(world)
+	player = PlayerScript.new()
+	player.name = "Runner"
+	add_child(player)
+	_build_camera()
+	audio = AudioScript.new()
+	add_child(audio)
+	audio.enabled = sound_enabled
+	hud = HudScript.new()
+	add_child(hud)
+	_connect_ui()
+	world.reduced_motion = reduced_motion
+	hud.set_reduced_motion(reduced_motion)
+	hud.set_sound(sound_enabled)
+	hud.show_menu(best_score)
+	player.jumped.connect(func(): audio.play("jump"))
+	player.slid.connect(func(): audio.play("slide"))
+	# Opt-in automated smoke test: godot --path . -- --smoke-test
+	if "--smoke-test" in OS.get_cmdline_user_args():
+		test_mode = true
+		call_deferred("_run_smoke_test")
+
+func _build_camera() -> void:
+	camera = Camera3D.new()
+	camera.name = "ChaseCamera"
+	camera.position = Vector3(0, 5.1, 12.5)
+	camera.fov = 62.0
+	camera.near = 0.1
+	camera.far = 240.0
+	add_child(camera)
+	camera.look_at(Vector3(0, 1.25, -7.0), Vector3.UP)
+	camera.current = true
+
+func _build_input_map() -> void:
+	_add_key_action("move_left", [KEY_A, KEY_LEFT])
+	_add_key_action("move_right", [KEY_D, KEY_RIGHT])
+	_add_key_action("jump", [KEY_W, KEY_UP, KEY_SPACE])
+	_add_key_action("slide", [KEY_S, KEY_DOWN])
+	_add_key_action("pause", [KEY_ESCAPE, KEY_P])
+
+func _add_key_action(action: StringName, keys: Array) -> void:
+	if not InputMap.has_action(action):
+		InputMap.add_action(action)
+	for key in keys:
+		var event := InputEventKey.new()
+		event.physical_keycode = key
+		InputMap.action_add_event(action, event)
+
+func _connect_ui() -> void:
+	hud.start_requested.connect(start_run)
+	hud.restart_requested.connect(start_run)
+	hud.resume_requested.connect(resume_run)
+	hud.quit_to_menu_requested.connect(return_to_menu)
+	hud.pause_requested.connect(pause_run)
+	hud.lane_requested.connect(_move_lane)
+	hud.jump_requested.connect(_jump)
+	hud.slide_requested.connect(_slide)
+	hud.sound_toggled.connect(_toggle_sound)
+	hud.motion_toggled.connect(_toggle_motion)
+
+func start_run() -> void:
+	_clear_entities()
+	distance = 0.0
+	shards = 0
+	score = 0
+	speed = BASE_SPEED
+	elapsed = 0.0
+	shake_time = 0.0
+	next_row_at = 24.0
+	row_index = 0
+	state = State.RUNNING
+	player.reset()
+	player.start()
+	hud.show_game()
+	hud.update_stats(0, 0, 0, speed)
+	hud.begin_countdown()
+	audio.play("start")
+	# Readable opening sequence before procedural patterns take over.
+	_spawn_shard_line(1, -28.0, 5)
+	_spawn_entity(EntityScript.Kind.BARRIER, 1, -48.0)
+	_spawn_shard_line(0, -59.0, 4)
+	_spawn_entity(EntityScript.Kind.WALL, 1, -72.0)
+	_spawn_entity(EntityScript.Kind.BEAM, 0, -90.0)
+
+func pause_run() -> void:
+	if state != State.RUNNING:
+		return
+	state = State.PAUSED
+	hud.show_pause()
+	audio.play("click")
+
+func resume_run() -> void:
+	if state != State.PAUSED:
+		return
+	state = State.RUNNING
+	hud.hide_pause()
+	audio.play("click")
+
+func return_to_menu() -> void:
+	_clear_entities()
+	state = State.MENU
+	player.reset()
+	hud.show_menu(best_score)
+	audio.play("click")
+
+func end_run() -> void:
+	if state != State.RUNNING:
+		return
+	state = State.GAME_OVER
+	player.enabled = false
+	player.trail.emitting = false
+	shake_time = 0.0 if reduced_motion else 0.45
+	hud.impact()
+	audio.play("hit")
+	var old_best := best_score
+	best_score = maxi(best_score, score)
+	_save()
+	hud.show_results(score, int(distance), shards, best_score, score > old_best and score > 0)
+
+func _physics_process(delta: float) -> void:
+	match state:
+		State.MENU:
+			menu_time += delta
+			world.advance(delta * 2.2, delta)
+			player.tick(delta, 0.0)
+			_update_menu_camera(delta)
+		State.RUNNING:
+			elapsed += delta
+			speed = minf(MAX_SPEED, BASE_SPEED + distance * 0.0075)
+			var travel := speed * delta
+			distance += travel
+			score = int(distance * 10.0) + shards * 100
+			world.advance(travel, delta)
+			player.tick(delta, speed)
+			_update_camera(delta)
+			_update_entities(travel, delta)
+			if distance >= next_row_at:
+				_spawn_pattern()
+				var spacing := lerpf(24.0, 17.0, inverse_lerp(BASE_SPEED, MAX_SPEED, speed))
+				next_row_at = distance + spacing
+			hud.update_stats(score, int(distance), shards, speed)
+		State.GAME_OVER:
+			world.advance(0.0, delta)
+			player.tick(delta, 0.0)
+			_update_camera(delta)
+		State.PAUSED:
+			pass
+
+func _update_menu_camera(delta: float) -> void:
+	var target_x := 1.2 + sin(menu_time * 0.16) * 0.3
+	camera.position.x = lerpf(camera.position.x, target_x, 1.0 - exp(-delta * 2.0))
+	camera.position.y = lerpf(camera.position.y, 4.8, 1.0 - exp(-delta * 2.0))
+	camera.look_at(Vector3(0, 1.35, -7.0), Vector3.UP)
+
+func _update_camera(delta: float) -> void:
+	var target_x := player.position.x * 0.17
+	camera.position.x = lerpf(camera.position.x, target_x, 1.0 - exp(-delta * 4.0))
+	camera.position.y = lerpf(camera.position.y, 5.1 + player.position.y * 0.14, 1.0 - exp(-delta * 5.0))
+	camera.fov = lerpf(camera.fov, 62.0 + inverse_lerp(BASE_SPEED, MAX_SPEED, speed) * 5.0, 1.0 - exp(-delta * 2.0))
+	if shake_time > 0.0:
+		shake_time -= delta
+		camera.h_offset = rng.randf_range(-0.12, 0.12) * shake_time
+		camera.v_offset = rng.randf_range(-0.09, 0.09) * shake_time
+	else:
+		camera.h_offset = lerpf(camera.h_offset, 0.0, 1.0 - exp(-delta * 12.0))
+		camera.v_offset = lerpf(camera.v_offset, 0.0, 1.0 - exp(-delta * 12.0))
+	camera.look_at(Vector3(player.position.x * 0.08, 1.25 + player.position.y * 0.1, -7.0), Vector3.UP)
+
+func _spawn_entity(kind: EntityScript.Kind, lane: int, z: float) -> Node3D:
+	var entity := EntityScript.new()
+	entity_root.add_child(entity)
+	entity.configure(kind, lane, z)
+	entities.append(entity)
+	return entity
+
+func _spawn_shard_line(lane: int, z: float, count: int = 4) -> void:
+	for i in count:
+		_spawn_entity(EntityScript.Kind.SHARD, lane, z - float(i) * 2.2)
+
+func _spawn_pattern() -> void:
+	var pattern := rng.randi_range(0, 8)
+	if row_index < 2:
+		pattern = [0, 6, 7][row_index]
+	row_index += 1
+	var a := rng.randi_range(0, 2)
+	var b := (a + rng.randi_range(1, 2)) % 3
+	var safe := 3 - a - b
+	match pattern:
+		0: # One full firewall; read and change lane.
+			_spawn_entity(EntityScript.Kind.WALL, a, SPAWN_Z)
+			_spawn_shard_line(b, SPAWN_Z + 4.0, 4)
+		1: # Two threats, one clean lane.
+			_spawn_entity(EntityScript.Kind.WALL, a, SPAWN_Z)
+			_spawn_entity(EntityScript.Kind.BARRIER, b, SPAWN_Z)
+			_spawn_shard_line(safe, SPAWN_Z + 3.0, 4)
+		2: # Synchronized low barriers; jump anywhere.
+			for lane in 3:
+				_spawn_entity(EntityScript.Kind.BARRIER, lane, SPAWN_Z)
+			_spawn_shard_line(a, SPAWN_Z + 5.0, 3)
+		3: # Synchronized overhead trace beams; slide anywhere.
+			for lane in 3:
+				_spawn_entity(EntityScript.Kind.BEAM, lane, SPAWN_Z)
+			_spawn_shard_line(a, SPAWN_Z + 5.0, 3)
+		4: # Twin firewalls with a single opening.
+			_spawn_entity(EntityScript.Kind.WALL, a, SPAWN_Z)
+			_spawn_entity(EntityScript.Kind.WALL, b, SPAWN_Z)
+			_spawn_shard_line(safe, SPAWN_Z + 4.0, 4)
+		5: # Mixed response; safe lane remains available.
+			_spawn_entity(EntityScript.Kind.BEAM, a, SPAWN_Z)
+			_spawn_entity(EntityScript.Kind.WALL, b, SPAWN_Z)
+			_spawn_shard_line(safe, SPAWN_Z + 3.0, 4)
+		6: # Breather / data trail.
+			_spawn_shard_line(a, SPAWN_Z + 4.0, 7)
+		7:
+			_spawn_entity(EntityScript.Kind.BARRIER, a, SPAWN_Z)
+			_spawn_shard_line((a + 1) % 3, SPAWN_Z + 4.0, 4)
+		8:
+			_spawn_entity(EntityScript.Kind.BEAM, a, SPAWN_Z)
+			_spawn_shard_line((a + 2) % 3, SPAWN_Z + 4.0, 4)
+
+func _update_entities(travel: float, delta: float) -> void:
+	for i in range(entities.size() - 1, -1, -1):
+		var entity := entities[i]
+		if not is_instance_valid(entity):
+			entities.remove_at(i)
+			continue
+		entity.advance(travel, delta)
+		if not entity.active:
+			entities.remove_at(i)
+			entity.queue_free()
+			continue
+		var dz := absf(entity.position.z - PLAYER_Z)
+		var dx := absf(entity.position.x - player.position.x)
+		if entity.kind == EntityScript.Kind.SHARD:
+			if dz < 0.95 and dx < 0.9 and absf((player.position.y + 1.1) - entity.position.y) < 1.5:
+				_collect_shard(entity)
+				entities.remove_at(i)
+			continue
+		if dz < 0.72 and dx < 1.02 and not player.invulnerable:
+			var collision := false
+			match entity.kind:
+				EntityScript.Kind.BARRIER:
+					collision = player.position.y < 0.82
+				EntityScript.Kind.BEAM:
+					collision = not player.is_sliding()
+				EntityScript.Kind.WALL:
+					collision = true
+			if collision:
+				end_run()
+				return
+
+func _collect_shard(entity: Node3D) -> void:
+	var burst_position := entity.position
+	shards += 1
+	total_shards += 1
+	entity.deactivate()
+	entity.queue_free()
+	_spawn_pickup_burst(burst_position)
+	audio.play("pickup")
+	hud.pickup()
+	if shards % 10 == 0:
+		hud.show_toast("DATA CHAIN  × %02d" % shards, 1.2)
+
+func _spawn_pickup_burst(pos: Vector3) -> void:
+	var particles := CPUParticles3D.new()
+	particles.position = pos
+	particles.amount = 16
+	particles.lifetime = 0.45
+	particles.one_shot = true
+	particles.explosiveness = 0.95
+	particles.direction = Vector3(0, 1, 0)
+	particles.spread = 180.0
+	particles.gravity = Vector3(0, -3, 0)
+	particles.initial_velocity_min = 1.2
+	particles.initial_velocity_max = 3.4
+	particles.scale_amount_min = 0.025
+	particles.scale_amount_max = 0.07
+	particles.color = Color("67ffac")
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3.ONE
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color("a0ffca")
+	material.emission_enabled = true
+	material.emission = Color("2aff81")
+	material.emission_energy_multiplier = 3.0
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mesh.material = material
+	particles.mesh = mesh
+	entity_root.add_child(particles)
+	particles.emitting = true
+	particles.finished.connect(particles.queue_free)
+
+func _clear_entities() -> void:
+	for entity in entities:
+		if is_instance_valid(entity):
+			entity.queue_free()
+	entities.clear()
+	for child in entity_root.get_children():
+		if child is CPUParticles3D:
+			child.queue_free()
+
+func _move_lane(direction: int) -> void:
+	if state != State.RUNNING:
+		return
+	var previous: int = player.lane
+	player.move(direction)
+	if previous != player.lane:
+		audio.play("move")
+
+func _jump() -> void:
+	if state == State.RUNNING:
+		player.jump()
+
+func _slide() -> void:
+	if state == State.RUNNING:
+		player.slide()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.echo:
+		return
+	if event.is_action_pressed("pause"):
+		if state == State.RUNNING:
+			pause_run()
+		elif state == State.PAUSED:
+			resume_run()
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed:
+		if event.physical_keycode == KEY_ENTER:
+			if state == State.MENU or state == State.GAME_OVER:
+				start_run()
+			elif state == State.PAUSED:
+				resume_run()
+			return
+		if event.physical_keycode == KEY_R and state != State.MENU:
+			start_run()
+			return
+	if state != State.RUNNING:
+		return
+	if event.is_action_pressed("move_left"):
+		_move_lane(-1)
+	elif event.is_action_pressed("move_right"):
+		_move_lane(1)
+	elif event.is_action_pressed("jump"):
+		_jump()
+	elif event.is_action_pressed("slide"):
+		_slide()
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			swipe_start = event.position
+			swipe_active = true
+		elif swipe_active:
+			_handle_swipe(event.position - swipe_start)
+			swipe_active = false
+	elif event is InputEventScreenDrag and swipe_active:
+		var difference: Vector2 = event.position - swipe_start
+		if difference.length() > 55.0:
+			_handle_swipe(difference)
+			swipe_active = false
+
+func _handle_swipe(difference: Vector2) -> void:
+	if absf(difference.x) > absf(difference.y):
+		_move_lane(1 if difference.x > 0 else -1)
+	else:
+		if difference.y < 0:
+			_jump()
+		else:
+			_slide()
+
+func _toggle_sound() -> void:
+	sound_enabled = not sound_enabled
+	audio.enabled = sound_enabled
+	hud.set_sound(sound_enabled)
+	audio.play("click")
+	_save()
+
+func _toggle_motion() -> void:
+	reduced_motion = not reduced_motion
+	world.reduced_motion = reduced_motion
+	hud.set_reduced_motion(reduced_motion)
+	_save()
+
+func _load_save() -> void:
+	var config := ConfigFile.new()
+	if config.load(SAVE_PATH) == OK:
+		best_score = int(config.get_value("progress", "best_score", 0))
+		total_shards = int(config.get_value("progress", "total_shards", 0))
+		sound_enabled = bool(config.get_value("settings", "sound", true))
+		reduced_motion = bool(config.get_value("settings", "reduced_motion", false))
+
+func _save() -> void:
+	if test_mode:
+		return
+	var config := ConfigFile.new()
+	config.set_value("progress", "best_score", best_score)
+	config.set_value("progress", "total_shards", total_shards)
+	config.set_value("settings", "sound", sound_enabled)
+	config.set_value("settings", "reduced_motion", reduced_motion)
+	config.save(SAVE_PATH)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and state == State.RUNNING and not test_mode:
+		pause_run()
+
+func _run_smoke_test() -> void:
+	# Exercises actual game state without requiring a window or input device.
+	await get_tree().physics_frame
+	start_run()
+	assert(state == State.RUNNING)
+	assert(player.enabled)
+	_move_lane(-1)
+	assert(player.lane == 0)
+	_move_lane(1)
+	assert(player.lane == 1)
+	_jump()
+	assert(player.vertical_velocity > 0.0)
+	player.invulnerable = true
+	for i in 600:
+		await get_tree().physics_frame
+	assert(distance > 100.0)
+	assert(entities.size() > 0)
+	pause_run()
+	var paused_distance := distance
+	for i in 10:
+		await get_tree().physics_frame
+	assert(is_equal_approx(distance, paused_distance))
+	resume_run()
+	assert(state == State.RUNNING)
+	# A barrier must be survivable at jump height.
+	_clear_entities()
+	player.invulnerable = false
+	player.position = Vector3(0, 1.0, PLAYER_Z)
+	player.lane = 1
+	player.vertical_velocity = 0.0
+	player.slide_time = 0.0
+	_spawn_entity(EntityScript.Kind.BARRIER, 1, PLAYER_Z)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert(state == State.RUNNING)
+	# An overhead beam must be survivable while sliding.
+	_clear_entities()
+	player.position = Vector3(0, 0, PLAYER_Z)
+	player.slide()
+	_spawn_entity(EntityScript.Kind.BEAM, 1, PLAYER_Z)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert(state == State.RUNNING)
+	# A same-lane shard must be collected exactly once.
+	_clear_entities()
+	var old_shards := shards
+	_spawn_entity(EntityScript.Kind.SHARD, 1, PLAYER_Z)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert(shards == old_shards + 1)
+	# A full firewall must end the run.
+	_clear_entities()
+	player.slide_time = 0.0
+	_spawn_entity(EntityScript.Kind.WALL, 1, PLAYER_Z)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert(state == State.GAME_OVER)
+	start_run()
+	assert(score == 0 and shards == 0 and state == State.RUNNING)
+	return_to_menu()
+	audio.stop_all()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	print("SMOKE_TEST_PASS: start/input/jump/generation/pause/barrier/beam/shard/collision/restart")
+	get_tree().quit(0)

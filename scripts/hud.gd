@@ -1,0 +1,443 @@
+extends CanvasLayer
+## Resolution-independent terminal UI, including touch controls and menu flow.
+
+signal start_requested
+signal restart_requested
+signal resume_requested
+signal quit_to_menu_requested
+signal pause_requested
+signal sound_toggled
+signal motion_toggled
+signal lane_requested(direction: int)
+signal jump_requested
+signal slide_requested
+
+const GREEN := Color("54ff9f")
+const PALE := Color("d7ffe6")
+const MUTED := Color("6c9b80")
+const DIM := Color("183e2b")
+const BLACK := Color("020a07")
+
+var font: Font
+var bold: Font
+var regular: Font
+var root: Control
+var menu: Control
+var game_hud: Control
+var pause_screen: Control
+var game_over: Control
+var touch_controls: Control
+var flash: ColorRect
+var toast: Label
+var toast_time := 0.0
+var score_label: Label
+var distance_label: Label
+var shard_label: Label
+var speed_label: Label
+var speed_bar: ProgressBar
+var best_menu_label: Label
+var final_score_label: Label
+var final_distance_label: Label
+var final_shards_label: Label
+var final_best_label: Label
+var new_best_label: Label
+var sound_button: Button
+var motion_button: Button
+var countdown_label: Label
+var countdown_time := 0.0
+var reduced_motion := false
+var sound_enabled := true
+
+func _ready() -> void:
+	font = load("res://assets/fonts/DejaVuSansMono.ttf")
+	bold = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
+	regular = load("res://assets/fonts/DejaVuSans.ttf")
+	layer = 10
+	root = Control.new()
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_build_flash()
+	_build_menu()
+	_build_game_hud()
+	_build_pause()
+	_build_game_over()
+	_build_touch_controls()
+	toast = _label(root, "", 18, GREEN, true)
+	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_place(toast, Control.PRESET_CENTER_TOP, Vector2(-300, 152), Vector2(600, 40))
+	show_menu(0)
+
+func _panel(parent: Control, color: Color, border: Color = Color.TRANSPARENT) -> Panel:
+	var panel := Panel.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.border_color = border
+	style.set_border_width_all(1 if border.a > 0 else 0)
+	style.corner_radius_top_left = 3
+	style.corner_radius_top_right = 3
+	style.corner_radius_bottom_left = 3
+	style.corner_radius_bottom_right = 3
+	panel.add_theme_stylebox_override("panel", style)
+	parent.add_child(panel)
+	return panel
+
+func _label(parent: Control, text: String, font_size: int, color: Color = PALE, use_bold: bool = false) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.add_theme_font_override("font", bold if use_bold else font)
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(label)
+	return label
+
+func _button(parent: Control, text: String, primary: bool = false) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.custom_minimum_size = Vector2(230, 50)
+	button.add_theme_font_override("font", bold)
+	button.add_theme_font_size_override("font_size", 16)
+	button.add_theme_color_override("font_color", BLACK if primary else GREEN)
+	button.add_theme_color_override("font_hover_color", BLACK if primary else PALE)
+	button.add_theme_color_override("font_pressed_color", BLACK)
+	for state in ["normal", "hover", "pressed", "focus"]:
+		var style := StyleBoxFlat.new()
+		style.bg_color = GREEN if primary else Color("071a11")
+		if state == "hover":
+			style.bg_color = Color("8affbc") if primary else Color("123924")
+		if state == "pressed":
+			style.bg_color = PALE
+		style.border_color = GREEN if state == "focus" else (GREEN if primary else DIM)
+		style.set_border_width_all(2 if state == "focus" else 1)
+		style.corner_radius_top_left = 3
+		style.corner_radius_top_right = 3
+		style.corner_radius_bottom_left = 3
+		style.corner_radius_bottom_right = 3
+		style.content_margin_left = 18
+		style.content_margin_right = 18
+		button.add_theme_stylebox_override(state, style)
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	parent.add_child(button)
+	return button
+
+func _line(parent: Control, pos: Vector2, size: Vector2, color: Color = DIM) -> ColorRect:
+	var line := ColorRect.new()
+	line.color = color
+	line.position = pos
+	line.size = size
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(line)
+	return line
+
+func _fullscreen() -> Control:
+	var control := Control.new()
+	control.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(control)
+	control.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	return control
+
+func _place(control: Control, preset: int, offset: Vector2, dimensions: Vector2) -> void:
+	# Position is absolute; offsets are relative to the anchor. Set all four
+	# explicitly so centered/right/bottom controls behave at every resolution.
+	control.set_anchors_preset(preset)
+	control.offset_left = offset.x
+	control.offset_top = offset.y
+	control.offset_right = offset.x + dimensions.x
+	control.offset_bottom = offset.y + dimensions.y
+
+func _build_flash() -> void:
+	flash = ColorRect.new()
+	flash.color = Color(0.2, 1.0, 0.55, 0.0)
+	flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(flash)
+	flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Restrained scanlines and edge vignette using a screen-space shader.
+	var scanlines := ColorRect.new()
+	scanlines.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var shader := Shader.new()
+	shader.code = "shader_type canvas_item; void fragment(){ float scan = sin(UV.y * 900.0) * 0.018; vec2 p = UV * 2.0 - 1.0; float vignette = smoothstep(0.45, 1.42, length(p * vec2(0.83, 1.0))); COLOR = vec4(0.0, 0.07 + scan, 0.025, 0.055 + vignette * 0.29); }"
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	scanlines.material = material
+	root.add_child(scanlines)
+	scanlines.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+func _build_menu() -> void:
+	menu = _fullscreen()
+	var left_shade := _panel(menu, Color(0.005, 0.025, 0.016, 0.94))
+	left_shade.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	left_shade.offset_right = 510
+	var divider := _line(menu, Vector2.ZERO, Vector2.ONE, Color("1e7d47"))
+	divider.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	divider.offset_left = 509
+	divider.offset_right = 510
+	divider.offset_top = 0
+	divider.offset_bottom = 0
+	var brand := _label(menu, "M//R", 19, GREEN, true)
+	brand.position = Vector2(52, 38)
+	var version := _label(menu, "BUILD 4.7.2  /  NODE 01", 11, MUTED)
+	version.position = Vector2(327, 43)
+	var eyebrow := _label(menu, "AN ENDLESS SIGNAL", 13, GREEN)
+	eyebrow.position = Vector2(54, 143)
+	var title := _label(menu, "MATRIX", 64, PALE, true)
+	title.position = Vector2(47, 170)
+	var title_two := _label(menu, "RUNNER", 64, GREEN, true)
+	title_two.position = Vector2(47, 237)
+	var rule := _line(menu, Vector2(54, 324), Vector2(50, 3), GREEN)
+	var subtitle := _label(menu, "The system is everywhere.\nYour only way out is forward.", 17, MUTED)
+	subtitle.position = Vector2(54, 350)
+	subtitle.add_theme_font_override("font", regular)
+	subtitle.add_theme_constant_override("line_spacing", 8)
+	var start := _button(menu, "ENTER THE MATRIX   →", true)
+	start.position = Vector2(54, 448)
+	start.size = Vector2(372, 56)
+	start.pressed.connect(func(): start_requested.emit())
+	best_menu_label = _label(menu, "PERSONAL BEST  000000", 12, MUTED)
+	best_menu_label.position = Vector2(55, 523)
+	var controls := _label(menu, "A D / ← →   SWITCH LANE     SPACE / ↑   JUMP\nS / ↓   SLIDE                 ESC   PAUSE", 11, MUTED)
+	controls.position = Vector2(54, 584)
+	controls.add_theme_constant_override("line_spacing", 9)
+	sound_button = _button(menu, "SOUND  ON")
+	sound_button.custom_minimum_size = Vector2(145, 34)
+	sound_button.position = Vector2(54, 650)
+	sound_button.size = Vector2(145, 34)
+	sound_button.add_theme_font_size_override("font_size", 11)
+	sound_button.pressed.connect(func(): sound_toggled.emit())
+	motion_button = _button(menu, "MOTION  FULL")
+	motion_button.custom_minimum_size = Vector2(170, 34)
+	motion_button.position = Vector2(214, 650)
+	motion_button.size = Vector2(170, 34)
+	motion_button.add_theme_font_size_override("font_size", 11)
+	motion_button.pressed.connect(func(): motion_toggled.emit())
+	# Right-side world annotations.
+	var node_tag := _label(menu, "●  LIVE SIMULATION", 12, GREEN)
+	_place(node_tag, Control.PRESET_TOP_RIGHT, Vector2(-245, 42), Vector2(200, 24))
+	var sector := _label(menu, "SECTOR 07\nDATA STREAM / UNSTABLE", 12, MUTED)
+	_place(sector, Control.PRESET_BOTTOM_RIGHT, Vector2(-278, -95), Vector2(235, 50))
+	sector.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	var hint := _label(menu, "NO END. NO EXIT. JUST RUN.", 12, GREEN)
+	_place(hint, Control.PRESET_BOTTOM_RIGHT, Vector2(-366, -46), Vector2(323, 24))
+
+func _build_game_hud() -> void:
+	game_hud = _fullscreen()
+	game_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var score_title := _label(game_hud, "SCORE", 11, MUTED)
+	score_title.position = Vector2(42, 30)
+	score_label = _label(game_hud, "000000", 34, PALE, true)
+	score_label.position = Vector2(39, 48)
+	var shard_icon := _label(game_hud, "◇", 28, GREEN, true)
+	shard_icon.position = Vector2(42, 108)
+	shard_label = _label(game_hud, "00", 20, GREEN, true)
+	shard_label.position = Vector2(78, 111)
+	var distance_title := _label(game_hud, "DISTANCE", 11, MUTED)
+	_place(distance_title, Control.PRESET_CENTER_TOP, Vector2(-55, 30), Vector2(110, 20))
+	distance_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	distance_label = _label(game_hud, "0000 m", 26, PALE, true)
+	_place(distance_label, Control.PRESET_CENTER_TOP, Vector2(-100, 51), Vector2(200, 40))
+	distance_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var right := Control.new()
+	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	game_hud.add_child(right)
+	_place(right, Control.PRESET_TOP_RIGHT, Vector2(-300, 28), Vector2(258, 90))
+	var status := _label(right, "●  SIGNAL STABLE", 11, GREEN)
+	status.position = Vector2(0, 0)
+	status.size = Vector2(210, 20)
+	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	speed_label = _label(right, "18.0 m/s", 20, PALE, true)
+	speed_label.position = Vector2(0, 26)
+	speed_label.size = Vector2(210, 30)
+	speed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	speed_bar = ProgressBar.new()
+	speed_bar.position = Vector2(58, 65)
+	speed_bar.size = Vector2(152, 3)
+	speed_bar.max_value = 34.0
+	speed_bar.value = 18.0
+	speed_bar.show_percentage = false
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = DIM
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = GREEN
+	speed_bar.add_theme_stylebox_override("background", bg)
+	speed_bar.add_theme_stylebox_override("fill", fill)
+	right.add_child(speed_bar)
+	var pause_button := _button(game_hud, "Ⅱ")
+	pause_button.custom_minimum_size = Vector2(40, 40)
+	_place(pause_button, Control.PRESET_TOP_RIGHT, Vector2(-67, 28), Vector2(40, 40))
+	pause_button.pressed.connect(func(): pause_requested.emit())
+	var footer := _label(game_hud, "STAY IN THE STREAM  //  COLLECT DATA  //  AVOID FIREWALLS", 11, MUTED)
+	_place(footer, Control.PRESET_CENTER_BOTTOM, Vector2(-330, -38), Vector2(660, 24))
+	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	countdown_label = _label(game_hud, "", 26, GREEN, true)
+	_place(countdown_label, Control.PRESET_CENTER, Vector2(-300, -130), Vector2(600, 80))
+	countdown_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+func _build_pause() -> void:
+	pause_screen = _fullscreen()
+	var shade := _panel(pause_screen, Color(0.0, 0.015, 0.008, 0.88))
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var box := _panel(pause_screen, Color("04120c"), DIM)
+	_place(box, Control.PRESET_CENTER, Vector2(-245, -210), Vector2(490, 420))
+	var eyebrow := _label(box, "// SIMULATION SUSPENDED", 12, GREEN)
+	eyebrow.position = Vector2(42, 34)
+	var title := _label(box, "PAUSED", 42, PALE, true)
+	title.position = Vector2(38, 70)
+	var copy := _label(box, "Take a breath. The code can wait.", 14, MUTED)
+	copy.position = Vector2(42, 137)
+	copy.add_theme_font_override("font", regular)
+	var resume := _button(box, "RESUME RUN   →", true)
+	resume.position = Vector2(42, 199)
+	resume.size = Vector2(406, 52)
+	resume.pressed.connect(func(): resume_requested.emit())
+	var restart := _button(box, "RESTART")
+	restart.custom_minimum_size = Vector2(194, 46)
+	restart.position = Vector2(42, 266)
+	restart.size = Vector2(194, 46)
+	restart.pressed.connect(func(): restart_requested.emit())
+	var menu_button := _button(box, "MAIN MENU")
+	menu_button.custom_minimum_size = Vector2(196, 46)
+	menu_button.position = Vector2(252, 266)
+	menu_button.size = Vector2(196, 46)
+	menu_button.pressed.connect(func(): quit_to_menu_requested.emit())
+	var hint := _label(box, "ESC TO RESUME", 11, MUTED)
+	hint.position = Vector2(42, 350)
+
+func _build_game_over() -> void:
+	game_over = _fullscreen()
+	var shade := _panel(game_over, Color(0.0, 0.012, 0.007, 0.9))
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var box := _panel(game_over, Color("04120c"), DIM)
+	_place(box, Control.PRESET_CENTER, Vector2(-290, -258), Vector2(580, 516))
+	var eyebrow := _label(box, "// CONNECTION TERMINATED", 12, GREEN)
+	eyebrow.position = Vector2(46, 32)
+	var title := _label(box, "SIGNAL LOST", 42, PALE, true)
+	title.position = Vector2(41, 68)
+	new_best_label = _label(box, "NEW PERSONAL BEST", 12, GREEN, true)
+	new_best_label.position = Vector2(369, 44)
+	var score_title := _label(box, "FINAL SCORE", 11, MUTED)
+	score_title.position = Vector2(46, 139)
+	final_score_label = _label(box, "000000", 48, GREEN, true)
+	final_score_label.position = Vector2(41, 157)
+	_line(box, Vector2(46, 230), Vector2(488, 1))
+	var d_title := _label(box, "DISTANCE", 11, MUTED)
+	d_title.position = Vector2(46, 254)
+	final_distance_label = _label(box, "0 m", 22, PALE, true)
+	final_distance_label.position = Vector2(43, 277)
+	var s_title := _label(box, "DATA SHARDS", 11, MUTED)
+	s_title.position = Vector2(225, 254)
+	final_shards_label = _label(box, "0", 22, PALE, true)
+	final_shards_label.position = Vector2(222, 277)
+	var b_title := _label(box, "PERSONAL BEST", 11, MUTED)
+	b_title.position = Vector2(397, 254)
+	final_best_label = _label(box, "0", 22, PALE, true)
+	final_best_label.position = Vector2(394, 277)
+	var retry := _button(box, "RE-ENTER THE MATRIX   →", true)
+	retry.position = Vector2(46, 347)
+	retry.size = Vector2(488, 54)
+	retry.pressed.connect(func(): restart_requested.emit())
+	var menu_button := _button(box, "RETURN TO MAIN MENU")
+	menu_button.position = Vector2(46, 417)
+	menu_button.size = Vector2(488, 44)
+	menu_button.pressed.connect(func(): quit_to_menu_requested.emit())
+
+func _build_touch_controls() -> void:
+	touch_controls = _fullscreen()
+	touch_controls.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var left := _button(touch_controls, "←")
+	left.custom_minimum_size = Vector2(64, 58)
+	_place(left, Control.PRESET_BOTTOM_LEFT, Vector2(28, -92), Vector2(64, 58))
+	left.pressed.connect(func(): lane_requested.emit(-1))
+	var right := _button(touch_controls, "→")
+	right.custom_minimum_size = Vector2(64, 58)
+	_place(right, Control.PRESET_BOTTOM_LEFT, Vector2(104, -92), Vector2(64, 58))
+	right.pressed.connect(func(): lane_requested.emit(1))
+	var slide_button := _button(touch_controls, "SLIDE")
+	slide_button.custom_minimum_size = Vector2(76, 58)
+	_place(slide_button, Control.PRESET_BOTTOM_RIGHT, Vector2(-196, -92), Vector2(76, 58))
+	slide_button.pressed.connect(func(): slide_requested.emit())
+	var jump_button := _button(touch_controls, "JUMP", true)
+	jump_button.custom_minimum_size = Vector2(76, 58)
+	_place(jump_button, Control.PRESET_BOTTOM_RIGHT, Vector2(-104, -92), Vector2(76, 58))
+	jump_button.pressed.connect(func(): jump_requested.emit())
+	touch_controls.visible = DisplayServer.is_touchscreen_available()
+
+func show_menu(best: int) -> void:
+	menu.visible = true
+	game_hud.visible = false
+	pause_screen.visible = false
+	game_over.visible = false
+	touch_controls.visible = false
+	best_menu_label.text = "PERSONAL BEST  %06d" % best
+
+func show_game() -> void:
+	menu.visible = false
+	game_hud.visible = true
+	pause_screen.visible = false
+	game_over.visible = false
+	touch_controls.visible = DisplayServer.is_touchscreen_available()
+
+func show_pause() -> void:
+	pause_screen.visible = true
+	touch_controls.visible = false
+
+func hide_pause() -> void:
+	pause_screen.visible = false
+	touch_controls.visible = DisplayServer.is_touchscreen_available()
+
+func show_results(score: int, distance: int, shards: int, best: int, is_best: bool) -> void:
+	game_hud.visible = false
+	touch_controls.visible = false
+	game_over.visible = true
+	final_score_label.text = "%06d" % score
+	final_distance_label.text = "%d m" % distance
+	final_shards_label.text = "%02d" % shards
+	final_best_label.text = "%06d" % best
+	new_best_label.visible = is_best
+
+func update_stats(score: int, distance: int, shards: int, speed: float) -> void:
+	score_label.text = "%06d" % score
+	distance_label.text = "%04d m" % distance
+	shard_label.text = "%02d" % shards
+	speed_label.text = "%.1f m/s" % speed
+	speed_bar.value = speed
+
+func show_toast(text: String, duration: float = 1.0) -> void:
+	toast.text = text
+	toast_time = duration
+	toast.modulate.a = 1.0
+
+func begin_countdown() -> void:
+	countdown_time = 2.6
+	countdown_label.text = "JACK IN"
+
+func set_sound(enabled: bool) -> void:
+	sound_enabled = enabled
+	sound_button.text = "SOUND  ON" if enabled else "SOUND  OFF"
+
+func set_reduced_motion(enabled: bool) -> void:
+	reduced_motion = enabled
+	motion_button.text = "MOTION  LOW" if enabled else "MOTION  FULL"
+
+func _process(delta: float) -> void:
+	if toast_time > 0.0:
+		toast_time -= delta
+		toast.modulate.a = minf(1.0, toast_time * 3.0)
+	else:
+		toast.text = ""
+	if countdown_time > 0.0:
+		countdown_time -= delta
+		if countdown_time > 1.65:
+			countdown_label.text = "JACK IN"
+		elif countdown_time > 0.75:
+			countdown_label.text = "FOLLOW THE SIGNAL"
+		elif countdown_time > 0.0:
+			countdown_label.text = "RUN."
+		else:
+			countdown_label.text = ""
+	flash.color.a = lerpf(flash.color.a, 0.0, 1.0 - exp(-delta * 8.0))
+
+func impact() -> void:
+	flash.color = Color(0.45, 1.0, 0.35, 0.3 if not reduced_motion else 0.12)
+
+func pickup() -> void:
+	flash.color = Color(0.1, 1.0, 0.55, 0.075)
