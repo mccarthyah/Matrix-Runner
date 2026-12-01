@@ -95,6 +95,7 @@ try {
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
     return pose.y > 0.2 && pose.leftThigh < -0.5 && pose.rightThigh > 0.5
+      && Math.abs(pose.leftThigh + pose.rightThigh) < 0.04
       && Math.abs(pose.leftHipRoll) < 0.05 && Math.abs(pose.rightHipRoll) < 0.05
       && pose.leftKnee < -0.45 && pose.rightKnee > -0.3;
   });
