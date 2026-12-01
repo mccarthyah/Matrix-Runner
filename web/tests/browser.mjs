@@ -66,14 +66,18 @@ try {
   await waitForState('menu');
   console.log('BROWSER_STAGE: menu-and-character');
   const visual = (await snapshot()).visual;
-  assert.equal(visual.runnerHead, 'SphereGeometry', 'runner retains the volumetric helmet shell');
-  assert.ok(Math.abs(visual.runnerHeight - 2.75 * 0.75) < 0.0001, 'runner is exactly 25% shorter');
-  assert.equal(visual.headRadius, 0.35, 'helmet radius stays unchanged');
-  assert.equal(visual.character.torso, 'CylinderGeometry', 'runner has a shaped armor torso');
-  assert.ok(visual.character.armorPanels >= 18, 'runner has layered ceramic armor');
-  assert.equal(visual.character.visorVisible, true, 'wraparound visor is visible');
-  assert.equal(visual.character.powerSpineVisible, true, 'illuminated rear power spine is visible');
-  assert.equal(visual.character.armoredBoots, 2);
+  assert.equal(visual.runnerHead, 'SphereGeometry', 'runner has a volumetric human face');
+  assert.ok(Math.abs(visual.runnerHeight - 2.75 * 0.75) < 0.0001, 'overall collision height stays unchanged');
+  assert.equal(visual.headRadius, 0.145, 'head uses natural human proportions');
+  assert.ok(visual.headRadius < visual.runnerHeight / 10, 'head is less than one tenth of total height');
+  assert.equal(visual.character.torso, 'BufferGeometry', 'runner has smoothly contoured tactical clothing');
+  assert.ok(visual.character.gearPanels >= 3, 'runner has separate fitted tactical equipment');
+  assert.equal(visual.character.visorVisible, true, 'narrow eye visor is visible');
+  assert.equal(visual.character.hoodVisible, true, 'cloth hood is visible');
+  assert.equal(visual.character.faceVisible, true, 'human face is visible inside the hood');
+  assert.ok(visual.character.fabricRoughness >= 0.9, 'cloth uses a rough non-metallic surface');
+  assert.equal(visual.character.powerSpineVisible, true, 'subtle illuminated rear power spine is visible');
+  assert.equal(visual.character.runningShoes, 2);
   assert.equal(visual.character.gloves, 2);
   assert.ok(visual.rainStreams >= 160, 'dense multi-layer glyph rain is active');
   await page.screenshot({ path: `${output}menu.png` });
@@ -435,7 +439,7 @@ try {
   assert.equal(impact.visual.powerupAura.visible, false);
   assert.equal(impact.visual.runnerVisible, false, 'the intact runner disappears at impact');
   assert.equal(impact.visual.shatter.active, true);
-  assert.equal(impact.visual.shatter.count, 96, 'the runner becomes small armor fragments');
+  assert.equal(impact.visual.shatter.count, 96, 'the runner becomes small clothing and equipment fragments');
   assert.equal(await page.$eval('#gameover-screen', (node) => node.classList.contains('is-hidden')), true, 'results do not appear instantly');
   await page.waitForFunction(() => {
     const snap = window.__MATRIX_RUNNER__.getSnapshot();
@@ -448,7 +452,7 @@ try {
     shattering.visual.shatter.sampleX - impact.visual.shatter.sampleX,
     shattering.visual.shatter.sampleY - impact.visual.shatter.sampleY,
     shattering.visual.shatter.sampleZ - impact.visual.shatter.sampleZ,
-  ) > 0.01, 'armor fragments move after the impact');
+  ) > 0.01, 'operative fragments move after the impact');
   assert.equal(await page.$eval('#gameover-screen', (node) => node.classList.contains('is-hidden')), true);
   assert.equal(await page.$eval('#toast', (node) => node.classList.contains('is-visible')), false, 'fatal shatter clears the stale next-hit warning');
   await page.screenshot({ path: `${output}shatter.png` });
@@ -588,7 +592,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/cybernetic-character/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } finally {
   await browser.close();

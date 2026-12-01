@@ -13,10 +13,10 @@ const RAIN_PLANE = new THREE.PlaneGeometry(1, 1);
 const SHATTER_GEOMETRY = new THREE.TetrahedronGeometry(1, 0);
 const GLYPHS = '01アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワンΞΣΦΨΩ';
 const RUNNER_HEIGHT = 2.75 * 0.75;
-const HEAD_RADIUS = 0.35;
-const BODY_SCALE = (RUNNER_HEIGHT - HEAD_RADIUS * 2) / (2.4 - HEAD_RADIUS);
-const HEAD_Y = RUNNER_HEIGHT - HEAD_RADIUS;
-const HEAD_OFFSET = HEAD_Y - 2.06 * BODY_SCALE;
+const HEAD_RADIUS = 0.145;
+const BODY_SCALE = RUNNER_HEIGHT / 2.0625;
+const HEAD_Y = 1.86 * BODY_SCALE;
+const HEAD_OFFSET = HEAD_Y - 1.69 * BODY_SCALE;
 const JUMP_STRIDE_ANGLE = 0.72;
 const JUMP_LEAD_KNEE_BEND = -0.12;
 const JUMP_TRAIL_KNEE_BEND = -0.68;
@@ -45,6 +45,45 @@ function sphere(parent, position, scale, mat) {
   mesh.position.set(...position);
   const dimensions = Array.isArray(scale) ? scale : [scale, scale, scale];
   mesh.scale.set(...dimensions);
+  parent.add(mesh);
+  return mesh;
+}
+
+function tailored(parent, sections, mat, segments = 24) {
+  // Smooth elliptical rings produce contoured clothing instead of blocky armor.
+  const positions = [];
+  const indices = [];
+  for (const [y, radiusX, radiusZ, offsetZ = 0] of sections) {
+    for (let segment = 0; segment < segments; segment += 1) {
+      const angle = (segment / segments) * Math.PI * 2;
+      positions.push(Math.cos(angle) * radiusX, y, Math.sin(angle) * radiusZ + offsetZ);
+    }
+  }
+  for (let ring = 0; ring < sections.length - 1; ring += 1) {
+    for (let segment = 0; segment < segments; segment += 1) {
+      const next = (segment + 1) % segments;
+      const a = ring * segments + segment;
+      const b = ring * segments + next;
+      const c = (ring + 1) * segments + segment;
+      const d = (ring + 1) * segments + next;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+  const bottom = positions.length / 3;
+  positions.push(0, sections[0][0], sections[0][3] || 0);
+  const top = positions.length / 3;
+  const last = sections[sections.length - 1];
+  positions.push(0, last[0], last[3] || 0);
+  for (let segment = 0; segment < segments; segment += 1) {
+    const next = (segment + 1) % segments;
+    indices.push(bottom, segment, next);
+    indices.push(top, (sections.length - 1) * segments + next, (sections.length - 1) * segments + segment);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, mat);
   parent.add(mesh);
   return mesh;
 }
@@ -248,18 +287,26 @@ export class Runner {
     this.invulnerable = false;
     this.height = RUNNER_HEIGHT;
     this.headRadius = HEAD_RADIUS;
-    // Ivory ceramic armor, a graphite pressure suit, and orange power conduits.
-    this.bodyMat = material(0xe9eee8, 0x302d25, 0.18, 0.34);
-    this.bodyMat.metalness = 0.22;
-    this.suitMat = material(0x111b1c, 0x03110f, 0.18, 0.72);
-    this.suitMat.metalness = 0.16;
-    this.accentMat = material(0xff682e, 0xc9370d, 1.15, 0.3);
-    this.accentMat.metalness = 0.28;
-    this.visorMat = material(0x061416, 0x063b35, 0.62, 0.12);
-    this.visorMat.metalness = 0.85;
-    this.armorPanels = [];
+    // Layered tactical fabrics, visible skin, and restrained cybernetic accents.
+    this.fabricMat = material(0x293338, 0x020807, 0.08, 0.94);
+    this.fabricMat.metalness = 0;
+    this.vestMat = material(0x3b4541, 0x030a08, 0.06, 0.82);
+    this.vestMat.metalness = 0.04;
+    this.pantsMat = material(0x1c2529, 0x020605, 0.05, 0.96);
+    this.pantsMat.metalness = 0;
+    this.suitMat = material(0x11191c, 0x020605, 0.06, 0.86);
+    this.suitMat.metalness = 0;
+    this.skinMat = material(0x9b6b50, 0x160b06, 0.05, 0.88);
+    this.skinMat.metalness = 0;
+    this.soleMat = material(0x747c76, 0x080b09, 0.03, 0.78);
+    this.soleMat.metalness = 0;
+    this.accentMat = material(0xff7040, 0xc9370d, 0.78, 0.46);
+    this.accentMat.metalness = 0.12;
+    this.visorMat = material(0x071719, 0x063b35, 0.52, 0.16);
+    this.visorMat.metalness = 0.68;
+    this.gearPanels = [];
     this.shatterRoot = new THREE.Group();
-    this.shatterRoot.name = 'Shattered runner armor';
+    this.shatterRoot.name = 'Shattered runner clothing and equipment';
     this.shatterRoot.visible = false;
     scene.add(this.shatterRoot);
     this.shatterPieces = [];
@@ -268,58 +315,74 @@ export class Runner {
     this.build();
   }
 
-  armor(mesh) {
-    this.armorPanels.push(mesh);
+  gear(mesh) {
+    this.gearPanels.push(mesh);
     return mesh;
   }
 
-  armorCylinder(parent, position, topRadius, bottomRadius, height, mat, depthScale = 0.85) {
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(topRadius, bottomRadius, height, 8), mat);
-    mesh.position.set(...position);
-    mesh.scale.z = depthScale;
-    parent.add(mesh);
-    return this.armor(mesh);
-  }
-
   build() {
-    this.torso = this.armorCylinder(this.visual, [0, bodyY(1.56), 0], 0.29, 0.2, 0.68 * BODY_SCALE, this.bodyMat, 0.66);
-    this.torso.name = 'Layered ceramic torso';
-    // Separate floating plates keep the silhouette human rather than robotic.
-    this.armor(box(this.visual, [0, bodyY(1.6), -0.16], [0.39, 0.4 * BODY_SCALE, 0.065], this.bodyMat));
-    this.backpack = box(this.visual, [0, bodyY(1.57), 0.165], [0.3, 0.44 * BODY_SCALE, 0.105], this.suitMat);
-    this.backpack.name = 'Illuminated power spine';
-    this.armor(box(this.visual, [0, bodyY(1.57), 0.224], [0.18, 0.32 * BODY_SCALE, 0.025], this.visorMat));
-    for (const x of [-0.105, 0.105]) {
-      box(this.visual, [x, bodyY(1.57), 0.247], [0.026, 0.3 * BODY_SCALE, 0.018], this.accentMat);
+    const jacket = tailored(this.visual, [
+      [bodyY(0.98), 0.16, 0.105], [bodyY(1.08), 0.175, 0.115],
+      [bodyY(1.32), 0.205, 0.12], [bodyY(1.52), 0.235, 0.125],
+      [bodyY(1.60), 0.20, 0.105], [bodyY(1.64), 0.10, 0.085],
+    ], this.fabricMat);
+    jacket.name = 'Contoured hooded jacket';
+    this.torso = tailored(this.visual, [
+      [bodyY(1.12), 0.177, 0.121, -0.005], [bodyY(1.34), 0.21, 0.132, -0.005],
+      [bodyY(1.50), 0.225, 0.135, -0.005], [bodyY(1.55), 0.19, 0.12, -0.005],
+    ], this.vestMat);
+    this.torso.name = 'Fitted tactical vest';
+    this.gear(this.torso);
+    box(this.visual, [0, bodyY(1.34), -0.139], [0.012, 0.39, 0.012], this.suitMat);
+    this.gear(box(this.visual, [0, bodyY(1.18), -0.148], [0.15, 0.10, 0.035], this.vestMat));
+    for (const x of [-0.145, 0.145]) {
+      box(this.visual, [x, bodyY(1.46), -0.112], [0.034, 0.24, 0.025], this.suitMat);
+      box(this.visual, [x, bodyY(1.43), 0.133], [0.034, 0.26, 0.020], this.suitMat);
     }
-    box(this.visual, [0, bodyY(1.25), 0.02], [0.38, 0.055, 0.26], this.accentMat);
-    sphere(this.visual, [0, bodyY(1.06), 0], [0.23, 0.15, 0.17], this.suitMat);
-    this.armor(sphere(this.visual, [0, bodyY(1.08), 0.11], [0.19, 0.12, 0.08], this.bodyMat));
-    this.armorCylinder(this.visual, [0, bodyY(2.01), 0], 0.105, 0.115, 0.16, this.suitMat, 1);
+    tailored(this.visual, [
+      [bodyY(0.96), 0.158, 0.105], [bodyY(1.0), 0.165, 0.11], [bodyY(1.04), 0.16, 0.105],
+    ], this.suitMat, 20);
+    tailored(this.visual, [
+      [bodyY(0.84), 0.15, 0.095], [bodyY(0.94), 0.17, 0.11], [bodyY(1.02), 0.16, 0.105],
+    ], this.pantsMat, 24);
+    this.backpack = box(this.visual, [0, bodyY(1.36), 0.142], [0.19, 0.30, 0.035], this.suitMat);
+    this.backpack.name = 'Low-profile illuminated power spine';
+    this.gear(this.backpack);
+    box(this.visual, [0, bodyY(1.36), 0.165], [0.12, 0.24, 0.018], this.visorMat);
+    for (const x of [-0.055, 0.055]) {
+      box(this.visual, [x, bodyY(1.36), 0.180], [0.012, 0.20, 0.012], this.accentMat);
+    }
+    box(this.visual, [-0.11, bodyY(1.44), -0.145], [0.032, 0.018, 0.012], this.accentMat);
+    sphere(this.visual, [0, bodyY(1.65), 0], [0.065, 0.085, 0.06], this.skinMat);
 
-    // The original head volume is retained as a closed, human-sized helmet.
+    // A human-sized face sits inside a cloth hood, with only a narrow eye visor.
     this.headPivot = new THREE.Group();
-    this.headPivot.position.set(0, bodyY(2.06), 0);
+    this.headPivot.position.set(0, bodyY(1.69), 0);
     this.visual.add(this.headPivot);
-    this.head = sphere(this.headPivot, [0, HEAD_OFFSET, 0], HEAD_RADIUS, this.bodyMat);
-    this.head.name = 'Cybernetic helmet';
-    this.visor = sphere(this.headPivot, [0, HEAD_OFFSET + 0.035, -0.294], [0.295, 0.14, 0.105], this.visorMat);
-    this.visor.name = 'Wraparound dark visor';
-    for (const x of [-0.326, 0.326]) {
-      sphere(this.headPivot, [x, HEAD_OFFSET + 0.01, 0], [0.045, 0.115, 0.13], this.suitMat);
-      sphere(this.headPivot, [x * 1.015, HEAD_OFFSET + 0.01, 0.015], [0.018, 0.055, 0.055], this.accentMat);
+    this.hood = sphere(this.headPivot, [0, HEAD_OFFSET, 0.015], [0.176, 0.2025, 0.165], this.fabricMat);
+    this.hood.name = 'Tailored cloth hood';
+    this.head = sphere(this.headPivot, [0, HEAD_OFFSET - 0.01, -0.105], [HEAD_RADIUS, 0.155, 0.075], this.skinMat);
+    this.head.name = 'Human face';
+    this.visor = sphere(this.headPivot, [0, HEAD_OFFSET + 0.035, -0.171], [0.139, 0.042, 0.027], this.visorMat);
+    this.visor.name = 'Narrow wraparound eye visor';
+    sphere(this.headPivot, [0, HEAD_OFFSET - 0.015, -0.184], [0.022, 0.035, 0.018], this.skinMat);
+    box(this.headPivot, [0, HEAD_OFFSET - 0.075, -0.178], [0.045, 0.006, 0.006], this.suitMat);
+    const hoodRim = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.014, 10, 40), this.suitMat);
+    hoodRim.position.set(0, HEAD_OFFSET - 0.005, -0.128);
+    hoodRim.scale.set(0.9, 1.15, 1);
+    this.headPivot.add(hoodRim);
+    box(this.headPivot, [0, HEAD_OFFSET, 0.180], [0.015, 0.24, 0.015], this.suitMat);
+    for (const x of [-0.165, 0.165]) {
+      box(this.headPivot, [x, HEAD_OFFSET + 0.02, 0], [0.012, 0.04, 0.025], this.accentMat);
     }
-    box(this.headPivot, [0, HEAD_OFFSET + 0.02, 0.327], [0.22, 0.15, 0.035], this.suitMat);
-    box(this.headPivot, [0, HEAD_OFFSET + 0.025, 0.35], [0.04, 0.09, 0.018], this.accentMat);
-    const helmetBand = new THREE.Mesh(new THREE.TorusGeometry(0.315, 0.018, 8, 32), this.suitMat);
-    helmetBand.rotation.x = Math.PI / 2;
-    helmetBand.position.set(0, HEAD_OFFSET - 0.13, 0);
-    this.headPivot.add(helmetBand);
+    for (const x of [-0.055, 0.055]) {
+      box(this.visual, [x, bodyY(1.52), -0.12], [0.008, 0.18, 0.008], this.suitMat);
+    }
 
-    this.leftArm = this.limb([-0.32, bodyY(1.94), 0], false);
-    this.rightArm = this.limb([0.32, bodyY(1.94), 0], false);
-    this.leftLeg = this.limb([-0.16, bodyY(1.01), 0], true);
-    this.rightLeg = this.limb([0.16, bodyY(1.01), 0], true);
+    this.leftArm = this.limb([-0.235, bodyY(1.53), 0], false);
+    this.rightArm = this.limb([0.235, bodyY(1.53), 0], false);
+    this.leftLeg = this.limb([-0.105, bodyY(0.96), 0], true);
+    this.rightLeg = this.limb([0.105, bodyY(0.96), 0], true);
 
     const warmLight = new THREE.PointLight(0xffa36b, 8, 7, 2);
     warmLight.position.set(0, 2.6, 1.6);
@@ -350,50 +413,55 @@ export class Runner {
     const pivot = new THREE.Group();
     pivot.position.set(...position);
     this.visual.add(pivot);
-    const upperLength = (leg ? 0.43 : 0.35) * BODY_SCALE;
-    const lowerLength = (leg ? 0.43 : 0.34) * BODY_SCALE;
-    const radius = leg ? 0.09 : 0.076;
-    const upper = new THREE.Mesh(
-      new THREE.CapsuleGeometry(radius, upperLength - radius * 2, 5, 12), this.suitMat,
-    );
-    upper.position.y = -upperLength * 0.5;
-    pivot.add(upper);
-    this.armorCylinder(pivot, [0, -upperLength * 0.43, 0], radius * 1.34, radius * 1.08,
-      upperLength * 0.64, this.bodyMat, 0.88);
-    box(pivot, [0, -upperLength * 0.43, radius * 0.93], [radius * 0.42, upperLength * 0.38, 0.025], this.accentMat);
-    sphere(pivot, [0, 0, 0], radius * 1.4, this.suitMat);
-    this.armor(sphere(pivot, [0, -0.025, 0], leg ? [radius * 1.3, radius * 0.95, radius * 1.15]
-      : [radius * 1.72, radius * 1.12, radius * 1.45], this.bodyMat));
+    const upperLength = (leg ? 0.44 : 0.32) * BODY_SCALE;
+    const lowerLength = (leg ? 0.44 : 0.30) * BODY_SCALE;
+    const upperMat = leg ? this.pantsMat : this.fabricMat;
+    tailored(pivot, leg ? [
+      [-upperLength, 0.058, 0.065], [-upperLength * 0.78, 0.075, 0.078],
+      [-upperLength * 0.35, 0.098, 0.088], [-upperLength * 0.08, 0.09, 0.082], [0, 0.082, 0.078],
+    ] : [
+      [-upperLength, 0.043, 0.045], [-upperLength * 0.75, 0.05, 0.052],
+      [-upperLength * 0.3, 0.066, 0.06], [0, 0.070, 0.063],
+    ], upperMat, 20);
+    sphere(pivot, [0, -0.01, 0], leg ? [0.085, 0.075, 0.08] : [0.072, 0.07, 0.065], upperMat);
+    const side = Math.sign(position[0]);
+    box(pivot, [side * (leg ? 0.072 : 0.052), -upperLength * 0.48, 0],
+      [0.008, upperLength * 0.55, 0.012], this.vestMat);
 
     const lowerPivot = new THREE.Group();
     lowerPivot.position.y = -upperLength;
-    lowerPivot.rotation.x = leg ? -0.08 : -0.3;
+    lowerPivot.rotation.x = leg ? -0.08 : 0.65;
     pivot.add(lowerPivot);
-    sphere(lowerPivot, [0, 0, 0], radius * 1.18, this.suitMat);
-    this.armor(sphere(lowerPivot, [0, -0.018, -radius * 0.72],
-      [radius * 1.18, radius * 0.88, radius * 0.62], this.bodyMat));
-    const lower = new THREE.Mesh(
-      new THREE.CapsuleGeometry(radius * 0.9, lowerLength - radius * 1.8, 5, 12), this.suitMat,
-    );
-    lower.position.y = -lowerLength * 0.5;
-    lowerPivot.add(lower);
-    this.armorCylinder(lowerPivot, [0, -lowerLength * 0.5, 0], radius * 1.13, radius * 0.88,
-      lowerLength * 0.68, this.bodyMat, 0.86);
-    box(lowerPivot, [0, -lowerLength * 0.48, radius * 0.83], [radius * 0.36, lowerLength * 0.38, 0.022], this.accentMat);
+    tailored(lowerPivot, leg ? [
+      [-lowerLength, 0.048, 0.052], [-lowerLength * 0.55, 0.068, 0.065], [0, 0.058, 0.060],
+    ] : [
+      [-lowerLength, 0.032, 0.034], [-lowerLength * 0.52, 0.05, 0.045], [0, 0.047, 0.045],
+    ], upperMat, 20);
+    sphere(lowerPivot, [0, 0, 0], leg ? [0.059, 0.055, 0.06] : [0.047, 0.045, 0.045], upperMat);
 
     if (leg) {
-      const foot = new THREE.Mesh(new THREE.CapsuleGeometry(0.105, 0.18, 5, 12), this.suitMat);
-      foot.rotation.x = Math.PI / 2;
-      foot.position.set(0, -lowerLength - 0.025, -0.1);
-      foot.name = 'Armored running boot';
-      lowerPivot.add(foot);
-      box(lowerPivot, [0, -lowerLength - 0.09, -0.11], [0.19, 0.035, 0.32], this.accentMat);
-      this.armor(box(lowerPivot, [0, -lowerLength + 0.005, 0.025], [0.17, 0.12, 0.16], this.bodyMat));
+      const foot = sphere(lowerPivot, [0, -lowerLength - 0.025, -0.07], [0.073, 0.06, 0.155], this.suitMat);
+      foot.name = 'Contoured running shoe';
+      box(lowerPivot, [0, -lowerLength - 0.075, -0.075], [0.15, 0.025, 0.31], this.soleMat);
+      sphere(lowerPivot, [0, -lowerLength - 0.02, -0.17], [0.074, 0.04, 0.07], this.fabricMat);
+      for (const z of [-0.12, -0.08, -0.04]) {
+        box(lowerPivot, [0, -lowerLength + 0.025, z], [0.08, 0.008, 0.012], this.soleMat);
+      }
+      box(lowerPivot, [0, -lowerLength - 0.01, 0.083], [0.07, 0.025, 0.012], this.accentMat);
       pivot.userData.boot = foot;
     } else {
-      const glove = sphere(lowerPivot, [0, -lowerLength - 0.012, 0], [0.095, 0.115, 0.088], this.suitMat);
-      glove.name = 'Graphite glove';
-      this.armorCylinder(lowerPivot, [0, -lowerLength + 0.045, 0], 0.094, 0.086, 0.065, this.accentMat, 1);
+      const glove = sphere(lowerPivot, [0, -lowerLength - 0.035, 0], [0.048, 0.065, 0.033], this.suitMat);
+      glove.name = 'Articulated tactical glove';
+      for (const x of [-0.027, -0.009, 0.009, 0.027]) {
+        const finger = new THREE.Mesh(new THREE.CapsuleGeometry(0.008, 0.025, 3, 6), this.suitMat);
+        finger.position.set(x, -lowerLength - 0.095, -0.005);
+        lowerPivot.add(finger);
+      }
+      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.01, 0.03, 3, 6), this.suitMat);
+      thumb.position.set(side * 0.05, -lowerLength - 0.04, -0.005);
+      thumb.rotation.z = side * 0.65;
+      lowerPivot.add(thumb);
+      box(lowerPivot, [0, -lowerLength + 0.005, 0.036], [0.04, 0.012, 0.008], this.accentMat);
       pivot.userData.glove = glove;
     }
     pivot.userData.lowerPivot = lowerPivot;
@@ -413,8 +481,9 @@ export class Runner {
     this.group.updateMatrixWorld(true);
     const sources = [];
     this.visual.traverse((node) => { if (node.isMesh) sources.push(node); });
-    // Weight the broad helmet and torso so every body region contributes fragments.
+    // Weight the hood, face, and torso so every body region contributes fragments.
     const weightedSources = [...sources];
+    for (let i = 0; i < 6; i += 1) weightedSources.push(this.hood);
     for (let i = 0; i < 10; i += 1) weightedSources.push(this.head);
     for (let i = 0; i < 8; i += 1) weightedSources.push(this.torso);
     weightedSources.push(this.visor, this.backpack);
@@ -558,18 +627,18 @@ export class Runner {
     const mirrorSlide = sliding && this.slideDirection > 0;
     const raiseLeft = sliding && mirrorSlide;
     const raiseRight = sliding && !mirrorSlide;
-    const leftThighTarget = airborne ? -JUMP_STRIDE_ANGLE : raiseLeft ? 1.35 : sliding ? 0.55 : -swing * 0.72;
-    const rightThighTarget = airborne ? JUMP_STRIDE_ANGLE : raiseRight ? 1.35 : sliding ? 0.55 : swing * 0.72;
-    const leftShinTarget = airborne ? JUMP_TRAIL_KNEE_BEND : raiseLeft ? -1.65 : sliding ? 0.05 : running ? -0.08 - Math.max(0, swing) * 0.72 : -0.08;
-    const rightShinTarget = airborne ? JUMP_LEAD_KNEE_BEND : raiseRight ? -1.65 : sliding ? 0.05 : running ? -0.08 - Math.max(0, -swing) * 0.72 : -0.08;
+    const leftThighTarget = airborne ? -JUMP_STRIDE_ANGLE : raiseLeft ? 1.35 : sliding ? 0.55 : -swing * 0.78;
+    const rightThighTarget = airborne ? JUMP_STRIDE_ANGLE : raiseRight ? 1.35 : sliding ? 0.55 : swing * 0.78;
+    const leftShinTarget = airborne ? JUMP_TRAIL_KNEE_BEND : raiseLeft ? -1.65 : sliding ? 0.05 : running ? -0.12 - Math.max(0, swing) * 0.82 - Math.max(0, -swing) * 0.22 : -0.12;
+    const rightShinTarget = airborne ? JUMP_LEAD_KNEE_BEND : raiseRight ? -1.65 : sliding ? 0.05 : running ? -0.12 - Math.max(0, -swing) * 0.82 - Math.max(0, swing) * 0.22 : -0.12;
     const leftHipTarget = raiseLeft ? -0.55 : 0;
     const rightHipTarget = raiseRight ? 0.55 : 0;
-    const leftArmTarget = sliding ? (mirrorSlide ? -0.7 : -0.5) : swing;
-    const rightArmTarget = sliding ? (mirrorSlide ? -0.5 : -0.7) : -swing;
-    const leftElbowTarget = sliding ? (mirrorSlide ? -0.55 : -0.45) : -0.3 - Math.max(0, -swing) * 0.25;
-    const rightElbowTarget = sliding ? (mirrorSlide ? -0.45 : -0.55) : -0.3 - Math.max(0, swing) * 0.25;
+    const leftArmTarget = airborne ? 0.55 : sliding ? (mirrorSlide ? -0.7 : -0.5) : swing;
+    const rightArmTarget = airborne ? -0.55 : sliding ? (mirrorSlide ? -0.5 : -0.7) : -swing;
+    const leftElbowTarget = airborne ? 0.65 : sliding ? (mirrorSlide ? -0.55 : -0.45) : running ? 0.85 + Math.max(0, -swing) * 0.25 : 0.12;
+    const rightElbowTarget = airborne ? 0.65 : sliding ? (mirrorSlide ? -0.45 : -0.55) : running ? 0.85 + Math.max(0, swing) * 0.25 : 0.12;
 
-    // Positive body tilt sends the feet forward and shoulders back.
+    // Slides recline; the normal gait leans slightly into the run.
     this.leftArm.rotation.x = THREE.MathUtils.lerp(this.leftArm.rotation.x, leftArmTarget, poseBlend);
     this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, rightArmTarget, poseBlend);
     this.leftLeg.rotation.x = THREE.MathUtils.lerp(this.leftLeg.rotation.x, leftThighTarget, poseBlend);
@@ -584,13 +653,15 @@ export class Runner {
 
     // Tuck the head forward relative to the reclined torso, not head-first.
     this.headPivot.rotation.x = THREE.MathUtils.lerp(this.headPivot.rotation.x, sliding ? -1.4 : 0, poseBlend);
-    const targetTilt = sliding ? 1.0 : this.enabled ? 0.1 : 0;
+    const targetTilt = sliding ? 1.0 : this.enabled ? -0.08 : 0;
     this.visual.rotation.x = THREE.MathUtils.lerp(this.visual.rotation.x, targetTilt, poseBlend);
-    const targetYaw = sliding ? this.slideDirection : running ? Math.sin(this.runTime) * 0.035 : 0;
+    const targetYaw = sliding ? this.slideDirection : running ? Math.sin(this.runTime) * 0.055 : 0;
     this.visual.rotation.y = THREE.MathUtils.lerp(this.visual.rotation.y, targetYaw, poseBlend);
-    const targetY = sliding ? 0.16 : running ? Math.abs(Math.sin(this.runTime)) * 0.035 : this.enabled ? 0 : Math.sin(time * 1.2) * 0.025;
+    const targetY = sliding ? 0.16 : running ? Math.abs(Math.sin(this.runTime)) * 0.045 : this.enabled ? 0 : Math.sin(time * 1.2) * 0.025;
     this.visual.position.y = THREE.MathUtils.lerp(this.visual.position.y, targetY, 1 - Math.exp(-delta * 15));
-    this.visual.rotation.z = THREE.MathUtils.lerp(this.visual.rotation.z, (LANES[this.lane] - this.group.position.x) * -0.07, 1 - Math.exp(-delta * 10));
+    const laneLean = (LANES[this.lane] - this.group.position.x) * -0.07;
+    const targetRoll = laneLean + (running ? Math.sin(this.runTime) * 0.018 : 0);
+    this.visual.rotation.z = THREE.MathUtils.lerp(this.visual.rotation.z, targetRoll, 1 - Math.exp(-delta * 10));
     this.shadow.position.y = -this.group.position.y + 0.035;
     this.ring.position.y = -this.group.position.y + 0.04;
     const shadowScale = 1 - Math.min(this.group.position.y * 0.1, 0.45);
