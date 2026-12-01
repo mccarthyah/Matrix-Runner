@@ -4,6 +4,13 @@ export const SPAWN_Z = -112;
 export const BASE_SPEED = 18;
 export const MAX_SPEED = 34;
 export const STUMBLE_DURATION = 10;
+export const MAGNET_DURATION = 8;
+export const BOOST_DURATION = 6;
+export const BOOST_MULTIPLIER = 1.35;
+export const MAGNET_RANGE = 14;
+export const MAGNET_PULL = 12;
+export const POWERUP_ROW_INTERVAL = 5;
+export const POWERUP_Z_OFFSET = -10;
 export const SHARD_HEIGHT = 1.15;
 export const JUMP_VELOCITY = 11.5;
 export const GRAVITY = 30;
@@ -24,10 +31,36 @@ export const EntityKind = Object.freeze({
   BEAM: 'beam',
   WALL: 'wall',
   SHARD: 'shard',
+  MAGNET: 'magnet',
+  BOOST: 'boost',
 });
 
-export function speedForDistance(distance) {
-  return Math.min(MAX_SPEED, BASE_SPEED + Math.max(0, distance) * 0.0075);
+export function isPowerupKind(kind) {
+  return kind === EntityKind.MAGNET || kind === EntityKind.BOOST;
+}
+
+export function isCollectibleKind(kind) {
+  return kind === EntityKind.SHARD || isPowerupKind(kind);
+}
+
+export function isObstacleKind(kind) {
+  return kind === EntityKind.BARRIER || kind === EntityKind.BEAM || kind === EntityKind.WALL;
+}
+
+export function powerupForRow(rowIndex) {
+  if (rowIndex <= 0 || rowIndex % POWERUP_ROW_INTERVAL !== 0) return null;
+  return (rowIndex / POWERUP_ROW_INTERVAL) % 2 === 1 ? EntityKind.MAGNET : EntityKind.BOOST;
+}
+
+export function powerupDuration(kind) {
+  if (kind === EntityKind.MAGNET) return MAGNET_DURATION;
+  if (kind === EntityKind.BOOST) return BOOST_DURATION;
+  return 0;
+}
+
+export function speedForDistance(distance, boostTime = 0) {
+  const baseSpeed = Math.min(MAX_SPEED, BASE_SPEED + Math.max(0, distance) * 0.0075);
+  return baseSpeed * (boostTime > 0 ? BOOST_MULTIPLIER : 1);
 }
 
 export function scoreFor(distance, shards) {
@@ -54,7 +87,7 @@ export function resolveObstacleHit(stumbleTime) {
  * Nine readable rows. Every row has a lane or a universal action that survives.
  * The returned plain data is shared by the renderer and the rules tests.
  */
-export function createPattern(pattern, random = Math.random) {
+export function createPattern(pattern, random = Math.random, powerup = null) {
   const lane = () => Math.floor(random() * 3);
   const a = lane();
   const b = (a + 1 + Math.floor(random() * 2)) % 3;
@@ -96,6 +129,20 @@ export function createPattern(pattern, random = Math.random) {
     default:
       add(EntityKind.BEAM, a); shards((a + 2) % 3, SPAWN_Z + 4); break;
   }
+
+  if (isPowerupKind(powerup)) {
+    // Place pickups behind the response row, never inside another entity or a
+    // firewall lane. At least one clean lane is guaranteed by every pattern.
+    const z = SPAWN_Z + POWERUP_Z_OFFSET;
+    const firstLane = lane();
+    const candidates = Array.from({ length: 3 }, (_, index) => (firstLane + index) % 3);
+    const clearLane = (candidate, avoidWalls) => !rows.some((entity) => entity.lane === candidate && (
+      Math.abs(entity.z - z) < 2.5 || (avoidWalls && entity.kind === EntityKind.WALL)
+    ));
+    const pickupLane = candidates.find((candidate) => clearLane(candidate, true))
+      ?? candidates.find((candidate) => clearLane(candidate, false));
+    if (pickupLane !== undefined) add(powerup, pickupLane, z, SHARD_HEIGHT);
+  }
   return rows;
 }
 
@@ -117,7 +164,7 @@ export function shardsClearSolids(rows) {
 }
 
 export function rowHasSolution(rows) {
-  const hazards = rows.filter((entity) => entity.kind !== EntityKind.SHARD && entity.z === SPAWN_Z);
+  const hazards = rows.filter((entity) => isObstacleKind(entity.kind) && entity.z === SPAWN_Z);
   if (hazards.length === 0) return true;
   for (let lane = 0; lane < 3; lane += 1) {
     const laneHazards = hazards.filter((entity) => entity.lane === lane);

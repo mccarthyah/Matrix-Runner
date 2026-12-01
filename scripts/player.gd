@@ -38,6 +38,9 @@ var left_knee: Node3D
 var right_knee: Node3D
 var shadow: MeshInstance3D
 var ring: MeshInstance3D
+var powerup_ring: MeshInstance3D
+var powerup_ring_mat: StandardMaterial3D
+var powerup_time := 0.0
 var trail: GPUParticles3D
 var recovery_glyphs: Array[Dictionary] = []
 var recovery_time := 0.0
@@ -139,6 +142,24 @@ func _build_runner() -> void:
 	ring.material_override = ring_mat
 	ring.position.y = 0.04
 	add_child(ring)
+	var powerup_torus := TorusMesh.new()
+	powerup_torus.inner_radius = 0.89
+	powerup_torus.outer_radius = 0.94
+	powerup_torus.rings = 48
+	powerup_torus.ring_segments = 8
+	powerup_ring = MeshInstance3D.new()
+	powerup_ring.mesh = powerup_torus
+	powerup_ring_mat = StandardMaterial3D.new()
+	powerup_ring_mat.albedo_color = Color(0.35, 0.87, 1.0, 0.72)
+	powerup_ring_mat.emission_enabled = true
+	powerup_ring_mat.emission = Color("59ddff")
+	powerup_ring_mat.emission_energy_multiplier = 1.8
+	powerup_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	powerup_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	powerup_ring.material_override = powerup_ring_mat
+	powerup_ring.position.y = 0.18
+	powerup_ring.visible = false
+	add_child(powerup_ring)
 	_build_trail()
 	_build_recovery_glyphs()
 
@@ -240,6 +261,22 @@ func visible_recovery_glyph_count() -> int:
 			count += 1
 	return count
 
+func update_powerup_effects(delta: float, magnet_active: bool, boost_active: bool, reduced_motion: bool) -> void:
+	powerup_ring.visible = magnet_active or boost_active
+	var particle_material := trail.process_material as ParticleProcessMaterial
+	particle_material.color = Color("ffbd59") if boost_active else (Color("59ddff") if magnet_active else Color("27ff80"))
+	trail.amount = 64 if boost_active else 32
+	if not powerup_ring.visible:
+		powerup_time = 0.0
+		return
+	powerup_time += delta
+	var tint := Color("ffbd59") if boost_active else Color("59ddff")
+	powerup_ring_mat.albedo_color = Color(tint, 0.72)
+	powerup_ring_mat.emission = tint
+	powerup_ring.scale = Vector3.ONE if reduced_motion else Vector3.ONE * (1.0 + sin(powerup_time * (12.0 if boost_active else 6.0)) * 0.09)
+	if not reduced_motion:
+		powerup_ring.rotation.y += delta * (3.2 if boost_active else 1.4)
+
 func _sphere(parent: Node3D, pos: Vector3, radii: Vector3, material: Material) -> MeshInstance3D:
 	var mesh := SphereMesh.new()
 	mesh.radius = 1.0
@@ -282,6 +319,7 @@ func reset() -> void:
 	head_pivot.rotation = Vector3.ZERO
 	trail.emitting = false
 	update_recovery_glyphs(0.0, false, true)
+	update_powerup_effects(0.0, false, false, true)
 
 func start() -> void:
 	enabled = true

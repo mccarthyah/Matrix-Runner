@@ -3,7 +3,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { EntityKind, GRAVITY, JUMP_VELOCITY, LANES, SPAWN_Z } from './gameLogic.js';
+import { EntityKind, GRAVITY, JUMP_VELOCITY, LANES, SPAWN_Z, isPowerupKind } from './gameLogic.js';
 
 const GREEN = 0x42ff91;
 const PALE = 0xc6ffdd;
@@ -290,6 +290,18 @@ export class Runner {
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.745, 40), ringMat);
     this.ring.rotation.x = -Math.PI / 2;
     this.group.add(this.ring);
+    this.powerupRingMaterial = new THREE.MeshBasicMaterial({
+      color: 0x59ddff, transparent: true, opacity: 0.72, depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.powerupRing = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.035, 8, 48), this.powerupRingMaterial);
+    this.powerupRing.rotation.x = Math.PI / 2;
+    this.powerupRing.position.y = 0.18;
+    this.powerupRing.visible = false;
+    this.group.add(this.powerupRing);
+    this.powerupTime = 0;
+    this.magnetActive = false;
+    this.boostActive = false;
   }
 
   limb(position, leg) {
@@ -340,6 +352,25 @@ export class Runner {
     this.visual.rotation.set(0, 0, 0);
     this.visual.position.set(0, 0, 0);
     this.headPivot.rotation.set(0, 0, 0);
+    this.powerupTime = 0;
+    this.magnetActive = false;
+    this.boostActive = false;
+    this.powerupRing.visible = false;
+  }
+
+  updatePowerups(delta, magnetActive, boostActive, reducedMotion) {
+    this.magnetActive = magnetActive;
+    this.boostActive = boostActive;
+    this.powerupRing.visible = magnetActive || boostActive;
+    if (!this.powerupRing.visible) {
+      this.powerupTime = 0;
+      return;
+    }
+    this.powerupTime += delta;
+    this.powerupRingMaterial.color.setHex(boostActive ? 0xffbd59 : 0x59ddff);
+    const pulse = reducedMotion ? 1 : 1 + Math.sin(this.powerupTime * (boostActive ? 12 : 6)) * 0.09;
+    this.powerupRing.scale.setScalar(pulse);
+    if (!reducedMotion) this.powerupRing.rotation.z += delta * (boostActive ? 3.2 : 1.4);
   }
 
   move(direction) {
@@ -453,6 +484,17 @@ function label(parent, text, position, size, color) {
   return mesh;
 }
 
+function billboardLabel(parent, text, position, size, color) {
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: labelTexture(text, color), transparent: true, depthWrite: false, depthTest: false, fog: false,
+  }));
+  sprite.position.set(...position);
+  sprite.scale.set(size[0], size[1], 1);
+  sprite.renderOrder = 4;
+  parent.add(sprite);
+  return sprite;
+}
+
 const recoveryTextureCache = new Map();
 function recoveryGlyphTexture(glyph) {
   if (recoveryTextureCache.has(glyph)) return recoveryTextureCache.get(glyph);
@@ -531,6 +573,10 @@ export class EntityFactory {
     this.shard = neon(0xc4ffe6, 2.2);
     this.shardGeometry = new THREE.OctahedronGeometry(0.43, 0);
     this.ringGeometry = new THREE.TorusGeometry(0.38, 0.025, 8, 32);
+    this.powerupRingGeometry = new THREE.TorusGeometry(0.52, 0.035, 8, 40);
+    this.powerupCoreGeometry = new THREE.OctahedronGeometry(0.32, 0);
+    this.magnetGlow = neon(0x59ddff, 2.1);
+    this.boostGlow = neon(0xffbd59, 2.1);
   }
 
   create(kind, lane, z = SPAWN_Z, height = 1.15) {
@@ -541,6 +587,7 @@ export class EntityFactory {
     if (kind === EntityKind.BEAM) this.beam(group);
     if (kind === EntityKind.WALL) this.wall(group);
     if (kind === EntityKind.SHARD) this.dataShard(group, height);
+    if (isPowerupKind(kind)) this.powerup(group, kind, height);
     return group;
   }
 
@@ -579,6 +626,35 @@ export class EntityFactory {
     group.add(ring);
   }
 
+  powerup(group, kind, height) {
+    group.position.y = height;
+    const glow = kind === EntityKind.MAGNET ? this.magnetGlow : this.boostGlow;
+    const visual = new THREE.Group();
+    group.add(visual);
+    group.userData.powerupVisual = visual;
+    const outerRing = new THREE.Mesh(this.powerupRingGeometry, glow);
+    visual.add(outerRing);
+    if (kind === EntityKind.MAGNET) {
+      // An open, squared horseshoe inside a cyan data field.
+      box(visual, [-0.23, 0, 0], [0.13, 0.52, 0.14], glow);
+      box(visual, [0.23, 0, 0], [0.13, 0.52, 0.14], glow);
+      box(visual, [0, -0.22, 0], [0.52, 0.13, 0.14], glow);
+      box(visual, [-0.23, 0.25, 0], [0.18, 0.1, 0.19], this.shard);
+      box(visual, [0.23, 0.25, 0], [0.18, 0.1, 0.19], this.shard);
+    } else {
+      const core = new THREE.Mesh(this.powerupCoreGeometry, glow);
+      core.scale.set(0.75, 1.35, 0.75);
+      visual.add(core);
+      for (const y of [-0.38, 0.38]) {
+        const chevron = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.38, 3), glow);
+        chevron.position.set(0, y, 0.08);
+        visual.add(chevron);
+      }
+    }
+    billboardLabel(group, kind === EntityKind.MAGNET ? 'MAGNET' : 'BOOST', [0, 1.05, 0.03], [2.2, 1.0],
+      kind === EntityKind.MAGNET ? '#78e7ff' : '#ffd166');
+  }
+
   advance(entity, distance, delta) {
     entity.position.z += distance;
     entity.userData.spin += delta;
@@ -586,6 +662,11 @@ export class EntityFactory {
       entity.rotation.y = entity.userData.spin * 2.4;
       entity.children[0].position.y = Math.sin(entity.userData.spin * 4) * 0.16;
       entity.children[1].rotation.z = entity.userData.spin * 1.6;
+    } else if (isPowerupKind(entity.userData.kind)) {
+      const visual = entity.userData.powerupVisual;
+      visual.rotation.y = entity.userData.spin * 1.4;
+      visual.rotation.z = Math.sin(entity.userData.spin * 2) * 0.12;
+      visual.position.y = Math.sin(entity.userData.spin * 3) * 0.12;
     }
   }
 }
@@ -607,23 +688,26 @@ export class ParticlePool {
     this.trailAccumulator = 0;
   }
 
-  emit(position, count, burst = false) {
+  emit(position, count, burst = false, color = 0x40ffa6) {
+    const tint = new THREE.Color(color);
     for (let i = 0; i < count && this.particles.length < this.max; i += 1) {
       const life = burst ? 0.45 + Math.random() * 0.25 : 0.45 + Math.random() * 0.3;
       this.particles.push({
         position: position.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.45, (Math.random() - 0.5) * 0.6, 0)),
         velocity: burst ? new THREE.Vector3((Math.random() - 0.5) * 5, Math.random() * 4, (Math.random() - 0.5) * 5) : new THREE.Vector3((Math.random() - 0.5) * 0.3, 0.2, 1.5 + Math.random() * 2),
-        life, maxLife: life, burst,
+        life, maxLife: life, burst, tint,
       });
     }
   }
 
   trail(delta, player) {
     this.trailAccumulator += delta;
-    if (this.trailAccumulator > 0.045 && player.enabled) {
+    const interval = player.boostActive ? 0.024 : 0.045;
+    if (this.trailAccumulator > interval && player.enabled) {
       this.trailAccumulator = 0;
       const position = player.group.position.clone().add(new THREE.Vector3(0, 1.1, 0.35));
-      this.emit(position, 2);
+      const color = player.boostActive ? 0xffbd59 : player.magnetActive ? 0x59ddff : 0x40ffa6;
+      this.emit(position, player.boostActive ? 5 : 2, false, color);
     }
   }
 
@@ -643,9 +727,9 @@ export class ParticlePool {
       this.positions[index * 3] = particle.position.x;
       this.positions[index * 3 + 1] = particle.position.y;
       this.positions[index * 3 + 2] = particle.position.z;
-      this.colors[index * 3] = 0.25 * alpha;
-      this.colors[index * 3 + 1] = 1.5 * alpha;
-      this.colors[index * 3 + 2] = 0.65 * alpha;
+      this.colors[index * 3] = particle.tint.r * alpha * 1.5;
+      this.colors[index * 3 + 1] = particle.tint.g * alpha * 1.5;
+      this.colors[index * 3 + 2] = particle.tint.b * alpha * 1.5;
     });
     this.geometry.setDrawRange(0, this.particles.length);
     this.geometry.attributes.position.needsUpdate = true;

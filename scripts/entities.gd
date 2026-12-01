@@ -1,7 +1,7 @@
 extends Node3D
 ## Procedural gameplay entities. Patterns always leave a solvable route.
 
-enum Kind { BARRIER, BEAM, WALL, SHARD }
+enum Kind { BARRIER, BEAM, WALL, SHARD, MAGNET, BOOST }
 
 var kind: Kind = Kind.BARRIER
 var lane := 1
@@ -13,6 +13,8 @@ var glow_mat: StandardMaterial3D
 var danger_mat: StandardMaterial3D
 var dark_mat: StandardMaterial3D
 var shard_mat: StandardMaterial3D
+var magnet_mat: StandardMaterial3D
+var boost_mat: StandardMaterial3D
 
 func _ready() -> void:
 	visible = false
@@ -22,6 +24,8 @@ func _ready() -> void:
 	danger_mat = _material(Color("b4ff38"), Color("72ff16"), 2.5)
 	dark_mat = _material(Color("03140c"), Color("002d15"), 0.4)
 	shard_mat = _material(Color("d4fff0"), Color("36ffac"), 3.0)
+	magnet_mat = _material(Color("78e7ff"), Color("32cfff"), 2.8)
+	boost_mat = _material(Color("ffd166"), Color("ff9f38"), 2.8)
 
 func _material(color: Color, emission: Color, energy: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -51,6 +55,8 @@ func configure(new_kind: Kind, new_lane: int, z: float, height: float = 1.15) ->
 			_build_wall()
 		Kind.SHARD:
 			_build_shard(height)
+		Kind.MAGNET, Kind.BOOST:
+			_build_powerup(height)
 
 func _build_barrier() -> void:
 	# Low data firewall: jump it.
@@ -127,6 +133,53 @@ func _build_shard(height: float) -> void:
 	ring_instance.rotation.x = PI * 0.5
 	visual.add_child(ring_instance)
 
+func _build_powerup(height: float) -> void:
+	position.y = height
+	var power_mat := magnet_mat if kind == Kind.MAGNET else boost_mat
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.49
+	ring.outer_radius = 0.53
+	ring.rings = 32
+	ring.ring_segments = 8
+	var ring_instance := MeshInstance3D.new()
+	ring_instance.mesh = ring
+	ring_instance.material_override = power_mat
+	ring_instance.rotation.x = PI * 0.5
+	visual.add_child(ring_instance)
+	if kind == Kind.MAGNET:
+		# Open cyan horseshoe inside the rotating data field.
+		_box(Vector3(-0.23, 0, 0), Vector3(0.13, 0.52, 0.14), power_mat)
+		_box(Vector3(0.23, 0, 0), Vector3(0.13, 0.52, 0.14), power_mat)
+		_box(Vector3(0, -0.22, 0), Vector3(0.52, 0.13, 0.14), power_mat)
+		_box(Vector3(-0.23, 0.25, 0), Vector3(0.18, 0.1, 0.19), shard_mat)
+		_box(Vector3(0.23, 0.25, 0), Vector3(0.18, 0.1, 0.19), shard_mat)
+	else:
+		var core := PrismMesh.new()
+		core.size = Vector3(0.46, 0.8, 0.46)
+		var core_instance := MeshInstance3D.new()
+		core_instance.mesh = core
+		core_instance.material_override = power_mat
+		visual.add_child(core_instance)
+		var icon := Label3D.new()
+		icon.text = "»"
+		icon.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
+		icon.font_size = 68
+		icon.pixel_size = 0.009
+		icon.modulate = Color("fff0b5")
+		icon.outline_size = 0
+		icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		visual.add_child(icon)
+	var label := Label3D.new()
+	label.text = "MAGNET" if kind == Kind.MAGNET else "BOOST"
+	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
+	label.font_size = 34
+	label.pixel_size = 0.008
+	label.modulate = Color("78e7ff") if kind == Kind.MAGNET else Color("ffd166")
+	label.outline_size = 0
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.position = Vector3(0, 0.86, 0.03)
+	visual.add_child(label)
+
 func _box(pos: Vector3, size: Vector3, material: Material) -> MeshInstance3D:
 	var mesh := BoxMesh.new()
 	mesh.size = size
@@ -147,6 +200,10 @@ func advance(distance: float, delta: float) -> void:
 		visual.position.y = sin(spin * 4.0) * 0.16
 	elif kind == Kind.BEAM:
 		visual.scale.y = 1.0 + sin(spin * 15.0) * 0.01
+	elif kind == Kind.MAGNET or kind == Kind.BOOST:
+		visual.rotation.y = spin * 1.4
+		visual.rotation.z = sin(spin * 2.0) * 0.12
+		visual.position.y = sin(spin * 3.0) * 0.12
 	if position.z > 13.0:
 		deactivate()
 

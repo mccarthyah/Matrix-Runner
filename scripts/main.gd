@@ -13,6 +13,13 @@ const SAVE_PATH := "user://matrix_runner.cfg"
 const BASE_SPEED := 18.0
 const MAX_SPEED := 34.0
 const STUMBLE_DURATION := 10.0
+const MAGNET_DURATION := 8.0
+const BOOST_DURATION := 6.0
+const BOOST_MULTIPLIER := 1.35
+const MAGNET_RANGE := 14.0
+const MAGNET_PULL := 12.0
+const POWERUP_ROW_INTERVAL := 5
+const POWERUP_Z_OFFSET := -10.0
 const SHARD_HEIGHT := 1.15
 const PLAYER_COLLECTION_HEIGHT := 1.1
 const BARRIER_ARC_TIME_OFFSETS := [0.2, 0.1, 0.0, -0.1, -0.2]
@@ -43,6 +50,9 @@ var sound_enabled := true
 var reduced_motion := false
 var shake_time := 0.0
 var stumble_time := 0.0
+var magnet_time := 0.0
+var boost_time := 0.0
+var smashed_obstacles := 0
 var menu_time := 0.0
 var swipe_start := Vector2.ZERO
 var swipe_active := false
@@ -126,13 +136,16 @@ func start_run() -> void:
 	elapsed = 0.0
 	shake_time = 0.0
 	stumble_time = 0.0
+	magnet_time = 0.0
+	boost_time = 0.0
+	smashed_obstacles = 0
 	next_row_at = 24.0
 	row_index = 0
 	state = State.RUNNING
 	player.reset()
 	player.start()
 	hud.show_game()
-	hud.update_stats(0, 0, 0, speed, 0.0)
+	hud.update_stats(0, 0, 0, speed, 0.0, 0.0, 0.0)
 	hud.begin_countdown()
 	audio.play("start")
 	# Readable opening sequence before procedural patterns take over.
@@ -161,6 +174,9 @@ func return_to_menu() -> void:
 	state = State.MENU
 	shake_time = 0.0
 	stumble_time = 0.0
+	magnet_time = 0.0
+	boost_time = 0.0
+	smashed_obstacles = 0
 	player.reset()
 	hud.show_menu(best_score)
 	audio.play("click")
@@ -172,6 +188,9 @@ func end_run() -> void:
 	player.enabled = false
 	player.trail.emitting = false
 	stumble_time = 0.0
+	magnet_time = 0.0
+	boost_time = 0.0
+	player.update_powerup_effects(0.0, false, false, true)
 	shake_time = 0.0 if reduced_motion else 0.45
 	hud.impact()
 	audio.play("hit")
@@ -189,7 +208,7 @@ func _handle_obstacle_hit() -> void:
 	hud.impact()
 	audio.play("hit")
 	hud.show_toast("CONNECTION UNSTABLE // NEXT HIT LOST", 2.4)
-	hud.update_stats(score, int(distance), shards, speed, stumble_time)
+	hud.update_stats(score, int(distance), shards, speed, stumble_time, magnet_time, boost_time)
 
 func _physics_process(delta: float) -> void:
 	match state:
@@ -201,20 +220,25 @@ func _physics_process(delta: float) -> void:
 		State.RUNNING:
 			elapsed += delta
 			stumble_time = maxf(0.0, stumble_time - delta)
-			speed = minf(MAX_SPEED, BASE_SPEED + distance * 0.0075)
+			magnet_time = maxf(0.0, magnet_time - delta)
+			boost_time = maxf(0.0, boost_time - delta)
+			var base_speed := minf(MAX_SPEED, BASE_SPEED + distance * 0.0075)
+			speed = base_speed * (BOOST_MULTIPLIER if boost_time > 0.0 else 1.0)
 			var travel := speed * delta
 			distance += travel
 			score = int(distance * 10.0) + shards * 100
 			world.advance(travel, delta)
 			player.tick(delta, speed)
+			player.update_powerup_effects(delta, magnet_time > 0.0, boost_time > 0.0, reduced_motion)
 			_update_camera(delta)
 			_update_entities(travel, delta)
 			player.update_recovery_glyphs(delta, stumble_time > 0.0, reduced_motion)
 			if distance >= next_row_at:
 				_spawn_pattern()
-				var spacing := lerpf(24.0, 17.0, inverse_lerp(BASE_SPEED, MAX_SPEED, speed))
+				var progression := clampf(inverse_lerp(BASE_SPEED, MAX_SPEED, speed), 0.0, 1.0)
+				var spacing := lerpf(24.0, 17.0, progression)
 				next_row_at = distance + spacing
-			hud.update_stats(score, int(distance), shards, speed, stumble_time)
+			hud.update_stats(score, int(distance), shards, speed, stumble_time, magnet_time, boost_time)
 		State.GAME_OVER:
 			world.advance(0.0, delta)
 			player.tick(delta, 0.0)
@@ -277,6 +301,7 @@ func _spawn_pattern(pattern_override: int = -1) -> void:
 	var pattern := pattern_override if pattern_override >= 0 else rng.randi_range(0, 8)
 	if pattern_override < 0 and row_index < 2:
 		pattern = [0, 6, 7][row_index]
+	var powerup := _powerup_for_row(row_index)
 	row_index += 1
 	var a := rng.randi_range(0, 2)
 	var b := (a + rng.randi_range(1, 2)) % 3
@@ -312,6 +337,32 @@ func _spawn_pattern(pattern_override: int = -1) -> void:
 		8:
 			_spawn_entity(EntityScript.Kind.BEAM, a, SPAWN_Z)
 			_spawn_shard_line((a + 2) % 3, SPAWN_Z + 4.0, 4)
+	if powerup >= 0:
+		_spawn_powerup(powerup)
+
+func _powerup_for_row(row: int) -> int:
+	if row <= 0 or row % POWERUP_ROW_INTERVAL != 0:
+		return -1
+	return EntityScript.Kind.MAGNET if (row / POWERUP_ROW_INTERVAL) % 2 == 1 else EntityScript.Kind.BOOST
+
+func _spawn_powerup(powerup: int) -> void:
+	var z := SPAWN_Z + POWERUP_Z_OFFSET
+	var preferred := rng.randi_range(0, 2)
+	for avoid_walls in [true, false]:
+		for offset in 3:
+			var candidate := (preferred + offset) % 3
+			var occupied := false
+			for entity in entities:
+				if not is_instance_valid(entity) or entity.lane != candidate:
+					continue
+				var overlaps := absf(entity.position.z - z) < 2.5
+				var firewall_lane: bool = avoid_walls and entity.kind == EntityScript.Kind.WALL and absf(entity.position.z - SPAWN_Z) < 1.0
+				if overlaps or firewall_lane:
+					occupied = true
+					break
+			if not occupied:
+				_spawn_entity(powerup, candidate, z, SHARD_HEIGHT)
+				return
 
 func _update_entities(travel: float, delta: float) -> void:
 	for i in range(entities.size() - 1, -1, -1):
@@ -320,18 +371,28 @@ func _update_entities(travel: float, delta: float) -> void:
 			entities.remove_at(i)
 			continue
 		entity.advance(travel, delta)
+		if entity.kind == EntityScript.Kind.SHARD and magnet_time > 0.0:
+			var distance_ahead: float = PLAYER_Z - entity.position.z
+			if distance_ahead >= 0.0 and distance_ahead <= MAGNET_RANGE:
+				var pull := 1.0 - exp(-delta * MAGNET_PULL)
+				entity.position.x = lerpf(entity.position.x, player.position.x, pull)
+				entity.position.y = lerpf(entity.position.y, player.position.y + 1.1, pull)
 		if not entity.active:
 			entities.remove_at(i)
 			entity.queue_free()
 			continue
 		var dz := absf(entity.position.z - PLAYER_Z)
 		var dx := absf(entity.position.x - player.position.x)
-		if entity.kind == EntityScript.Kind.SHARD:
+		var collectible: bool = entity.kind == EntityScript.Kind.SHARD or entity.kind == EntityScript.Kind.MAGNET or entity.kind == EntityScript.Kind.BOOST
+		if collectible:
 			if dz < 0.95 and dx < 0.9 and absf((player.position.y + 1.1) - entity.position.y) < 1.5:
-				_collect_shard(entity)
+				if entity.kind == EntityScript.Kind.SHARD:
+					_collect_shard(entity)
+				else:
+					_collect_powerup(entity)
 				entities.remove_at(i)
 			continue
-		if dz < 0.72 and dx < 1.02 and not player.invulnerable and not entity.passed:
+		if dz < 0.72 and dx < 1.02 and not entity.passed:
 			entity.passed = true
 			var collision := false
 			match entity.kind:
@@ -341,7 +402,11 @@ func _update_entities(travel: float, delta: float) -> void:
 					collision = not player.is_sliding()
 				EntityScript.Kind.WALL:
 					collision = true
-			if collision:
+			if collision and boost_time > 0.0:
+				_smash_obstacle(entity)
+				entities.remove_at(i)
+				continue
+			if collision and not player.invulnerable:
 				_handle_obstacle_hit()
 				if state != State.RUNNING:
 					return
@@ -358,7 +423,32 @@ func _collect_shard(entity: Node3D) -> void:
 	if shards % 10 == 0:
 		hud.show_toast("DATA CHAIN  × %02d" % shards, 1.2)
 
-func _spawn_pickup_burst(pos: Vector3) -> void:
+func _collect_powerup(entity: Node3D) -> void:
+	var burst_position := entity.position
+	var is_magnet: bool = entity.kind == EntityScript.Kind.MAGNET
+	if is_magnet:
+		magnet_time = MAGNET_DURATION
+	else:
+		boost_time = BOOST_DURATION
+	speed = minf(MAX_SPEED, BASE_SPEED + distance * 0.0075) * (BOOST_MULTIPLIER if boost_time > 0.0 else 1.0)
+	player.update_powerup_effects(0.0, magnet_time > 0.0, boost_time > 0.0, reduced_motion)
+	entity.deactivate()
+	entity.queue_free()
+	_spawn_pickup_burst(burst_position, Color("59ddff") if is_magnet else Color("ffbd59"))
+	audio.play("powerup")
+	hud.impact()
+	hud.show_toast("MAGNET // DATA ATTRACTION" if is_magnet else "BOOST // OVERCLOCK + INVULNERABLE", 1.8)
+	hud.update_stats(score, int(distance), shards, speed, stumble_time, magnet_time, boost_time)
+
+func _smash_obstacle(entity: Node3D) -> void:
+	var burst_position := entity.position + Vector3(0, 1.0, 0)
+	smashed_obstacles += 1
+	entity.deactivate()
+	entity.queue_free()
+	_spawn_pickup_burst(burst_position, Color("ffbd59"))
+	audio.play("smash")
+
+func _spawn_pickup_burst(pos: Vector3, tint: Color = Color("67ffac")) -> void:
 	var particles := CPUParticles3D.new()
 	particles.position = pos
 	particles.amount = 16
@@ -372,13 +462,13 @@ func _spawn_pickup_burst(pos: Vector3) -> void:
 	particles.initial_velocity_max = 3.4
 	particles.scale_amount_min = 0.025
 	particles.scale_amount_max = 0.07
-	particles.color = Color("67ffac")
+	particles.color = tint
 	var mesh := BoxMesh.new()
 	mesh.size = Vector3.ONE
 	var material := StandardMaterial3D.new()
-	material.albedo_color = Color("a0ffca")
+	material.albedo_color = tint.lightened(0.3)
 	material.emission_enabled = true
-	material.emission = Color("2aff81")
+	material.emission = tint
 	material.emission_energy_multiplier = 3.0
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mesh.material = material
@@ -670,6 +760,102 @@ func _run_smoke_test() -> void:
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	assert(shards == old_shards + 1)
+
+	# Procedural power-ups alternate and use the real native spawn path.
+	assert(_powerup_for_row(0) == -1)
+	assert(_powerup_for_row(4) == -1)
+	assert(_powerup_for_row(5) == EntityScript.Kind.MAGNET)
+	assert(_powerup_for_row(10) == EntityScript.Kind.BOOST)
+	_clear_entities()
+	row_index = 5
+	_spawn_pattern(6)
+	var magnet_count := 0
+	for entity in entities:
+		if entity.kind == EntityScript.Kind.MAGNET:
+			magnet_count += 1
+	assert(magnet_count == 1)
+	_clear_entities()
+	row_index = 10
+	_spawn_pattern(6)
+	var boost_count := 0
+	for entity in entities:
+		if entity.kind == EntityScript.Kind.BOOST:
+			boost_count += 1
+	assert(boost_count == 1)
+
+	# A real Magnet pickup refreshes and pulls an unreachable cross-lane shard.
+	start_run()
+	_clear_entities()
+	next_row_at = 100000.0
+	player.position = Vector3(0, 0, PLAYER_Z)
+	player.lane = 1
+	_spawn_entity(EntityScript.Kind.MAGNET, 1, PLAYER_Z)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert(magnet_time > 7.5 and magnet_time <= MAGNET_DURATION)
+	assert(hud.magnet_label.visible)
+	magnet_time = 0.3
+	_spawn_entity(EntityScript.Kind.MAGNET, 1, PLAYER_Z)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert(magnet_time > 7.5, "Repeat Magnet refreshes rather than stacking")
+	_clear_entities()
+	player.lane = 2
+	player.position = Vector3(2.8, 0, PLAYER_Z)
+	old_shards = shards
+	var attracted_shard := _spawn_entity(EntityScript.Kind.SHARD, 0, PLAYER_Z - 11.0, 3.15)
+	for i in 3:
+		await get_tree().physics_frame
+	assert(attracted_shard.position.x > -2.8 and attracted_shard.position.y < 3.15)
+	for i in 55:
+		await get_tree().physics_frame
+	assert(shards == old_shards + 1, "Magnet collects an elevated shard two lanes away")
+
+	# Boost coexists with Magnet, freezes on pause, and smashes every hazard.
+	_clear_entities()
+	player.lane = 1
+	player.position = Vector3(0, 0, PLAYER_Z)
+	_spawn_entity(EntityScript.Kind.BOOST, 1, PLAYER_Z)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert(boost_time > 5.5 and magnet_time > 0.0)
+	assert(player.powerup_ring.visible)
+	assert(speed > minf(MAX_SPEED, BASE_SPEED + distance * 0.0075) * 1.3)
+	pause_run()
+	var paused_magnet := magnet_time
+	var paused_boost := boost_time
+	for i in 10:
+		await get_tree().physics_frame
+	assert(is_equal_approx(magnet_time, paused_magnet))
+	assert(is_equal_approx(boost_time, paused_boost))
+	resume_run()
+	_clear_entities()
+	stumble_time = 5.0
+	player.position = Vector3(0, 0, PLAYER_Z)
+	player.vertical_velocity = 0.0
+	player.slide_time = 0.0
+	player.invulnerable = false
+	_spawn_entity(EntityScript.Kind.BARRIER, 1, PLAYER_Z)
+	_spawn_entity(EntityScript.Kind.BEAM, 1, PLAYER_Z)
+	_spawn_entity(EntityScript.Kind.WALL, 1, PLAYER_Z)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert(state == State.RUNNING)
+	assert(smashed_obstacles == 3)
+	assert(stumble_time > 0.0 and boost_time > 0.0, "Boost prevents a fatal second unstable hit")
+	assert(hud.boost_label.visible)
+	stumble_time = 0.0
+	magnet_time = 0.04
+	boost_time = 0.04
+	for i in 8:
+		await get_tree().physics_frame
+	assert(magnet_time == 0.0 and boost_time == 0.0)
+	assert(not player.powerup_ring.visible)
+	assert(not hud.magnet_label.visible and not hud.boost_label.visible)
+	assert(absf(speed - minf(MAX_SPEED, BASE_SPEED + distance * 0.0075)) < 0.1)
+	start_run()
+	assert(magnet_time == 0.0 and boost_time == 0.0 and smashed_obstacles == 0)
+
 	# The first firewall hit destabilizes the connection; overlapping frames cannot retrigger it.
 	_clear_entities()
 	player.position = Vector3(0, 0, PLAYER_Z)
@@ -738,5 +924,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: start/input/jump/mirrored-slide-direction/generation/pause/ballistic-arc/beam/shard/connection-instability/pulse/glyphs/second-hit/recovery/restart")
+	print("SMOKE_TEST_PASS: start/input/jump/mirrored-slide-direction/generation/pause/ballistic-arc/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/recovery/restart")
 	get_tree().quit(0)
