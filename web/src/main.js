@@ -5,7 +5,7 @@ import {
   BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, EntityKind,
   createPattern, resolveObstacleHit, scoreFor, speedForDistance, collidesWith,
 } from './gameLogic.js';
-import { DigitalWorld, Runner, EntityFactory, ParticlePool, createRenderer } from './scene.js';
+import { DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer } from './scene.js';
 import { SynthAudio } from './audio.js';
 import { loadProgress, saveProgress } from './storage.js';
 
@@ -25,6 +25,7 @@ let composer;
 let bloom;
 let world;
 let player;
+let recoveryGlyphs;
 let particles;
 let entityRoot;
 const factory = new EntityFactory();
@@ -68,6 +69,7 @@ function showMenu() {
   clearEntities();
   setState(State.MENU);
   player.reset();
+  recoveryGlyphs?.reset();
   $('menu-screen').classList.remove('is-hidden');
   $('hud').classList.add('is-hidden');
   $('pause-screen').classList.add('is-hidden');
@@ -97,6 +99,7 @@ function startRun() {
   app.classList.remove('is-stumbling');
   countdownTime = 2.6;
   player.reset();
+  recoveryGlyphs?.reset();
   player.enabled = true;
   setState(State.RUNNING);
   $('menu-screen').classList.add('is-hidden');
@@ -137,6 +140,7 @@ function endRun() {
   if (state !== State.RUNNING) return;
   setState(State.GAME_OVER);
   player.enabled = false;
+  recoveryGlyphs?.reset();
   stumbleTime = 0;
   app.classList.remove('is-stumbling');
   shakeTime = progress.reducedMotion ? 0 : 0.45;
@@ -208,7 +212,7 @@ function handleObstacleHit() {
   shakeTime = progress.reducedMotion ? 0 : 0.65;
   flash(progress.reducedMotion ? 0.12 : 0.32);
   audio.play('hit');
-  showToast('STUMBLE // NEXT HIT LOST', 2.4);
+  showToast('CONNECTION UNSTABLE // NEXT HIT LOST', 2.4);
   updateHUD();
 }
 
@@ -282,7 +286,7 @@ function updateHUD() {
   const unstable = stumbleTime > 0 && state === State.RUNNING;
   app.classList.toggle('is-stumbling', unstable);
   $('signal-status').classList.toggle('is-unstable', unstable);
-  $('signal-label').textContent = unstable ? `STUMBLE // ${Math.ceil(stumbleTime)}s` : 'SIGNAL STABLE';
+  $('signal-label').textContent = unstable ? `CONNECTION UNSTABLE // ${Math.ceil(stumbleTime)}s` : 'SIGNAL STABLE';
 }
 
 function showToast(text, duration = 1.2) {
@@ -307,7 +311,11 @@ function updateOverlayEffects(delta) {
     if (toastTime <= 0) $('toast').classList.remove('is-visible');
   }
   flashOpacity = THREE.MathUtils.lerp(flashOpacity, 0, 1 - Math.exp(-delta * 9));
-  $('impact-flash').style.opacity = flashOpacity.toFixed(3);
+  const unstable = stumbleTime > 0 && state !== State.MENU && state !== State.GAME_OVER;
+  const recoveryPulse = unstable
+    ? progress.reducedMotion ? 0.025 : 0.025 + 0.035 * (0.5 + 0.5 * Math.sin(performance.now() * 0.006))
+    : 0;
+  $('impact-flash').style.opacity = Math.max(flashOpacity, recoveryPulse).toFixed(3);
 }
 
 function updateTouchVisibility() {
@@ -347,6 +355,7 @@ function animate(now) {
     world.advance(travel, delta);
     player.tick(delta, speed, elapsed);
     updateEntities(travel, delta);
+    recoveryGlyphs.update(delta, stumbleTime > 0, progress.reducedMotion);
     if (state === State.RUNNING && distance >= nextRowAt) {
       spawnPattern();
       const spacing = THREE.MathUtils.lerp(24, 17, (speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED));
@@ -472,7 +481,8 @@ function installTestHooks() {
       const headScreen = player.head.getWorldPosition(new THREE.Vector3()).project(camera);
       const centerScreen = player.group.position.clone().add(new THREE.Vector3(0, player.height * 0.5, 0)).project(camera);
       return {
-        state, distance, shards, score, speed, stumbleTime, shakeTime, flashOpacity, entityCount: entities.length,
+        state, distance, shards, score, speed, stumbleTime, shakeTime, flashOpacity,
+        screenFlashOpacity: Number($('impact-flash').style.opacity), entityCount: entities.length,
         player: {
           lane: player.lane, x: player.group.position.x, y: player.group.position.y, slideTime: player.slideTime,
           slideDirection: player.slideDirection,
@@ -489,6 +499,11 @@ function installTestHooks() {
         visual: {
           rainStreams: world.streams.length, runnerHead: player.head.geometry.type,
           runnerHeight: player.height, headRadius: player.headRadius,
+          recoveryGlyphs: {
+            visible: recoveryGlyphs.group.visible,
+            count: recoveryGlyphs.visibleCount(),
+            sampleY: recoveryGlyphs.glyphs[0].sprite.position.y,
+          },
           runnerScreen: {
             headX: headScreen.x, headY: headScreen.y,
             centerX: centerScreen.x, centerY: centerScreen.y,
@@ -517,7 +532,10 @@ function installTestHooks() {
       if (slideTime !== undefined) player.slideTime = slideTime;
       if (invulnerable !== undefined) player.invulnerable = invulnerable;
     },
-    setDistance: (value) => { distance = Math.max(0, Number(value) || 0); },
+    setDistance: (value) => {
+      distance = Math.max(0, Number(value) || 0);
+      nextRowAt = distance + 24;
+    },
     setStumbleTime: (value) => {
       stumbleTime = Math.max(0, Number(value) || 0);
       updateHUD();
@@ -536,8 +554,9 @@ async function init() {
     bloom = rendering.bloom;
     world = new DigitalWorld(scene);
     world.reducedMotion = progress.reducedMotion;
-    player = new Runner(scene);
-    particles = new ParticlePool(scene);
+      player = new Runner(scene);
+      recoveryGlyphs = new RecoveryGlyphs(player.group);
+      particles = new ParticlePool(scene);
     entityRoot = new THREE.Group();
     scene.add(entityRoot);
     updateSettingsUI();

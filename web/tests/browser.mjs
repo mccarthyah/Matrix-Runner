@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import Chromium, { inflate, setupLambdaEnvironment } from '@sparticuz/chromium';
+import { BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, JUMP_APEX_TIME, MAX_SPEED } from '../src/gameLogic.js';
 
 const baseURL = process.env.TEST_URL || 'http://127.0.0.1:4173/?test=1';
 const output = new URL('../test-results/', import.meta.url).pathname;
@@ -164,20 +165,18 @@ try {
     return game.spawnPattern(2);
   });
   const generatedCentreArc = generatedBarrierRow.filter((entity) => entity.kind === 'shard' && entity.lane === 1);
-  assert.deepEqual(generatedCentreArc.map((entity) => entity.y), [1.15, 2.35, 3.15, 2.35, 1.15]);
-  assert.deepEqual(generatedCentreArc.map((entity) => entity.z), [-107.6, -109.8, -112, -114.2, -116.4]);
+  assert.deepEqual(generatedCentreArc.map((entity) => entity.y), [...BARRIER_ARC_HEIGHTS]);
+  assert.deepEqual(generatedCentreArc.map((entity) => entity.z), BARRIER_ARC_OFFSETS.map((offset) => -112 + offset));
 
   // A real rendered barrier arc uses the generated per-shard heights.
-  const renderedArcHeights = await page.evaluate(() => {
+  const renderedArcHeights = await page.evaluate(({ offsets, heights }) => {
     const game = window.__MATRIX_RUNNER__;
     game.clearEntities();
     game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: true });
     game.spawn('barrier', 1, -10);
-    const offsets = [4.4, 2.2, 0, -2.2, -4.4];
-    const heights = [1.15, 2.35, 3.15, 2.35, 1.15];
     return offsets.map((offset, index) => game.spawn('shard', 1, -10 + offset, heights[index]).position.y);
-  });
-  assert.deepEqual(renderedArcHeights, [1.15, 2.35, 3.15, 2.35, 1.15]);
+  }, { offsets: [...BARRIER_ARC_OFFSETS], heights: [...BARRIER_ARC_HEIGHTS] });
+  assert.deepEqual(renderedArcHeights, [...BARRIER_ARC_HEIGHTS]);
   await new Promise((resolve) => setTimeout(resolve, 100));
   await page.screenshot({ path: `${output}barrier-shard-arc.png` });
 
@@ -209,6 +208,21 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.equal((await snapshot()).state, 'running', 'slide clears beam');
 
+  // One real maximum-speed jump must collect the complete five-shard arc.
+  await page.evaluate(({ offsets, heights, apexTime, runSpeed }) => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setDistance(10000); // Caps speed at 34 m/s; fixture suppresses new rows.
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: true });
+    const barrierZ = 4 - runSpeed * apexTime;
+    game.spawn('barrier', 1, barrierZ);
+    offsets.forEach((offset, index) => game.spawn('shard', 1, barrierZ + offset, heights[index]));
+    game.jump();
+  }, { offsets: [...BARRIER_ARC_OFFSETS], heights: [...BARRIER_ARC_HEIGHTS], apexTime: JUMP_APEX_TIME, runSpeed: MAX_SPEED });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().shards === 5, { timeout: 5000 });
+  assert.equal((await snapshot()).state, 'running', 'maximum-speed jump collects all five arc shards');
+
   const oldArcShards = (await snapshot()).shards;
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
@@ -237,16 +251,26 @@ try {
     const snap = window.__MATRIX_RUNNER__.getSnapshot();
     return snap.state === 'running' && snap.stumbleTime > 9.8 && snap.flashOpacity > 0 && snap.shakeTime > 0;
   });
-  assert.match(await page.$eval('#signal-label', (node) => node.textContent), /STUMBLE/, 'first hit exposes the recovery countdown');
+  assert.match(await page.$eval('#signal-label', (node) => node.textContent), /CONNECTION UNSTABLE/, 'first hit exposes the recovery countdown');
   assert.equal(await page.$eval('#app', (node) => node.classList.contains('is-stumbling')), true);
-  await page.screenshot({ path: `${output}stumble.png` });
+  const unstableGlyphs = (await snapshot()).visual.recoveryGlyphs;
+  assert.equal(unstableGlyphs.visible, true);
+  assert.ok(unstableGlyphs.count >= 6, 'small Matrix glyphs rise from the runner during instability');
+  await page.screenshot({ path: `${output}connection-unstable.png` });
   await page.click('#pause-button');
   await waitForState('paused');
-  const pausedStumble = (await snapshot()).stumbleTime;
+  const pausedSnapshot = await snapshot();
+  const pausedStumble = pausedSnapshot.stumbleTime;
+  const pausedGlyphY = pausedSnapshot.visual.recoveryGlyphs.sampleY;
   await new Promise((resolve) => setTimeout(resolve, 350));
-  assert.equal((await snapshot()).stumbleTime, pausedStumble, 'pause freezes stumble recovery');
+  assert.equal((await snapshot()).stumbleTime, pausedStumble, 'pause freezes connection recovery');
+  assert.equal((await snapshot()).visual.recoveryGlyphs.sampleY, pausedGlyphY, 'pause freezes recovery glyphs');
   await page.click('#resume-button');
   await waitForState('running');
+  const persistentFeedback = await snapshot();
+  assert.ok(persistentFeedback.flashOpacity < 0.02, 'initial impact flash has faded');
+  assert.ok(persistentFeedback.screenFlashOpacity >= 0.02, 'recovery pulse remains after the impact flash');
+  assert.ok(persistentFeedback.visual.recoveryGlyphs.count >= 6);
 
   // A second obstacle during the same window ends the run.
   await page.evaluate(() => {
@@ -274,8 +298,11 @@ try {
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().stumbleTime > 9.8);
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().shakeTime === 0);
   await page.evaluate(() => window.__MATRIX_RUNNER__.setStumbleTime(0.05));
-  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().stumbleTime === 0
-    && document.getElementById('signal-label').textContent === 'SIGNAL STABLE');
+  await page.waitForFunction(() => {
+    const snap = window.__MATRIX_RUNNER__.getSnapshot();
+    return snap.stumbleTime === 0 && !snap.visual.recoveryGlyphs.visible && snap.screenFlashOpacity < 0.01
+      && document.getElementById('signal-label').textContent === 'SIGNAL STABLE';
+  });
   assert.equal((await snapshot()).state, 'running');
   assert.equal(await page.$eval('#app', (node) => node.classList.contains('is-stumbling')), false, 'screen stabilizes after recovery');
   await page.evaluate(() => {
@@ -313,9 +340,10 @@ try {
     const rect = node.getBoundingClientRect();
     return { display: getComputedStyle(node).display, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
   });
-  assert.equal(mobileSignal.display, 'flex', 'mobile stumble countdown remains visible');
+  assert.equal(mobileSignal.display, 'flex', 'mobile instability countdown remains visible');
   assert.ok(mobileSignal.left >= 0 && mobileSignal.right <= 390 && mobileSignal.top >= 0 && mobileSignal.bottom <= 844);
-  await page.screenshot({ path: `${output}mobile-stumble.png` });
+  assert.ok((await snapshot()).visual.recoveryGlyphs.count >= 6, 'mobile recovery glyphs are visible');
+  await page.screenshot({ path: `${output}mobile-connection-unstable.png` });
 
   // No slide-specific camera movement: continuous lane following frames both outer poses.
   await page.evaluate(() => {
@@ -363,7 +391,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/menu/input/jump/mirrored-slide-direction/pause/barrier-arc/beam/shard/stumble/second-hit/recovery/restart/mobile-stumble/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/menu/input/jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/beam/shard/connection-instability/pulse/glyphs/second-hit/recovery/restart/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } finally {
   await browser.close();

@@ -8,6 +8,7 @@ signal slid
 const LANE_X := [-2.8, 0.0, 2.8]
 const GRAVITY := 30.0
 const JUMP_VELOCITY := 11.5
+const JUMP_APEX_TIME := JUMP_VELOCITY / GRAVITY
 const SLIDE_DURATION := 0.78
 const RUNNER_HEIGHT := 2.75 * 0.75
 const HEAD_RADIUS := 0.35
@@ -38,6 +39,8 @@ var right_knee: Node3D
 var shadow: MeshInstance3D
 var ring: MeshInstance3D
 var trail: GPUParticles3D
+var recovery_glyphs: Array[Dictionary] = []
+var recovery_time := 0.0
 var mat_body: StandardMaterial3D
 var mat_accent: StandardMaterial3D
 var mat_visor: StandardMaterial3D
@@ -137,6 +140,10 @@ func _build_runner() -> void:
 	ring.position.y = 0.04
 	add_child(ring)
 	_build_trail()
+	_build_recovery_glyphs()
+
+static func jump_height_at(time: float) -> float:
+	return JUMP_VELOCITY * time - 0.5 * GRAVITY * time * time
 
 func _body_y(value: float) -> float:
 	return value * BODY_SCALE
@@ -193,6 +200,46 @@ func _build_trail() -> void:
 	trail.draw_pass_1 = quad
 	add_child(trail)
 
+func _build_recovery_glyphs() -> void:
+	var characters := ["0", "1", "ア", "イ", "カ", "キ", "Σ", "Ψ", "Ω", "シ"]
+	var glyph_font: Font = load("res://assets/fonts/DotGothic16-Regular.ttf")
+	for i in characters.size():
+		var label := Label3D.new()
+		label.text = characters[i]
+		label.font = glyph_font
+		label.font_size = 42
+		label.pixel_size = 0.0045
+		label.outline_size = 0
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.no_depth_test = true
+		label.render_priority = 6
+		label.modulate = Color(0.45, 1.0, 0.65, 0.0)
+		label.visible = false
+		add_child(label)
+		recovery_glyphs.append({"node": label, "phase": float(i) / characters.size(), "angle": float(i) * 2.4})
+
+func update_recovery_glyphs(delta: float, active: bool, reduced_motion: bool) -> void:
+	if not active:
+		recovery_time = 0.0
+		for data in recovery_glyphs:
+			data.node.visible = false
+		return
+	recovery_time += delta
+	for data in recovery_glyphs:
+		var label: Label3D = data.node
+		var phase: float = float(data.phase) if reduced_motion else fposmod(recovery_time * 0.5 + float(data.phase), 1.0)
+		var angle: float = float(data.angle) + (0.0 if reduced_motion else recovery_time * 0.35)
+		label.visible = true
+		label.position = Vector3(sin(angle) * 0.48, 0.55 + phase * 2.9, 0.2 + cos(angle) * 0.3)
+		label.modulate = Color(0.45, 1.0, 0.65, 0.55 if reduced_motion else sin(phase * PI) * 0.72)
+
+func visible_recovery_glyph_count() -> int:
+	var count := 0
+	for data in recovery_glyphs:
+		if data.node.visible and data.node.modulate.a > 0.05:
+			count += 1
+	return count
+
 func _sphere(parent: Node3D, pos: Vector3, radii: Vector3, material: Material) -> MeshInstance3D:
 	var mesh := SphereMesh.new()
 	mesh.radius = 1.0
@@ -234,6 +281,7 @@ func reset() -> void:
 	visual.scale = Vector3.ONE
 	head_pivot.rotation = Vector3.ZERO
 	trail.emitting = false
+	update_recovery_glyphs(0.0, false, true)
 
 func start() -> void:
 	enabled = true

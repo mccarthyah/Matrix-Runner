@@ -5,8 +5,19 @@ export const BASE_SPEED = 18;
 export const MAX_SPEED = 34;
 export const STUMBLE_DURATION = 10;
 export const SHARD_HEIGHT = 1.15;
-export const BARRIER_ARC_OFFSETS = Object.freeze([4.4, 2.2, 0, -2.2, -4.4]);
-export const BARRIER_ARC_HEIGHTS = Object.freeze([SHARD_HEIGHT, 2.35, 3.15, 2.35, SHARD_HEIGHT]);
+export const JUMP_VELOCITY = 11.5;
+export const GRAVITY = 30;
+export const JUMP_APEX_TIME = JUMP_VELOCITY / GRAVITY;
+export const PLAYER_COLLECTION_HEIGHT = 1.1;
+export const BARRIER_ARC_TIME_OFFSETS = Object.freeze([0.2, 0.1, 0, -0.1, -0.2]);
+export const BARRIER_ARC_REFERENCE_SPEED = 24;
+export const BARRIER_ARC_OFFSETS = Object.freeze(BARRIER_ARC_TIME_OFFSETS.map((time) => time * BARRIER_ARC_REFERENCE_SPEED));
+export function jumpHeightAt(time) {
+  return JUMP_VELOCITY * time - 0.5 * GRAVITY * time * time;
+}
+export const BARRIER_ARC_HEIGHTS = Object.freeze(BARRIER_ARC_TIME_OFFSETS.map((offset) => (
+  PLAYER_COLLECTION_HEIGHT + jumpHeightAt(JUMP_APEX_TIME - offset)
+)));
 
 export const EntityKind = Object.freeze({
   BARRIER: 'barrier',

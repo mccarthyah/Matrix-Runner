@@ -47,6 +47,8 @@ var sound_button: Button
 var motion_button: Button
 var countdown_label: Label
 var countdown_time := 0.0
+var instability_remaining := 0.0
+var instability_pulse_time := 0.0
 var reduced_motion := false
 var sound_enabled := true
 
@@ -364,6 +366,7 @@ func _build_touch_controls() -> void:
 	touch_controls.visible = DisplayServer.is_touchscreen_available()
 
 func show_menu(best: int) -> void:
+	instability_remaining = 0.0
 	menu.visible = true
 	game_hud.visible = false
 	pause_screen.visible = false
@@ -387,6 +390,7 @@ func hide_pause() -> void:
 	touch_controls.visible = DisplayServer.is_touchscreen_available()
 
 func show_results(score: int, distance: int, shards: int, best: int, is_best: bool) -> void:
+	instability_remaining = 0.0
 	game_hud.visible = false
 	touch_controls.visible = false
 	game_over.visible = true
@@ -402,8 +406,9 @@ func update_stats(score: int, distance: int, shards: int, speed: float, stumble_
 	shard_label.text = "%02d" % shards
 	speed_label.text = "%.1f m/s" % speed
 	speed_bar.value = speed
+	instability_remaining = maxf(0.0, stumble_remaining)
 	var unstable := stumble_remaining > 0.0
-	status_label.text = "●  STUMBLE // %ds" % ceili(stumble_remaining) if unstable else "●  SIGNAL STABLE"
+	status_label.text = "●  CONNECTION UNSTABLE // %ds" % ceili(stumble_remaining) if unstable else "●  SIGNAL STABLE"
 	status_label.add_theme_color_override("font_color", AMBER if unstable else GREEN)
 
 func show_toast(text: String, duration: float = 1.0) -> void:
@@ -440,6 +445,12 @@ func _process(delta: float) -> void:
 		else:
 			countdown_label.text = ""
 	flash.color.a = lerpf(flash.color.a, 0.0, 1.0 - exp(-delta * 8.0))
+	if instability_remaining > 0.0:
+		instability_pulse_time += delta
+		var pulse := 0.025 if reduced_motion else 0.025 + 0.035 * (0.5 + 0.5 * sin(instability_pulse_time * 6.0))
+		flash.color = Color(1.0, 0.82, 0.4, maxf(flash.color.a, pulse))
+	else:
+		instability_pulse_time = 0.0
 
 func impact() -> void:
 	flash.color = Color(0.45, 1.0, 0.35, 0.3 if not reduced_motion else 0.12)
