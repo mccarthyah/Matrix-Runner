@@ -2,8 +2,10 @@ import './style.css';
 import * as THREE from 'three';
 import {
   BASE_SPEED, MAX_SPEED, PLAYER_Z, SPAWN_Z, STUMBLE_DURATION,
-  BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, EntityKind,
-  createPattern, resolveObstacleHit, scoreFor, speedForDistance, collidesWith,
+  BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, BOOST_MULTIPLIER,
+  MAGNET_PULL, MAGNET_RANGE, EntityKind,
+  createPattern, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
+  resolveObstacleHit, scoreFor, speedForDistance, collidesWith,
 } from './gameLogic.js';
 import { DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer } from './scene.js';
 import { SynthAudio } from './audio.js';
@@ -42,6 +44,9 @@ let countdownTime = 0;
 let toastTime = 0;
 let shakeTime = 0;
 let stumbleTime = 0;
+let magnetTime = 0;
+let boostTime = 0;
+let smashedObstacles = 0;
 let flashOpacity = 0;
 let lastTime = performance.now();
 let pointerStart = null;
@@ -65,6 +70,13 @@ function updateSettingsUI() {
   $('motion-button').setAttribute('aria-pressed', String(progress.reducedMotion));
 }
 
+function resetPowerups() {
+  magnetTime = 0;
+  boostTime = 0;
+  player?.updatePowerups(0, false, false, true);
+  app.classList.remove('is-magnetized', 'is-boosting');
+}
+
 function showMenu() {
   clearEntities();
   setState(State.MENU);
@@ -80,6 +92,8 @@ function showMenu() {
   toastTime = 0;
   shakeTime = 0;
   stumbleTime = 0;
+  smashedObstacles = 0;
+  resetPowerups();
   app.classList.remove('is-stumbling');
   $('toast').classList.remove('is-visible');
 }
@@ -96,6 +110,8 @@ function startRun() {
   elapsed = 0;
   shakeTime = 0;
   stumbleTime = 0;
+  smashedObstacles = 0;
+  resetPowerups();
   app.classList.remove('is-stumbling');
   countdownTime = 2.6;
   player.reset();
@@ -142,6 +158,7 @@ function endRun() {
   player.enabled = false;
   recoveryGlyphs?.reset();
   stumbleTime = 0;
+  resetPowerups();
   app.classList.remove('is-stumbling');
   shakeTime = progress.reducedMotion ? 0 : 0.45;
   flash(0.24);
@@ -178,8 +195,9 @@ function spawnBarrier(lane, z = SPAWN_Z) {
 function spawnPattern() {
   let pattern = Math.floor(Math.random() * 9);
   if (rowIndex < 2) pattern = [0, 6, 7][rowIndex];
+  const powerup = powerupForRow(rowIndex);
   rowIndex += 1;
-  for (const item of createPattern(pattern)) spawnEntity(item.kind, item.lane, item.z, item.y);
+  for (const item of createPattern(pattern, Math.random, powerup)) spawnEntity(item.kind, item.lane, item.z, item.y);
 }
 
 function clearEntities() {
@@ -190,13 +208,43 @@ function clearEntities() {
   entities = [];
 }
 
+function removeEntity(entity) {
+  entityRoot.remove(entity);
+  const index = entities.indexOf(entity);
+  if (index >= 0) entities.splice(index, 1);
+}
+
+function collectPowerup(entity) {
+  const kind = entity.userData.kind;
+  const duration = powerupDuration(kind);
+  if (kind === EntityKind.MAGNET) magnetTime = duration;
+  if (kind === EntityKind.BOOST) boostTime = duration;
+  speed = speedForDistance(distance, boostTime);
+  player.updatePowerups(0, magnetTime > 0, boostTime > 0, progress.reducedMotion);
+  const position = entity.position.clone();
+  removeEntity(entity);
+  particles.emit(position, 28, true, kind === EntityKind.MAGNET ? 0x59ddff : 0xffbd59);
+  flash(0.12);
+  audio.play('powerup');
+  showToast(kind === EntityKind.MAGNET ? 'MAGNET // DATA ATTRACTION' : 'BOOST // OVERCLOCK + INVULNERABLE', 1.8);
+  updateHUD();
+}
+
+function smashObstacle(entity) {
+  const position = entity.position.clone().add(new THREE.Vector3(0, 1, 0));
+  removeEntity(entity);
+  smashedObstacles += 1;
+  particles.emit(position, 30, true, 0xffbd59);
+  flash(0.075);
+  audio.play('smash');
+}
+
 function collectShard(entity) {
   shards += 1;
   score = scoreFor(distance, shards);
   const position = entity.position.clone();
   particles.emit(position, 18, true);
-  entityRoot.remove(entity);
-  entities.splice(entities.indexOf(entity), 1);
+  removeEntity(entity);
   audio.play('pickup');
   flash(0.055);
   if (shards % 10 === 0) showToast(`DATA CHAIN  × ${String(shards).padStart(2, '0')}`);
@@ -219,27 +267,43 @@ function handleObstacleHit() {
 function updateEntities(travel, delta) {
   for (let i = entities.length - 1; i >= 0; i -= 1) {
     const entity = entities[i];
+    const kind = entity.userData.kind;
     const previousZ = entity.position.z;
     factory.advance(entity, travel, delta);
+    if (kind === EntityKind.SHARD && magnetTime > 0) {
+      const distanceAhead = PLAYER_Z - entity.position.z;
+      if (distanceAhead >= 0 && distanceAhead <= MAGNET_RANGE) {
+        const pull = 1 - Math.exp(-delta * MAGNET_PULL);
+        entity.position.x = THREE.MathUtils.lerp(entity.position.x, player.group.position.x, pull);
+        entity.position.y = THREE.MathUtils.lerp(entity.position.y, player.group.position.y + 1.1, pull);
+      }
+    }
     if (entity.position.z > 13) {
-      entityRoot.remove(entity);
-      entities.splice(i, 1);
+      removeEntity(entity);
       continue;
     }
-    if (entity.userData.checked) continue;
     const crossedPlayer = previousZ <= PLAYER_Z && entity.position.z >= PLAYER_Z;
     if (!crossedPlayer) continue;
-    entity.userData.checked = true;
     const dx = Math.abs(entity.position.x - player.group.position.x);
-    if (entity.userData.kind === EntityKind.SHARD) {
+    if (kind === EntityKind.SHARD || isPowerupKind(kind)) {
       const dy = Math.abs(player.group.position.y + 1.1 - entity.position.y);
-      if (dx < 0.9 && dy < 1.5) collectShard(entity);
+      if (dx < 0.9 && dy < 1.5) {
+        if (kind === EntityKind.SHARD) collectShard(entity);
+        else collectPowerup(entity);
+      }
       continue;
     }
-    if (dx < 1.02 && !player.invulnerable && collidesWith(entity.userData.kind, {
+    if (!isObstacleKind(kind) || entity.userData.checked) continue;
+    entity.userData.checked = true;
+    const collision = dx < 1.02 && collidesWith(kind, {
       y: player.group.position.y,
       slideTime: player.slideTime,
-    })) {
+    });
+    if (collision && boostTime > 0) {
+      smashObstacle(entity);
+      continue;
+    }
+    if (collision && !player.invulnerable) {
       handleObstacleHit();
       if (state !== State.RUNNING) return;
     }
@@ -282,7 +346,16 @@ function updateHUD() {
   $('distance').textContent = `${Math.floor(distance).toString().padStart(4, '0')} m`;
   $('shards').textContent = String(shards).padStart(2, '0');
   $('speed').textContent = `${speed.toFixed(1)} m/s`;
-  $('speed-fill').style.width = `${((speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED)) * 100}%`;
+  $('speed-fill').style.width = `${Math.min(100, ((speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED)) * 100)}%`;
+  const powerupsVisible = state !== State.MENU && state !== State.GAME_OVER;
+  for (const [kind, remaining] of [[EntityKind.MAGNET, magnetTime], [EntityKind.BOOST, boostTime]]) {
+    const active = remaining > 0 && powerupsVisible;
+    $(`${kind}-status`).classList.toggle('is-hidden', !active);
+    $(`${kind}-time`).textContent = `${Math.ceil(remaining)}s`;
+    $(`${kind}-fill`).style.width = `${(remaining / powerupDuration(kind)) * 100}%`;
+  }
+  app.classList.toggle('is-magnetized', magnetTime > 0 && state === State.RUNNING);
+  app.classList.toggle('is-boosting', boostTime > 0 && state === State.RUNNING);
   const unstable = stumbleTime > 0 && state === State.RUNNING;
   app.classList.toggle('is-stumbling', unstable);
   $('signal-status').classList.toggle('is-unstable', unstable);
@@ -348,17 +421,21 @@ function animate(now) {
   } else if (state === State.RUNNING) {
     elapsed += delta;
     stumbleTime = Math.max(0, stumbleTime - delta);
-    speed = speedForDistance(distance);
+    magnetTime = Math.max(0, magnetTime - delta);
+    boostTime = Math.max(0, boostTime - delta);
+    speed = speedForDistance(distance, boostTime);
     const travel = speed * delta;
     distance += travel;
     score = scoreFor(distance, shards);
     world.advance(travel, delta);
     player.tick(delta, speed, elapsed);
+    player.updatePowerups(delta, magnetTime > 0, boostTime > 0, progress.reducedMotion);
     updateEntities(travel, delta);
     recoveryGlyphs.update(delta, stumbleTime > 0, progress.reducedMotion);
     if (state === State.RUNNING && distance >= nextRowAt) {
       spawnPattern();
-      const spacing = THREE.MathUtils.lerp(24, 17, (speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED));
+      const progression = THREE.MathUtils.clamp((speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED), 0, 1);
+      const spacing = THREE.MathUtils.lerp(24, 17, progression);
       nextRowAt = distance + spacing;
     }
     particles.trail(delta, player);
@@ -481,7 +558,7 @@ function installTestHooks() {
       const headScreen = player.head.getWorldPosition(new THREE.Vector3()).project(camera);
       const centerScreen = player.group.position.clone().add(new THREE.Vector3(0, player.height * 0.5, 0)).project(camera);
       return {
-        state, distance, shards, score, speed, stumbleTime, shakeTime, flashOpacity,
+        state, distance, shards, score, speed, stumbleTime, magnetTime, boostTime, smashedObstacles, shakeTime, flashOpacity,
         screenFlashOpacity: Number($('impact-flash').style.opacity), entityCount: entities.length,
         player: {
           lane: player.lane, x: player.group.position.x, y: player.group.position.y, slideTime: player.slideTime,
@@ -504,6 +581,11 @@ function installTestHooks() {
             count: recoveryGlyphs.visibleCount(),
             sampleY: recoveryGlyphs.glyphs[0].sprite.position.y,
           },
+          powerupAura: {
+            visible: player.powerupRing.visible,
+            color: player.powerupRingMaterial.color.getHex(),
+            scale: player.powerupRing.scale.x,
+          },
           runnerScreen: {
             headX: headScreen.x, headY: headScreen.y,
             centerX: centerScreen.x, centerY: centerScreen.y,
@@ -520,11 +602,23 @@ function installTestHooks() {
     jump,
     slide,
     spawn: (kind, lane = 1, z = PLAYER_Z, height = 1.15) => spawnEntity(kind, lane, z, height),
-    spawnPattern: (pattern) => createPattern(pattern).map((item) => {
+    spawnPattern: (pattern, powerup = null) => createPattern(pattern, Math.random, powerup).map((item) => {
       const entity = spawnEntity(item.kind, item.lane, item.z, item.y);
       return { kind: item.kind, lane: item.lane, y: entity.position.y, z: entity.position.z };
     }),
+    spawnDirectedRow: (row) => {
+      rowIndex = Math.max(0, Math.trunc(row));
+      const before = entities.length;
+      spawnPattern();
+      return entities.slice(before).map((entity) => ({
+        kind: entity.userData.kind, lane: entity.userData.lane, y: entity.position.y, z: entity.position.z,
+      }));
+    },
     clearEntities,
+    getEntities: () => entities.map((entity) => ({
+      kind: entity.userData.kind, lane: entity.userData.lane,
+      x: entity.position.x, y: entity.position.y, z: entity.position.z,
+    })),
     setPlayer: ({ lane, x, y, slideTime, invulnerable }) => {
       if (lane !== undefined) player.lane = lane;
       if (x !== undefined) player.group.position.x = x;
@@ -538,6 +632,12 @@ function installTestHooks() {
     },
     setStumbleTime: (value) => {
       stumbleTime = Math.max(0, Number(value) || 0);
+      updateHUD();
+    },
+    setPowerupTimes: ({ magnet, boost }) => {
+      if (magnet !== undefined) magnetTime = Math.max(0, Number(magnet) || 0);
+      if (boost !== undefined) boostTime = Math.max(0, Number(boost) || 0);
+      player.updatePowerups(0, magnetTime > 0, boostTime > 0, progress.reducedMotion);
       updateHUD();
     },
   };

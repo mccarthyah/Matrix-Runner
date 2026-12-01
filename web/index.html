@@ -63,6 +63,16 @@
           <output id="score">000000</output>
           <div class="shard-count"><span aria-hidden="true">◇</span><output id="shards">00</output></div>
         </div>
+        <div id="powerup-status" class="powerup-status" aria-label="Active power-ups">
+          <div id="magnet-status" class="powerup-chip magnet is-hidden" aria-label="Magnet time remaining">
+            <span class="powerup-icon" aria-hidden="true">∪</span><span>MAGNET</span><output id="magnet-time">8s</output>
+            <span class="powerup-track" aria-hidden="true"><span id="magnet-fill"></span></span>
+          </div>
+          <div id="boost-status" class="powerup-chip boost is-hidden" aria-label="Boost time remaining">
+            <span class="powerup-icon" aria-hidden="true">»</span><span>BOOST</span><output id="boost-time">6s</output>
+            <span class="powerup-track" aria-hidden="true"><span id="boost-fill"></span></span>
+          </div>
+        </div>
         <div class="hud-distance">
           <span class="hud-label">DISTANCE</span>
           <output id="distance">0000 m</output>

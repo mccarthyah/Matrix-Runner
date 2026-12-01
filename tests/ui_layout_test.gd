@@ -11,9 +11,13 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	_assert_rect(scene.hud.distance_label.get_global_rect(), root.get_visible_rect(), "distance HUD")
-	scene.hud.update_stats(0, 0, 0, 18.0, 9.0)
+	scene.hud.update_stats(0, 0, 0, 24.3, 9.0, 8.0, 6.0)
 	assert("CONNECTION UNSTABLE" in scene.hud.status_label.text)
+	assert("MAGNET" in scene.hud.magnet_label.text and scene.hud.magnet_label.visible)
+	assert("BOOST" in scene.hud.boost_label.text and scene.hud.boost_label.visible)
 	_assert_rect(scene.hud.status_label.get_global_rect(), root.get_visible_rect(), "connection instability HUD")
+	_assert_rect(scene.hud.magnet_label.get_global_rect(), root.get_visible_rect(), "Magnet HUD")
+	_assert_rect(scene.hud.boost_label.get_global_rect(), root.get_visible_rect(), "Boost HUD")
 	scene.hud.show_pause()
 	await process_frame
 	var pause_box := _dialog_panel(scene.hud.pause_screen)
@@ -28,7 +32,7 @@ func _run() -> void:
 	scene.queue_free()
 	await process_frame
 	await process_frame
-	print("UI_LAYOUT_TEST_PASS: HUD/connection-unstable/pause/results/touch controls are inside viewport")
+	print("UI_LAYOUT_TEST_PASS: HUD/magnet/boost/connection-unstable/pause/results/touch controls are inside viewport")
 	quit(0)
 
 func _dialog_panel(screen: Control) -> Panel:

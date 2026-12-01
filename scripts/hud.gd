@@ -14,6 +14,7 @@ signal slide_requested
 
 const GREEN := Color("54ff9f")
 const AMBER := Color("ffd166")
+const CYAN := Color("69ddff")
 const PALE := Color("d7ffe6")
 const MUTED := Color("6c9b80")
 const DIM := Color("183e2b")
@@ -34,6 +35,8 @@ var toast_time := 0.0
 var score_label: Label
 var distance_label: Label
 var shard_label: Label
+var magnet_label: Label
+var boost_label: Label
 var speed_label: Label
 var status_label: Label
 var speed_bar: ProgressBar
@@ -234,6 +237,14 @@ func _build_game_hud() -> void:
 	shard_icon.position = Vector2(42, 108)
 	shard_label = _label(game_hud, "00", 20, GREEN, true)
 	shard_label.position = Vector2(78, 111)
+	magnet_label = _label(game_hud, "∪  MAGNET  //  8s", 11, CYAN, true)
+	magnet_label.position = Vector2(42, 154)
+	magnet_label.size = Vector2(220, 24)
+	magnet_label.visible = false
+	boost_label = _label(game_hud, "»  BOOST  //  6s", 11, AMBER, true)
+	boost_label.position = Vector2(42, 181)
+	boost_label.size = Vector2(220, 24)
+	boost_label.visible = false
 	var distance_title := _label(game_hud, "DISTANCE", 11, MUTED)
 	_place(distance_title, Control.PRESET_CENTER_TOP, Vector2(-55, 30), Vector2(110, 20))
 	distance_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -367,6 +378,8 @@ func _build_touch_controls() -> void:
 
 func show_menu(best: int) -> void:
 	instability_remaining = 0.0
+	magnet_label.visible = false
+	boost_label.visible = false
 	menu.visible = true
 	game_hud.visible = false
 	pause_screen.visible = false
@@ -391,6 +404,8 @@ func hide_pause() -> void:
 
 func show_results(score: int, distance: int, shards: int, best: int, is_best: bool) -> void:
 	instability_remaining = 0.0
+	magnet_label.visible = false
+	boost_label.visible = false
 	game_hud.visible = false
 	touch_controls.visible = false
 	game_over.visible = true
@@ -400,12 +415,17 @@ func show_results(score: int, distance: int, shards: int, best: int, is_best: bo
 	final_best_label.text = "%06d" % best
 	new_best_label.visible = is_best
 
-func update_stats(score: int, distance: int, shards: int, speed: float, stumble_remaining: float = 0.0) -> void:
+func update_stats(score: int, distance: int, shards: int, speed: float, stumble_remaining: float = 0.0, magnet_remaining: float = 0.0, boost_remaining: float = 0.0) -> void:
 	score_label.text = "%06d" % score
 	distance_label.text = "%04d m" % distance
 	shard_label.text = "%02d" % shards
 	speed_label.text = "%.1f m/s" % speed
+	speed_label.add_theme_color_override("font_color", AMBER if boost_remaining > 0.0 else PALE)
 	speed_bar.value = speed
+	magnet_label.visible = magnet_remaining > 0.0
+	magnet_label.text = "∪  MAGNET  //  %ds" % ceili(magnet_remaining)
+	boost_label.visible = boost_remaining > 0.0
+	boost_label.text = "»  BOOST  //  %ds" % ceili(boost_remaining)
 	instability_remaining = maxf(0.0, stumble_remaining)
 	var unstable := stumble_remaining > 0.0
 	status_label.text = "●  CONNECTION UNSTABLE // %ds" % ceili(stumble_remaining) if unstable else "●  SIGNAL STABLE"

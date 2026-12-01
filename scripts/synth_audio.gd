@@ -7,6 +7,8 @@ var enabled := true
 
 func _ready() -> void:
 	sounds.pickup = _tone(880.0, 0.11, 0.28, true)
+	sounds.powerup = _tone(420.0, 0.32, 0.32, true)
+	sounds.smash = _tone(105.0, 0.18, 0.32, false)
 	sounds.jump = _tone(240.0, 0.18, 0.22, true)
 	sounds.slide = _tone(130.0, 0.16, 0.16, false)
 	sounds.move = _tone(170.0, 0.055, 0.10, false)

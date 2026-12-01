@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import Chromium, { inflate, setupLambdaEnvironment } from '@sparticuz/chromium';
-import { BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, JUMP_APEX_TIME, MAX_SPEED } from '../src/gameLogic.js';
+import { BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, JUMP_APEX_TIME, MAX_SPEED, speedForDistance } from '../src/gameLogic.js';
 
 const baseURL = process.env.TEST_URL || 'http://127.0.0.1:4173/?test=1';
 const output = new URL('../test-results/', import.meta.url).pathname;
@@ -241,6 +241,127 @@ try {
   });
   await page.waitForFunction((old) => window.__MATRIX_RUNNER__.getSnapshot().shards === old + 1, { timeout: 10_000 }, oldShards);
 
+  // The actual director alternates power-ups on its scheduled rows.
+  const directedPowerups = await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    const fifth = game.spawnDirectedRow(5);
+    game.clearEntities();
+    const tenth = game.spawnDirectedRow(10);
+    return { fifth, tenth };
+  });
+  assert.equal(directedPowerups.fifth.filter((entity) => entity.kind === 'magnet').length, 1);
+  assert.equal(directedPowerups.tenth.filter((entity) => entity.kind === 'boost').length, 1);
+
+  // Distinct procedural pickup entities are visible before collection.
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: true });
+    game.spawn('magnet', 0, -6);
+    game.spawn('boost', 2, -12);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual((await page.evaluate(() => window.__MATRIX_RUNNER__.getEntities().map((entity) => entity.kind))).sort(), ['boost', 'magnet']);
+  await page.screenshot({ path: `${output}powerup-pickups.png` });
+
+  // A real Magnet pickup refreshes to eight seconds without adding shards.
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.clearEntities();
+    game.spawn('magnet', 1, 4);
+  });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().magnetTime > 7.7);
+  assert.equal((await snapshot()).shards, 0, 'power-up pickup is not scored as a data shard');
+  assert.equal((await snapshot()).visual.powerupAura.visible, true);
+  assert.equal((await snapshot()).visual.powerupAura.color, 0x59ddff);
+  assert.equal(await page.$eval('#magnet-status', (node) => node.classList.contains('is-hidden')), false);
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.setPowerupTimes({ magnet: 0.4 });
+    game.spawn('magnet', 1, 4);
+  });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().magnetTime > 7.7);
+  assert.ok((await snapshot()).magnetTime <= 8, 'repeat Magnet refreshes rather than stacks duration');
+
+  // This shard starts two lanes away and too high for ordinary collection.
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.clearEntities();
+    game.setPlayer({ lane: 2, x: 2.8, y: 0, slideTime: 0, invulnerable: false });
+    game.spawn('shard', 0, -7, 3.15);
+  });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getEntities().some((entity) => (
+    entity.kind === 'shard' && entity.x > -2.5 && entity.y < 3.1
+  )));
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().shards === 1, { timeout: 5000 });
+  assert.equal((await snapshot()).state, 'running', 'Magnet pulls a cross-lane elevated shard into the runner');
+
+  // A real Boost pickup multiplies speed and runs independently of Magnet.
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.clearEntities();
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false });
+    game.spawn('boost', 1, 4);
+  });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().boostTime > 5.7);
+  const boosted = await snapshot();
+  assert.ok(boosted.speed >= speedForDistance(boosted.distance) * 1.34, 'Boost applies the full speed multiplier');
+  assert.ok(boosted.magnetTime > 0 && boosted.boostTime > 0, 'Magnet and Boost timers coexist');
+  assert.equal(boosted.visual.powerupAura.color, 0xffbd59);
+  assert.equal(await page.$eval('#boost-status', (node) => node.classList.contains('is-hidden')), false);
+  await page.click('#pause-button');
+  await waitForState('paused');
+  const pausedPowerups = await snapshot();
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  const frozenPowerups = await snapshot();
+  assert.equal(frozenPowerups.magnetTime, pausedPowerups.magnetTime, 'pause freezes Magnet');
+  assert.equal(frozenPowerups.boostTime, pausedPowerups.boostTime, 'pause freezes Boost');
+  assert.equal(frozenPowerups.visual.powerupAura.scale, pausedPowerups.visual.powerupAura.scale, 'pause freezes power-up aura');
+  await page.click('#resume-button');
+  await waitForState('running');
+
+  // Boost smashes every obstacle type and prevents a fatal second unstable hit.
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.clearEntities();
+    game.setStumbleTime(5);
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false });
+    game.spawn('barrier', 1, 4);
+    game.spawn('beam', 1, 4);
+    game.spawn('wall', 1, 4);
+  });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().smashedObstacles === 3);
+  const smashed = await snapshot();
+  assert.equal(smashed.state, 'running');
+  assert.ok(smashed.stumbleTime > 0 && smashed.boostTime > 0, 'Boost protects an already unstable connection');
+  assert.equal(await page.evaluate(() => window.__MATRIX_RUNNER__.getEntities().some((entity) => ['barrier', 'beam', 'wall'].includes(entity.kind))), false);
+  await page.evaluate(() => window.__MATRIX_RUNNER__.setStumbleTime(0));
+  await page.screenshot({ path: `${output}powerups-active.png` });
+
+  // Expiry restores normal speed and clears the aura/HUD; restart clears both.
+  await page.evaluate(() => window.__MATRIX_RUNNER__.setPowerupTimes({ magnet: 0.04, boost: 0.04 }));
+  await page.waitForFunction(() => {
+    const snap = window.__MATRIX_RUNNER__.getSnapshot();
+    return snap.magnetTime === 0 && snap.boostTime === 0 && !snap.visual.powerupAura.visible
+      && document.getElementById('magnet-status').classList.contains('is-hidden')
+      && document.getElementById('boost-status').classList.contains('is-hidden');
+  });
+  const expired = await snapshot();
+  assert.ok(Math.abs(expired.speed - speedForDistance(expired.distance)) < 0.1, 'expiry restores baseline speed within one frame');
+  assert.equal(await page.$eval('#magnet-status', (node) => node.classList.contains('is-hidden')), true);
+  assert.equal(await page.$eval('#boost-status', (node) => node.classList.contains('is-hidden')), true);
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.setPowerupTimes({ magnet: 8, boost: 6 });
+    game.start();
+  });
+  assert.equal((await snapshot()).magnetTime, 0, 'restart clears Magnet');
+  assert.equal((await snapshot()).boostTime, 0, 'restart clears Boost');
+  assert.equal((await snapshot()).smashedObstacles, 0);
+
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
     game.clearEntities();
@@ -272,14 +393,17 @@ try {
   assert.ok(persistentFeedback.screenFlashOpacity >= 0.02, 'recovery pulse remains after the impact flash');
   assert.ok(persistentFeedback.visual.recoveryGlyphs.count >= 6);
 
-  // A second obstacle during the same window ends the run.
+  // A second obstacle without Boost ends the run and clears remaining power-ups.
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
     game.clearEntities();
+    game.setPowerupTimes({ magnet: 5, boost: 0 });
     game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false });
     game.spawn('wall', 1, 4);
   });
   await waitForState('gameover');
+  assert.equal((await snapshot()).magnetTime, 0, 'death clears active power-ups');
+  assert.equal((await snapshot()).visual.powerupAura.visible, false);
   await page.screenshot({ path: `${output}gameover.png` });
   assert.equal(await page.$eval('#gameover-screen', (node) => node.classList.contains('is-hidden')), false);
   await page.click('#retry-button');
@@ -329,6 +453,19 @@ try {
   assert.equal(await page.$eval('#touch-controls', (node) => node.classList.contains('is-hidden')), false, 'mobile touch controls appear');
   await page.screenshot({ path: `${output}mobile-gameplay.png` });
 
+  await page.evaluate(() => window.__MATRIX_RUNNER__.setPowerupTimes({ magnet: 8, boost: 6 }));
+  const mobilePowerups = await page.evaluate(() => ['magnet-status', 'boost-status'].map((id) => {
+    const rect = document.getElementById(id).getBoundingClientRect();
+    return { id, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, display: getComputedStyle(document.getElementById(id)).display };
+  }));
+  for (const rect of mobilePowerups) {
+    assert.notEqual(rect.display, 'none', `${rect.id} is visible on mobile`);
+    assert.ok(rect.left >= 0 && rect.right <= 390 && rect.top >= 0 && rect.bottom <= 844, `${rect.id} stays inside the mobile viewport`);
+  }
+  assert.ok(mobilePowerups[0].bottom <= mobilePowerups[1].top, 'mobile power-up timers do not overlap');
+  await page.screenshot({ path: `${output}mobile-powerups.png` });
+  await page.evaluate(() => window.__MATRIX_RUNNER__.setPowerupTimes({ magnet: 0, boost: 0 }));
+
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
     game.clearEntities();
@@ -336,6 +473,14 @@ try {
     game.spawn('wall', 1, 4);
   });
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().stumbleTime > 9.8);
+  const mobileFeedbackLayout = await page.evaluate(() => {
+    const toast = document.getElementById('toast').getBoundingClientRect();
+    const countdown = document.getElementById('countdown').getBoundingClientRect();
+    return { toastTop: toast.top, countdownBottom: countdown.bottom, countdownText: document.getElementById('countdown').textContent };
+  });
+  if (mobileFeedbackLayout.countdownText) {
+    assert.ok(mobileFeedbackLayout.toastTop >= mobileFeedbackLayout.countdownBottom, 'mobile pickup warning does not overlap the launch countdown');
+  }
   const mobileSignal = await page.$eval('#signal-status', (node) => {
     const rect = node.getBoundingClientRect();
     return { display: getComputedStyle(node).display, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
@@ -391,7 +536,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/menu/input/jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/beam/shard/connection-instability/pulse/glyphs/second-hit/recovery/restart/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/menu/input/jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } finally {
   await browser.close();
