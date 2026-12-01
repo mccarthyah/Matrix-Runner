@@ -618,10 +618,13 @@ function installTestHooks() {
           },
           character: {
             torso: player.torso.geometry.type,
-            armorPanels: player.armorPanels.length,
+            gearPanels: player.gearPanels.length,
             visorVisible: player.visor.visible,
+            hoodVisible: player.hood.visible,
+            faceVisible: player.head.visible,
+            fabricRoughness: player.fabricMat.roughness,
             powerSpineVisible: player.backpack.visible,
-            armoredBoots: Number(Boolean(player.leftLeg.userData.boot)) + Number(Boolean(player.rightLeg.userData.boot)),
+            runningShoes: Number(Boolean(player.leftLeg.userData.boot)) + Number(Boolean(player.rightLeg.userData.boot)),
             gloves: Number(Boolean(player.leftArm.userData.glove)) + Number(Boolean(player.rightArm.userData.glove)),
           },
           recoveryGlyphs: {

@@ -678,13 +678,16 @@ func _run_smoke_test() -> void:
 	assert(state == State.RUNNING)
 	assert(player.enabled)
 	assert(player.head.mesh is SphereMesh)
-	assert(player.torso.mesh is CylinderMesh)
+	assert(player.torso.mesh is ArrayMesh)
+	assert(player.hood.visible and player.head.visible)
 	assert(player.visor.visible and player.backpack.visible)
-	assert(player.armor_panels.size() >= 18)
+	assert(player.gear_panels.size() >= 3)
+	assert(player.mat_fabric.roughness >= 0.9 and player.mat_fabric.metallic == 0.0)
 	assert(player.left_arm.has_meta("glove") and player.right_arm.has_meta("glove"))
 	assert(player.left_leg.has_meta("boot") and player.right_leg.has_meta("boot"))
 	assert(is_equal_approx(player.RUNNER_HEIGHT, 2.75 * 0.75))
-	assert(is_equal_approx(player.HEAD_RADIUS, 0.35))
+	assert(is_equal_approx(player.HEAD_RADIUS, 0.145))
+	assert(player.HEAD_RADIUS < player.RUNNER_HEIGHT / 10.0)
 	assert(world.glyph_streams.size() == 192)
 	_assert_shard_placement() # Authored opening, including its centre barrier arc.
 	_assert_barrier_arc_collectible()
@@ -703,6 +706,8 @@ func _run_smoke_test() -> void:
 	assert(absf(player.left_leg.rotation.z) < 0.05 and absf(player.right_leg.rotation.z) < 0.05)
 	assert(player.left_knee.rotation.x < player.right_knee.rotation.x - 0.3)
 	assert(player.left_knee.rotation.x < -0.45 and player.right_knee.rotation.x > -0.3)
+	assert(player.left_elbow.rotation.x > 0.3 and player.right_elbow.rotation.x > 0.3)
+	assert(player.visual.rotation.x < 0.0) # Natural forward lean, distinct from the reclined slide.
 	for i in 600:
 		await get_tree().physics_frame
 	assert(absf(player.left_leg.rotation.z) < 0.05 and absf(player.right_leg.rotation.z) < 0.05)
@@ -1005,5 +1010,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: cybernetic-character/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
+	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
 	get_tree().quit(0)

@@ -1,5 +1,5 @@
 extends Node3D
-## Matching native/web cybernetic runner with independent head, elbow and knee pivots.
+## Matching native/web Matrix operative with independent head, elbow and knee pivots.
 
 signal landed
 signal jumped
@@ -11,10 +11,10 @@ const JUMP_VELOCITY := 11.5
 const JUMP_APEX_TIME := JUMP_VELOCITY / GRAVITY
 const SLIDE_DURATION := 0.78
 const RUNNER_HEIGHT := 2.75 * 0.75
-const HEAD_RADIUS := 0.35
-const BODY_SCALE := (RUNNER_HEIGHT - HEAD_RADIUS * 2.0) / (2.4 - HEAD_RADIUS)
-const HEAD_Y := RUNNER_HEIGHT - HEAD_RADIUS
-const HEAD_OFFSET := HEAD_Y - 2.06 * BODY_SCALE
+const HEAD_RADIUS := 0.145
+const BODY_SCALE := RUNNER_HEIGHT / 2.0625
+const HEAD_Y := 1.86 * BODY_SCALE
+const HEAD_OFFSET := HEAD_Y - 1.69 * BODY_SCALE
 const JUMP_STRIDE_ANGLE := 0.72
 const JUMP_LEAD_KNEE_BEND := -0.12
 const JUMP_TRAIL_KNEE_BEND := -0.68
@@ -31,8 +31,9 @@ var visual: Node3D
 var torso: MeshInstance3D
 var backpack: MeshInstance3D
 var visor: MeshInstance3D
-var armor_panels: Array[MeshInstance3D] = []
+var gear_panels: Array[MeshInstance3D] = []
 var head_pivot: Node3D
+var hood: MeshInstance3D
 var head: MeshInstance3D
 var left_arm: Node3D
 var right_arm: Node3D
@@ -55,7 +56,11 @@ var shatter_mesh: BoxMesh
 var shatter_pieces: Array[Dictionary] = []
 var shatter_active := false
 var shatter_time := 0.0
-var mat_body: StandardMaterial3D
+var mat_fabric: StandardMaterial3D
+var mat_vest: StandardMaterial3D
+var mat_pants: StandardMaterial3D
+var mat_skin: StandardMaterial3D
+var mat_sole: StandardMaterial3D
 var mat_suit: StandardMaterial3D
 var mat_accent: StandardMaterial3D
 var mat_visor: StandardMaterial3D
@@ -64,7 +69,7 @@ func _ready() -> void:
 	_build_materials()
 	_build_runner()
 	shatter_root = Node3D.new()
-	shatter_root.name = "ShatteredRunnerArmor"
+	shatter_root.name = "ShatteredMatrixOperative"
 	add_child(shatter_root)
 	shatter_root.top_level = true
 	shatter_root.global_transform = Transform3D.IDENTITY
@@ -73,88 +78,142 @@ func _ready() -> void:
 	shatter_mesh.size = Vector3.ONE
 	position = Vector3(0, 0, 4.0)
 
+func _make_material(hex: String, roughness: float, metallic: float = 0.0, glow: float = 0.05) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(hex)
+	material.roughness = roughness
+	material.metallic = metallic
+	material.emission_enabled = glow > 0.0
+	material.emission = Color(hex).darkened(0.75)
+	material.emission_energy_multiplier = glow
+	return material
+
 func _build_materials() -> void:
-	# Ivory ceramic armor, a graphite pressure suit, and orange power conduits.
-	mat_body = StandardMaterial3D.new()
-	mat_body.albedo_color = Color("e9eee8")
-	mat_body.emission_enabled = true
-	mat_body.emission = Color("302d25")
-	mat_body.emission_energy_multiplier = 0.18
-	mat_body.metallic = 0.22
-	mat_body.roughness = 0.34
-	mat_suit = StandardMaterial3D.new()
-	mat_suit.albedo_color = Color("111b1c")
-	mat_suit.emission_enabled = true
-	mat_suit.emission = Color("03110f")
-	mat_suit.emission_energy_multiplier = 0.18
-	mat_suit.metallic = 0.16
-	mat_suit.roughness = 0.72
-	mat_accent = StandardMaterial3D.new()
-	mat_accent.albedo_color = Color("ff682e")
-	mat_accent.emission_enabled = true
+	# Layered tactical fabrics, visible skin, and restrained cybernetic accents.
+	mat_fabric = _make_material("293338", 0.94, 0.0, 0.08)
+	mat_vest = _make_material("3b4541", 0.82, 0.04, 0.06)
+	mat_pants = _make_material("1c2529", 0.96, 0.0, 0.05)
+	mat_suit = _make_material("11191c", 0.86, 0.0, 0.06)
+	mat_skin = _make_material("9b6b50", 0.88, 0.0, 0.05)
+	mat_sole = _make_material("747c76", 0.78, 0.0, 0.03)
+	mat_accent = _make_material("ff7040", 0.46, 0.12, 0.78)
 	mat_accent.emission = Color("c9370d")
-	mat_accent.emission_energy_multiplier = 1.15
-	mat_accent.metallic = 0.28
-	mat_accent.roughness = 0.3
-	mat_visor = StandardMaterial3D.new()
-	mat_visor.albedo_color = Color("061416")
-	mat_visor.emission_enabled = true
+	mat_visor = _make_material("071719", 0.16, 0.68, 0.52)
 	mat_visor.emission = Color("063b35")
-	mat_visor.emission_energy_multiplier = 0.62
-	mat_visor.metallic = 0.85
-	mat_visor.roughness = 0.12
+
+func _tailored(parent: Node3D, sections: Array, material: Material, segments: int = 24) -> MeshInstance3D:
+	# Smooth elliptical rings match the contoured WebGL clothing geometry.
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_smooth_group(0)
+	for section in sections:
+		for segment in segments:
+			var angle := float(segment) / segments * TAU
+			surface.add_vertex(Vector3(cos(angle) * float(section[1]), float(section[0]), sin(angle) * float(section[2]) + float(section[3]) if section.size() > 3 else sin(angle) * float(section[2])))
+	for ring_index in range(sections.size() - 1):
+		for segment in segments:
+			var next := (segment + 1) % segments
+			var a: int = ring_index * segments + segment
+			var b: int = ring_index * segments + next
+			var c: int = (ring_index + 1) * segments + segment
+			var d: int = (ring_index + 1) * segments + next
+			for index in [a, b, c, b, d, c]:
+				surface.add_index(index)
+	var bottom := sections.size() * segments
+	surface.add_vertex(Vector3(0, float(sections[0][0]), float(sections[0][3]) if sections[0].size() > 3 else 0.0))
+	var top := bottom + 1
+	var last: Array = sections[sections.size() - 1]
+	surface.add_vertex(Vector3(0, float(last[0]), float(last[3]) if last.size() > 3 else 0.0))
+	for segment in segments:
+		var next := (segment + 1) % segments
+		surface.add_index(bottom)
+		surface.add_index(next)
+		surface.add_index(segment)
+		surface.add_index(top)
+		surface.add_index((sections.size() - 1) * segments + segment)
+		surface.add_index((sections.size() - 1) * segments + next)
+	surface.generate_normals()
+	var instance := MeshInstance3D.new()
+	instance.mesh = surface.commit()
+	instance.material_override = material
+	parent.add_child(instance)
+	return instance
 
 func _build_runner() -> void:
 	visual = Node3D.new()
 	add_child(visual)
-	torso = _armor_cylinder(visual, Vector3(0, _body_y(1.56), 0), 0.29, 0.2, 0.68 * BODY_SCALE, mat_body, 0.66)
-	torso.name = "LayeredCeramicTorso"
-	_armor(_box(visual, Vector3(0, _body_y(1.6), -0.16), Vector3(0.39, 0.4 * BODY_SCALE, 0.065), mat_body))
-	backpack = _box(visual, Vector3(0, _body_y(1.57), 0.165), Vector3(0.3, 0.44 * BODY_SCALE, 0.105), mat_suit)
-	backpack.name = "IlluminatedPowerSpine"
-	_armor(_box(visual, Vector3(0, _body_y(1.57), 0.224), Vector3(0.18, 0.32 * BODY_SCALE, 0.025), mat_visor))
-	for x in [-0.105, 0.105]:
-		_box(visual, Vector3(x, _body_y(1.57), 0.247), Vector3(0.026, 0.3 * BODY_SCALE, 0.018), mat_accent)
-	_box(visual, Vector3(0, _body_y(1.25), 0.02), Vector3(0.38, 0.055, 0.26), mat_accent)
-	_sphere(visual, Vector3(0, _body_y(1.06), 0), Vector3(0.23, 0.15, 0.17), mat_suit)
-	_armor(_sphere(visual, Vector3(0, _body_y(1.08), 0.11), Vector3(0.19, 0.12, 0.08), mat_body))
-	_armor_cylinder(visual, Vector3(0, _body_y(2.01), 0), 0.105, 0.115, 0.16, mat_suit, 1.0)
+	var jacket := _tailored(visual, [
+		[_body_y(0.98), 0.16, 0.105], [_body_y(1.08), 0.175, 0.115],
+		[_body_y(1.32), 0.205, 0.12], [_body_y(1.52), 0.235, 0.125],
+		[_body_y(1.60), 0.20, 0.105], [_body_y(1.64), 0.10, 0.085],
+	], mat_fabric)
+	jacket.name = "ContouredHoodedJacket"
+	torso = _tailored(visual, [
+		[_body_y(1.12), 0.177, 0.121, -0.005], [_body_y(1.34), 0.21, 0.132, -0.005],
+		[_body_y(1.50), 0.225, 0.135, -0.005], [_body_y(1.55), 0.19, 0.12, -0.005],
+	], mat_vest)
+	torso.name = "FittedTacticalVest"
+	_gear(torso)
+	_box(visual, Vector3(0, _body_y(1.34), -0.139), Vector3(0.012, 0.39, 0.012), mat_suit)
+	_gear(_box(visual, Vector3(0, _body_y(1.18), -0.148), Vector3(0.15, 0.10, 0.035), mat_vest))
+	for x in [-0.145, 0.145]:
+		_box(visual, Vector3(x, _body_y(1.46), -0.112), Vector3(0.034, 0.24, 0.025), mat_suit)
+		_box(visual, Vector3(x, _body_y(1.43), 0.133), Vector3(0.034, 0.26, 0.020), mat_suit)
+	_tailored(visual, [
+		[_body_y(0.96), 0.158, 0.105], [_body_y(1.0), 0.165, 0.11], [_body_y(1.04), 0.16, 0.105],
+	], mat_suit, 20)
+	_tailored(visual, [
+		[_body_y(0.84), 0.15, 0.095], [_body_y(0.94), 0.17, 0.11], [_body_y(1.02), 0.16, 0.105],
+	], mat_pants, 24)
+	backpack = _box(visual, Vector3(0, _body_y(1.36), 0.142), Vector3(0.19, 0.30, 0.035), mat_suit)
+	backpack.name = "LowProfileIlluminatedPowerSpine"
+	_gear(backpack)
+	_box(visual, Vector3(0, _body_y(1.36), 0.165), Vector3(0.12, 0.24, 0.018), mat_visor)
+	for x in [-0.055, 0.055]:
+		_box(visual, Vector3(x, _body_y(1.36), 0.180), Vector3(0.012, 0.20, 0.012), mat_accent)
+	_box(visual, Vector3(-0.11, _body_y(1.44), -0.145), Vector3(0.032, 0.018, 0.012), mat_accent)
+	_sphere(visual, Vector3(0, _body_y(1.65), 0), Vector3(0.065, 0.085, 0.06), mat_skin)
 
-	# The original head volume is retained as a closed, human-sized helmet.
+	# A human-sized face sits inside a cloth hood, with only a narrow eye visor.
 	head_pivot = Node3D.new()
-	head_pivot.position = Vector3(0, _body_y(2.06), 0)
+	head_pivot.position = Vector3(0, _body_y(1.69), 0)
 	visual.add_child(head_pivot)
-	head = _sphere(head_pivot, Vector3(0, HEAD_OFFSET, 0), Vector3.ONE * HEAD_RADIUS, mat_body)
-	head.name = "CyberneticHelmet"
-	visor = _sphere(head_pivot, Vector3(0, HEAD_OFFSET + 0.035, -0.294), Vector3(0.295, 0.14, 0.105), mat_visor)
-	visor.name = "WraparoundDarkVisor"
-	for x in [-0.326, 0.326]:
-		_sphere(head_pivot, Vector3(x, HEAD_OFFSET + 0.01, 0), Vector3(0.045, 0.115, 0.13), mat_suit)
-		_sphere(head_pivot, Vector3(x * 1.015, HEAD_OFFSET + 0.01, 0.015), Vector3(0.018, 0.055, 0.055), mat_accent)
-	_box(head_pivot, Vector3(0, HEAD_OFFSET + 0.02, 0.327), Vector3(0.22, 0.15, 0.035), mat_suit)
-	_box(head_pivot, Vector3(0, HEAD_OFFSET + 0.025, 0.35), Vector3(0.04, 0.09, 0.018), mat_accent)
-	var helmet_band := TorusMesh.new()
-	helmet_band.inner_radius = 0.297
-	helmet_band.outer_radius = 0.333
-	helmet_band.rings = 32
-	helmet_band.ring_segments = 8
-	var band_instance := MeshInstance3D.new()
-	band_instance.mesh = helmet_band
-	band_instance.material_override = mat_suit
-	band_instance.rotation.x = PI * 0.5
-	band_instance.position = Vector3(0, HEAD_OFFSET - 0.13, 0)
-	head_pivot.add_child(band_instance)
+	hood = _sphere(head_pivot, Vector3(0, HEAD_OFFSET, 0.015), Vector3(0.176, 0.2025, 0.165), mat_fabric)
+	hood.name = "TailoredClothHood"
+	head = _sphere(head_pivot, Vector3(0, HEAD_OFFSET - 0.01, -0.105), Vector3(HEAD_RADIUS, 0.155, 0.075), mat_skin)
+	head.name = "HumanFace"
+	visor = _sphere(head_pivot, Vector3(0, HEAD_OFFSET + 0.035, -0.171), Vector3(0.139, 0.042, 0.027), mat_visor)
+	visor.name = "NarrowWraparoundEyeVisor"
+	_sphere(head_pivot, Vector3(0, HEAD_OFFSET - 0.015, -0.184), Vector3(0.022, 0.035, 0.018), mat_skin)
+	_box(head_pivot, Vector3(0, HEAD_OFFSET - 0.075, -0.178), Vector3(0.045, 0.006, 0.006), mat_suit)
+	var hood_rim := TorusMesh.new()
+	hood_rim.inner_radius = 0.131
+	hood_rim.outer_radius = 0.159
+	hood_rim.rings = 40
+	hood_rim.ring_segments = 10
+	var rim_instance := MeshInstance3D.new()
+	rim_instance.mesh = hood_rim
+	rim_instance.material_override = mat_suit
+	rim_instance.rotation.x = PI * 0.5
+	rim_instance.scale = Vector3(0.9, 1.0, 1.15)
+	rim_instance.position = Vector3(0, HEAD_OFFSET - 0.005, -0.128)
+	head_pivot.add_child(rim_instance)
+	_box(head_pivot, Vector3(0, HEAD_OFFSET, 0.180), Vector3(0.015, 0.24, 0.015), mat_suit)
+	for x in [-0.165, 0.165]:
+		_box(head_pivot, Vector3(x, HEAD_OFFSET + 0.02, 0), Vector3(0.012, 0.04, 0.025), mat_accent)
+	for x in [-0.055, 0.055]:
+		_box(visual, Vector3(x, _body_y(1.52), -0.12), Vector3(0.008, 0.18, 0.008), mat_suit)
 
-	var left_arm_parts := _limb(Vector3(-0.32, _body_y(1.94), 0), false)
+	var left_arm_parts := _limb(Vector3(-0.235, _body_y(1.53), 0), false)
 	left_arm = left_arm_parts.pivot
 	left_elbow = left_arm_parts.lower
-	var right_arm_parts := _limb(Vector3(0.32, _body_y(1.94), 0), false)
+	var right_arm_parts := _limb(Vector3(0.235, _body_y(1.53), 0), false)
 	right_arm = right_arm_parts.pivot
 	right_elbow = right_arm_parts.lower
-	var left_leg_parts := _limb(Vector3(-0.16, _body_y(1.01), 0), true)
+	var left_leg_parts := _limb(Vector3(-0.105, _body_y(0.96), 0), true)
 	left_leg = left_leg_parts.pivot
 	left_knee = left_leg_parts.lower
-	var right_leg_parts := _limb(Vector3(0.16, _body_y(1.01), 0), true)
+	var right_leg_parts := _limb(Vector3(0.105, _body_y(0.96), 0), true)
 	right_leg = right_leg_parts.pivot
 	right_knee = right_leg_parts.lower
 
@@ -227,36 +286,53 @@ func _limb(pivot_pos: Vector3, leg: bool) -> Dictionary:
 	var pivot := Node3D.new()
 	pivot.position = pivot_pos
 	visual.add_child(pivot)
-	var upper_length := (0.43 if leg else 0.35) * BODY_SCALE
-	var lower_length := (0.43 if leg else 0.34) * BODY_SCALE
-	var radius := 0.09 if leg else 0.076
-	_capsule(pivot, Vector3(0, -upper_length * 0.5, 0), radius, upper_length, mat_suit)
-	_armor_cylinder(pivot, Vector3(0, -upper_length * 0.43, 0), radius * 1.34, radius * 1.08, upper_length * 0.64, mat_body, 0.88)
-	_box(pivot, Vector3(0, -upper_length * 0.43, radius * 0.93), Vector3(radius * 0.42, upper_length * 0.38, 0.025), mat_accent)
-	_sphere(pivot, Vector3.ZERO, Vector3.ONE * radius * 1.4, mat_suit)
-	var shoulder_radii := Vector3(radius * 1.3, radius * 0.95, radius * 1.15) if leg else Vector3(radius * 1.72, radius * 1.12, radius * 1.45)
-	_armor(_sphere(pivot, Vector3(0, -0.025, 0), shoulder_radii, mat_body))
+	var upper_length := (0.44 if leg else 0.32) * BODY_SCALE
+	var lower_length := (0.44 if leg else 0.30) * BODY_SCALE
+	var upper_mat := mat_pants if leg else mat_fabric
+	if leg:
+		_tailored(pivot, [
+			[-upper_length, 0.058, 0.065], [-upper_length * 0.78, 0.075, 0.078],
+			[-upper_length * 0.35, 0.098, 0.088], [-upper_length * 0.08, 0.09, 0.082], [0.0, 0.082, 0.078],
+		], upper_mat, 20)
+	else:
+		_tailored(pivot, [
+			[-upper_length, 0.043, 0.045], [-upper_length * 0.75, 0.05, 0.052],
+			[-upper_length * 0.3, 0.066, 0.06], [0.0, 0.070, 0.063],
+		], upper_mat, 20)
+	_sphere(pivot, Vector3(0, -0.01, 0), Vector3(0.085, 0.075, 0.08) if leg else Vector3(0.072, 0.07, 0.065), upper_mat)
+	var side := signf(pivot_pos.x)
+	_box(pivot, Vector3(side * (0.072 if leg else 0.052), -upper_length * 0.48, 0), Vector3(0.008, upper_length * 0.55, 0.012), mat_vest)
 
 	var lower_pivot := Node3D.new()
 	lower_pivot.position.y = -upper_length
-	lower_pivot.rotation.x = -0.08 if leg else -0.3
+	lower_pivot.rotation.x = -0.08 if leg else 0.65
 	pivot.add_child(lower_pivot)
-	_sphere(lower_pivot, Vector3.ZERO, Vector3.ONE * radius * 1.18, mat_suit)
-	_armor(_sphere(lower_pivot, Vector3(0, -0.018, -radius * 0.72), Vector3(radius * 1.18, radius * 0.88, radius * 0.62), mat_body))
-	_capsule(lower_pivot, Vector3(0, -lower_length * 0.5, 0), radius * 0.9, lower_length, mat_suit)
-	_armor_cylinder(lower_pivot, Vector3(0, -lower_length * 0.5, 0), radius * 1.13, radius * 0.88, lower_length * 0.68, mat_body, 0.86)
-	_box(lower_pivot, Vector3(0, -lower_length * 0.48, radius * 0.83), Vector3(radius * 0.36, lower_length * 0.38, 0.022), mat_accent)
 	if leg:
-		var foot := _capsule(lower_pivot, Vector3(0, -lower_length - 0.025, -0.1), 0.105, 0.39, mat_suit)
-		foot.rotation.x = PI * 0.5
-		foot.name = "ArmoredRunningBoot"
-		_box(lower_pivot, Vector3(0, -lower_length - 0.09, -0.11), Vector3(0.19, 0.035, 0.32), mat_accent)
-		_armor(_box(lower_pivot, Vector3(0, -lower_length + 0.005, 0.025), Vector3(0.17, 0.12, 0.16), mat_body))
+		_tailored(lower_pivot, [
+			[-lower_length, 0.048, 0.052], [-lower_length * 0.55, 0.068, 0.065], [0.0, 0.058, 0.060],
+		], upper_mat, 20)
+	else:
+		_tailored(lower_pivot, [
+			[-lower_length, 0.032, 0.034], [-lower_length * 0.52, 0.05, 0.045], [0.0, 0.047, 0.045],
+		], upper_mat, 20)
+	_sphere(lower_pivot, Vector3.ZERO, Vector3(0.059, 0.055, 0.06) if leg else Vector3(0.047, 0.045, 0.045), upper_mat)
+	if leg:
+		var foot := _sphere(lower_pivot, Vector3(0, -lower_length - 0.025, -0.07), Vector3(0.073, 0.06, 0.155), mat_suit)
+		foot.name = "ContouredRunningShoe"
+		_box(lower_pivot, Vector3(0, -lower_length - 0.075, -0.075), Vector3(0.15, 0.025, 0.31), mat_sole)
+		_sphere(lower_pivot, Vector3(0, -lower_length - 0.02, -0.17), Vector3(0.074, 0.04, 0.07), mat_fabric)
+		for z in [-0.12, -0.08, -0.04]:
+			_box(lower_pivot, Vector3(0, -lower_length + 0.025, z), Vector3(0.08, 0.008, 0.012), mat_sole)
+		_box(lower_pivot, Vector3(0, -lower_length - 0.01, 0.083), Vector3(0.07, 0.025, 0.012), mat_accent)
 		pivot.set_meta("boot", foot)
 	else:
-		var glove := _sphere(lower_pivot, Vector3(0, -lower_length - 0.012, 0), Vector3(0.095, 0.115, 0.088), mat_suit)
-		glove.name = "GraphiteGlove"
-		_armor_cylinder(lower_pivot, Vector3(0, -lower_length + 0.045, 0), 0.094, 0.086, 0.065, mat_accent, 1.0)
+		var glove := _sphere(lower_pivot, Vector3(0, -lower_length - 0.035, 0), Vector3(0.048, 0.065, 0.033), mat_suit)
+		glove.name = "ArticulatedTacticalGlove"
+		for x in [-0.027, -0.009, 0.009, 0.027]:
+			_capsule(lower_pivot, Vector3(x, -lower_length - 0.095, -0.005), 0.008, 0.041, mat_suit)
+		var thumb := _capsule(lower_pivot, Vector3(side * 0.05, -lower_length - 0.04, -0.005), 0.01, 0.05, mat_suit)
+		thumb.rotation.z = side * 0.65
+		_box(lower_pivot, Vector3(0, -lower_length + 0.005, 0.036), Vector3(0.04, 0.012, 0.008), mat_accent)
 		pivot.set_meta("glove", glove)
 	return {"pivot": pivot, "lower": lower_pivot}
 
@@ -345,23 +421,9 @@ func update_powerup_effects(delta: float, magnet_active: bool, boost_active: boo
 	if not reduced_motion:
 		powerup_ring.rotation.y += delta * (3.2 if boost_active else 1.4)
 
-func _armor(mesh_instance: MeshInstance3D) -> MeshInstance3D:
-	armor_panels.append(mesh_instance)
+func _gear(mesh_instance: MeshInstance3D) -> MeshInstance3D:
+	gear_panels.append(mesh_instance)
 	return mesh_instance
-
-func _armor_cylinder(parent: Node3D, pos: Vector3, top_radius: float, bottom_radius: float, height: float, material: Material, depth_scale: float = 0.85) -> MeshInstance3D:
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = top_radius
-	mesh.bottom_radius = bottom_radius
-	mesh.height = height
-	mesh.radial_segments = 8
-	var instance := MeshInstance3D.new()
-	instance.mesh = mesh
-	instance.material_override = material
-	instance.position = pos
-	instance.scale.z = depth_scale
-	parent.add_child(instance)
-	return _armor(instance)
 
 func _box(parent: Node3D, pos: Vector3, size: Vector3, material: Material) -> MeshInstance3D:
 	var mesh := BoxMesh.new()
@@ -417,8 +479,10 @@ func shatter(reduced_motion: bool = false) -> void:
 	for node in visual.find_children("*", "MeshInstance3D", true, false):
 		if node is MeshInstance3D:
 			sources.append(node)
-	# Weight the broad helmet and torso so every body region contributes fragments.
+	# Weight the hood, face, and torso so every body region contributes fragments.
 	var weighted_sources: Array[MeshInstance3D] = sources.duplicate()
+	for i in 6:
+		weighted_sources.append(hood)
 	for i in 10:
 		weighted_sources.append(head)
 	for i in 8:
@@ -438,7 +502,7 @@ func shatter(reduced_motion: bool = false) -> void:
 		var world_point := source.to_global(local_point)
 		var piece := MeshInstance3D.new()
 		piece.mesh = shatter_mesh
-		piece.material_override = source.material_override if source.material_override != null else mat_body
+		piece.material_override = source.material_override if source.material_override != null else mat_fabric
 		var size := randf_range(0.04, 0.1)
 		piece.scale = Vector3(size * randf_range(0.65, 1.65), size * randf_range(0.8, 1.8), size * randf_range(0.65, 1.65))
 		piece.rotation = Vector3(randf_range(-PI, PI), randf_range(-PI, PI), randf_range(-PI, PI))
@@ -551,18 +615,18 @@ func tick(delta: float, speed: float) -> void:
 	var mirror_slide := sliding and slide_direction > 0
 	var raise_left := sliding and mirror_slide
 	var raise_right := sliding and not mirror_slide
-	var left_thigh_target := -JUMP_STRIDE_ANGLE if airborne else (1.35 if raise_left else (0.55 if sliding else -swing * 0.72))
-	var right_thigh_target := JUMP_STRIDE_ANGLE if airborne else (1.35 if raise_right else (0.55 if sliding else swing * 0.72))
-	var left_shin_target := JUMP_TRAIL_KNEE_BEND if airborne else (-1.65 if raise_left else (0.05 if sliding else (-0.08 - maxf(0.0, swing) * 0.72 if running else -0.08)))
-	var right_shin_target := JUMP_LEAD_KNEE_BEND if airborne else (-1.65 if raise_right else (0.05 if sliding else (-0.08 - maxf(0.0, -swing) * 0.72 if running else -0.08)))
+	var left_thigh_target := -JUMP_STRIDE_ANGLE if airborne else (1.35 if raise_left else (0.55 if sliding else -swing * 0.78))
+	var right_thigh_target := JUMP_STRIDE_ANGLE if airborne else (1.35 if raise_right else (0.55 if sliding else swing * 0.78))
+	var left_shin_target := JUMP_TRAIL_KNEE_BEND if airborne else (-1.65 if raise_left else (0.05 if sliding else (-0.12 - maxf(0.0, swing) * 0.82 - maxf(0.0, -swing) * 0.22 if running else -0.12)))
+	var right_shin_target := JUMP_LEAD_KNEE_BEND if airborne else (-1.65 if raise_right else (0.05 if sliding else (-0.12 - maxf(0.0, -swing) * 0.82 - maxf(0.0, swing) * 0.22 if running else -0.12)))
 	var left_hip_target := -0.55 if raise_left else 0.0
 	var right_hip_target := 0.55 if raise_right else 0.0
-	var left_arm_target := (-0.7 if mirror_slide else -0.5) if sliding else swing
-	var right_arm_target := (-0.5 if mirror_slide else -0.7) if sliding else -swing
-	var left_elbow_target := (-0.55 if mirror_slide else -0.45) if sliding else -0.3 - maxf(0.0, -swing) * 0.25
-	var right_elbow_target := (-0.45 if mirror_slide else -0.55) if sliding else -0.3 - maxf(0.0, swing) * 0.25
+	var left_arm_target := 0.55 if airborne else ((-0.7 if mirror_slide else -0.5) if sliding else swing)
+	var right_arm_target := -0.55 if airborne else ((-0.5 if mirror_slide else -0.7) if sliding else -swing)
+	var left_elbow_target := 0.65 if airborne else ((-0.55 if mirror_slide else -0.45) if sliding else (0.85 + maxf(0.0, -swing) * 0.25 if running else 0.12))
+	var right_elbow_target := 0.65 if airborne else ((-0.45 if mirror_slide else -0.55) if sliding else (0.85 + maxf(0.0, swing) * 0.25 if running else 0.12))
 
-	# Positive body tilt sends the feet forward and shoulders back.
+	# Slides recline; the normal gait leans slightly into the run.
 	left_arm.rotation.x = lerpf(left_arm.rotation.x, left_arm_target, pose_blend)
 	right_arm.rotation.x = lerpf(right_arm.rotation.x, right_arm_target, pose_blend)
 	left_leg.rotation.x = lerpf(left_leg.rotation.x, left_thigh_target, pose_blend)
@@ -577,14 +641,16 @@ func tick(delta: float, speed: float) -> void:
 
 	# The head tucks forward relative to the reclined torso, not head-first.
 	head_pivot.rotation.x = lerpf(head_pivot.rotation.x, -1.4 if sliding else 0.0, pose_blend)
-	visual.rotation.x = lerpf(visual.rotation.x, 1.0 if sliding else (0.10 if enabled else 0.0), pose_blend)
-	var target_yaw := float(slide_direction) if sliding else (sin(run_time) * 0.035 if running else 0.0)
+	visual.rotation.x = lerpf(visual.rotation.x, 1.0 if sliding else (-0.08 if enabled else 0.0), pose_blend)
+	var target_yaw := float(slide_direction) if sliding else (sin(run_time) * 0.055 if running else 0.0)
 	visual.rotation.y = lerpf(visual.rotation.y, target_yaw, pose_blend)
-	var target_y := 0.16 if sliding else (absf(sin(run_time)) * 0.035 if running else 0.0)
+	var target_y := 0.16 if sliding else (absf(sin(run_time)) * 0.045 if running else 0.0)
 	visual.position.y = lerpf(visual.position.y, target_y, 1.0 - exp(-delta * 18.0))
 	if not enabled:
 		visual.position.y = sin(run_time * 0.35) * 0.025
-	visual.rotation.z = lerpf(visual.rotation.z, (LANE_X[lane] - position.x) * -0.07, 1.0 - exp(-delta * 10.0))
+	var lane_lean: float = (LANE_X[lane] - position.x) * -0.07
+	var target_roll: float = lane_lean + (sin(run_time) * 0.018 if running else 0.0)
+	visual.rotation.z = lerpf(visual.rotation.z, target_roll, 1.0 - exp(-delta * 10.0))
 	shadow.scale = Vector3.ONE * (1.0 - minf(position.y * 0.1, 0.45))
 	ring.scale = Vector3.ONE * (1.0 + sin(run_time * 0.4) * 0.07)
 	trail.emitting = enabled and not invulnerable
