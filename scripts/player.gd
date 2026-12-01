@@ -21,6 +21,8 @@ const JUMP_TRAIL_KNEE_BEND := -0.68
 
 var lane := 1
 var vertical_velocity := 0.0
+var grounded := true
+var ground_height := 0.0
 var slide_time := 0.0
 var slide_direction := -1
 var run_time := 0.0
@@ -56,6 +58,7 @@ var shatter_mesh: BoxMesh
 var shatter_pieces: Array[Dictionary] = []
 var shatter_active := false
 var shatter_time := 0.0
+var shatter_floor := 0.0
 var mat_fabric: StandardMaterial3D
 var mat_vest: StandardMaterial3D
 var mat_pants: StandardMaterial3D
@@ -279,6 +282,26 @@ func _build_runner() -> void:
 static func jump_height_at(time: float) -> float:
 	return JUMP_VELOCITY * time - 0.5 * GRAVITY * time * time
 
+static func step_vertical(y: float, velocity: float, is_grounded: bool, delta: float, support_height: float = 0.0) -> Dictionary:
+	var previous_y := y
+	var has_support := support_height > -1000.0
+	if is_grounded:
+		if not has_support or absf(support_height - y) > 0.08:
+			is_grounded = false
+		else:
+			y = support_height
+			velocity = 0.0
+	var did_land := false
+	if not is_grounded:
+		velocity -= GRAVITY * delta
+		y += velocity * delta
+		if velocity <= 0.0 and has_support and previous_y >= support_height - 0.02 and y <= support_height:
+			y = support_height
+			velocity = 0.0
+			is_grounded = true
+			did_land = true
+	return {"y": y, "velocity": velocity, "grounded": is_grounded, "landed": did_land}
+
 func _body_y(value: float) -> float:
 	return value * BODY_SCALE
 
@@ -471,10 +494,12 @@ func clear_shatter() -> void:
 	shatter_pieces.clear()
 	shatter_active = false
 	shatter_time = 0.0
+	shatter_floor = 0.0
 	shatter_root.visible = false
 
-func shatter(reduced_motion: bool = false) -> void:
+func shatter(reduced_motion: bool = false, floor_y: float = 0.0) -> void:
 	clear_shatter()
+	shatter_floor = floor_y
 	var sources: Array[MeshInstance3D] = []
 	for node in visual.find_children("*", "MeshInstance3D", true, false):
 		if node is MeshInstance3D:
@@ -533,8 +558,8 @@ func tick_shatter(delta: float) -> void:
 		velocity.y -= 7.5 * delta
 		node.position += velocity * delta
 		node.rotation += spin * delta
-		if node.position.y < 0.035:
-			node.position.y = 0.035
+		if node.position.y < shatter_floor + 0.035:
+			node.position.y = shatter_floor + 0.035
 			if velocity.y < 0.0:
 				velocity.y *= -0.28
 			velocity.x *= 0.78
@@ -549,6 +574,8 @@ func reset() -> void:
 	lane = 1
 	position = Vector3(0, 0, 4.0)
 	vertical_velocity = 0.0
+	grounded = true
+	ground_height = 0.0
 	slide_time = 0.0
 	slide_direction = -1
 	run_time = 0.0
@@ -574,15 +601,17 @@ func move(direction: int) -> void:
 func jump() -> void:
 	if not enabled:
 		return
-	if position.y <= 0.02:
+	var at_base_ground := position.y <= 0.02 and absf(vertical_velocity) < 0.01
+	if grounded or at_base_ground:
 		vertical_velocity = JUMP_VELOCITY
+		grounded = false
 		slide_time = 0.0
 		jumped.emit()
 
 func slide() -> void:
 	if not enabled:
 		return
-	if position.y > 0.05:
+	if not grounded and position.y > 0.02:
 		vertical_velocity = minf(vertical_velocity, -15.0)
 	else:
 		if lane != 1:
@@ -593,22 +622,22 @@ func slide() -> void:
 func is_sliding() -> bool:
 	return slide_time > 0.0
 
-func tick(delta: float, speed: float) -> void:
+func tick(delta: float, speed: float, support_height: float = 0.0) -> void:
 	run_time += delta * (7.5 + speed * 0.12)
 	position.x = lerpf(position.x, LANE_X[lane], 1.0 - exp(-delta * 15.0))
+	ground_height = support_height
 	if enabled:
-		if position.y > 0.0 or vertical_velocity > 0.0:
-			vertical_velocity -= GRAVITY * delta
-			position.y += vertical_velocity * delta
-			if position.y <= 0.0:
-				position.y = 0.0
-				vertical_velocity = 0.0
-				landed.emit()
+		var vertical := step_vertical(position.y, vertical_velocity, grounded, delta, support_height)
+		position.y = vertical.y
+		vertical_velocity = vertical.velocity
+		grounded = vertical.grounded
+		if vertical.landed:
+			landed.emit()
 		if slide_time > 0.0:
 			slide_time = maxf(0.0, slide_time - delta)
 	var sliding := slide_time > 0.0
-	var airborne := enabled and not sliding and (position.y > 0.02 or absf(vertical_velocity) > 0.01)
-	var running := enabled and position.y < 0.05 and not sliding
+	var airborne := enabled and not sliding and not grounded
+	var running := enabled and grounded and not sliding
 	var swing := sin(run_time) * 0.85 if running else 0.0
 	var pose_blend := 1.0 - exp(-delta * 20.0)
 
@@ -651,6 +680,12 @@ func tick(delta: float, speed: float) -> void:
 	var lane_lean: float = (LANE_X[lane] - position.x) * -0.07
 	var target_roll: float = lane_lean + (sin(run_time) * 0.018 if running else 0.0)
 	visual.rotation.z = lerpf(visual.rotation.z, target_roll, 1.0 - exp(-delta * 10.0))
-	shadow.scale = Vector3.ONE * (1.0 - minf(position.y * 0.1, 0.45))
+	var has_floor := support_height > -1000.0
+	shadow.visible = has_floor
+	ring.visible = has_floor
+	var floor_height := support_height if has_floor else 0.0
+	shadow.position.y = -position.y + floor_height + 0.035
+	ring.position.y = -position.y + floor_height + 0.04
+	shadow.scale = Vector3.ONE * (1.0 - minf(maxf(0.0, position.y - floor_height) * 0.1, 0.45))
 	ring.scale = Vector3.ONE * (1.0 + sin(run_time * 0.4) * 0.07)
 	trail.emitting = enabled and not invulnerable

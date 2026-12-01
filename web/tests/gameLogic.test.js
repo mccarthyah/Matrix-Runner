@@ -6,10 +6,11 @@ import {
   DEATH_DURATION, DEATH_SLOW_SCALE, REDUCED_DEATH_DURATION,
   JUMP_APEX_TIME, MAGNET_DURATION, MAGNET_PULL, MAGNET_RANGE,
   PLAYER_COLLECTION_HEIGHT, POWERUP_ROW_INTERVAL, POWERUP_Z_OFFSET,
-  STUMBLE_DURATION, EntityKind, clampLane, collidesWith, createPattern, deathTimeScale,
-  isObstacleKind, isPowerupKind, jumpHeightAt, powerupDuration, powerupForRow,
+  STUMBLE_DURATION, EntityKind, GAP_LENGTH, LONG_GAP_LENGTH, MAX_JUMPABLE_GAP,
+  PATTERN_COUNT, PLATFORM_HEIGHT, clampLane, collidesWith, createPattern, deathTimeScale,
+  gapCrossable, isObstacleKind, isPowerupKind, jumpHeightAt, powerupDuration, powerupForRow,
   resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
-  shardsClearSolids, speedForDistance,
+  shardsClearSolids, speedForDistance, stepVertical, supportHeightAt,
 } from '../src/gameLogic.js';
 
 test('score combines distance and data shards', () => {
@@ -69,8 +70,8 @@ test('fatal shatter eases into slow motion and offers a softer reduced-motion se
   assert.ok(REDUCED_DEATH_DURATION < DEATH_DURATION);
 });
 
-test('all nine procedural patterns always have a solution', () => {
-  for (let pattern = 0; pattern < 9; pattern += 1) {
+test('all thirteen procedural patterns always have a solution', () => {
+  for (let pattern = 0; pattern < PATTERN_COUNT; pattern += 1) {
     for (let sample = 0; sample < 500; sample += 1) {
       const rows = createPattern(pattern);
       assert.equal(rowHasSolution(rows), true, `pattern ${pattern} generated an impossible row`);
@@ -91,7 +92,7 @@ test('power-ups alternate on every fifth procedural row', () => {
 });
 
 test('generated power-ups are readable, unobstructed pickups rather than hazards', () => {
-  for (let pattern = 0; pattern < 9; pattern += 1) {
+  for (let pattern = 0; pattern < PATTERN_COUNT; pattern += 1) {
     for (const kind of [EntityKind.MAGNET, EntityKind.BOOST]) {
       for (let sample = 0; sample < 100; sample += 1) {
         const rows = createPattern(pattern, Math.random, kind);
@@ -100,20 +101,24 @@ test('generated power-ups are readable, unobstructed pickups rather than hazards
         const pickup = pickups[0];
         assert.equal(pickup.kind, kind);
         assert.equal(pickup.y, 1.15);
-        assert.equal(pickup.z, -112 + POWERUP_Z_OFFSET);
+        const hasTerrain = rows.some((entity) => [EntityKind.GAP, EntityKind.PLATFORM].includes(entity.kind));
+        assert.equal(pickup.z, -112 + (hasTerrain ? 12 : POWERUP_Z_OFFSET));
         assert.equal(isObstacleKind(pickup.kind), false);
         assert.equal(rowHasSolution(rows), true);
         assert.equal(rows.some((entity) => entity !== pickup && entity.lane === pickup.lane
           && Math.abs(entity.z - pickup.z) < 2.5), false, 'pickup overlaps another entity');
         assert.equal(rows.some((entity) => entity.kind === EntityKind.WALL && entity.lane === pickup.lane), false,
           'pickup must not require passing through a firewall');
+        assert.equal(rows.some((entity) => [EntityKind.GAP, EntityKind.PLATFORM].includes(entity.kind)
+          && entity.lane === pickup.lane && Math.abs(entity.z - pickup.z) <= entity.length * 0.5 + 0.75), false,
+        'pickup stays clear of holes and raised platform geometry');
       }
     }
   }
 });
 
 test('every barrier has a five-shard jump arc and all shards clear non-slidable solids', () => {
-  for (let pattern = 0; pattern < 9; pattern += 1) {
+  for (let pattern = 0; pattern < PATTERN_COUNT; pattern += 1) {
     for (let sample = 0; sample < 500; sample += 1) {
       const rows = createPattern(pattern);
       assert.equal(shardsClearSolids(rows), true, `pattern ${pattern} embedded a shard in a solid`);
@@ -153,6 +158,68 @@ test('solid clearance includes shard geometry and permits only the high point ab
   assert.equal(shardIntersectsSolid({ kind: EntityKind.SHARD, lane: 1, z: -20, y: 3.15 }, barrier), false);
   assert.equal(shardIntersectsSolid({ kind: EntityKind.SHARD, lane: 1, z: -20 }, beam), false, 'slidable beam lines stay low');
   assert.equal(shardIntersectsSolid({ kind: EntityKind.SHARD, lane: 0, z: -20 }, wall), false);
+});
+
+test('support height distinguishes solid track, holes, and platforms approached from below', () => {
+  const terrain = [
+    { kind: EntityKind.GAP, lane: 1, z: 4, length: LONG_GAP_LENGTH },
+    { kind: EntityKind.PLATFORM, lane: 1, z: 4, length: 4.5, y: PLATFORM_HEIGHT },
+  ];
+  assert.equal(supportHeightAt([], 1, 4, 0), 0);
+  assert.equal(supportHeightAt(terrain, 0, 4, 0), 0, 'other lanes remain solid');
+  assert.equal(supportHeightAt(terrain, 1, 4, 0), -Infinity, 'below the island is open void');
+  assert.equal(supportHeightAt(terrain, 1, 4, 1), PLATFORM_HEIGHT, 'a descending runner can land on top');
+  assert.equal(supportHeightAt(terrain, 1, 12, 1), 0, 'track resumes beyond the far edge');
+});
+
+test('vertical physics lands on raised surfaces and falls naturally off edges', () => {
+  const landing = stepVertical({ y: 1, verticalVelocity: -2, grounded: false }, 0.1, PLATFORM_HEIGHT);
+  assert.equal(landing.y, PLATFORM_HEIGHT);
+  assert.equal(landing.verticalVelocity, 0);
+  assert.equal(landing.grounded, true);
+  assert.equal(landing.landed, true);
+
+  const platformJump = stepVertical({ y: PLATFORM_HEIGHT, verticalVelocity: 11.5, grounded: false }, 1 / 60, PLATFORM_HEIGHT);
+  assert.ok(platformJump.y > PLATFORM_HEIGHT, 'jump velocity is unchanged on a platform');
+  assert.equal(platformJump.grounded, false);
+
+  const edgeFall = stepVertical({ y: PLATFORM_HEIGHT, verticalVelocity: 0, grounded: true }, 1 / 60, -Infinity);
+  assert.ok(edgeFall.y < PLATFORM_HEIGHT, 'walking beyond support starts a fall');
+  assert.equal(edgeFall.grounded, false);
+
+  const groundLanding = stepVertical({ y: 0.1, verticalVelocity: -1, grounded: false }, 0.1, 0);
+  assert.equal(groundLanding.y, 0);
+  assert.equal(groundLanding.grounded, true);
+});
+
+test('vertical patterns provide readable jump and platform routes', () => {
+  for (let sample = 0; sample < 100; sample += 1) {
+    const singleGap = createPattern(9);
+    assert.equal(singleGap.filter((entity) => entity.kind === EntityKind.GAP).length, 1);
+    assert.ok(singleGap.find((entity) => entity.kind === EntityKind.GAP).length <= MAX_JUMPABLE_GAP);
+
+    const fullGap = createPattern(10);
+    assert.equal(fullGap.filter((entity) => entity.kind === EntityKind.GAP).length, 3);
+    assert.equal(fullGap.filter((entity) => entity.kind === EntityKind.GAP).every((gap) => gap.length === GAP_LENGTH), true);
+    assert.equal(rowHasSolution(fullGap), true);
+
+    const island = createPattern(11);
+    const longGap = island.find((entity) => entity.kind === EntityKind.GAP);
+    assert.equal(longGap.length, LONG_GAP_LENGTH);
+    assert.equal(gapCrossable(longGap, island), true, 'long gap contains a landing island');
+    assert.ok(island.some((entity) => entity.kind === EntityKind.PLATFORM && entity.y === PLATFORM_HEIGHT));
+
+    const ascending = createPattern(12);
+    assert.deepEqual(ascending.filter((entity) => entity.kind === EntityKind.PLATFORM).map((entity) => entity.y), [0.75, 1.15]);
+    assert.equal(ascending.find((entity) => entity.kind === EntityKind.GAP).length, 4);
+  }
+});
+
+test('an unbridged full-width long void is rejected', () => {
+  const rows = [0, 1, 2].map((lane) => ({ kind: EntityKind.GAP, lane, z: -112, length: LONG_GAP_LENGTH }));
+  assert.equal(rowHasSolution(rows), false);
+  const bridged = [...rows, { kind: EntityKind.PLATFORM, lane: 1, z: -112, length: 4.5, y: PLATFORM_HEIGHT }];
+  assert.equal(rowHasSolution(bridged), true, 'one usable island supplies a route');
 });
 
 test('a row of full firewalls is correctly rejected', () => {

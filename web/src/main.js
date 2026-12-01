@@ -2,11 +2,11 @@ import './style.css';
 import * as THREE from 'three';
 import {
   BASE_SPEED, MAX_SPEED, PLAYER_Z, SPAWN_Z, STUMBLE_DURATION,
-  BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, BOOST_MULTIPLIER,
+  BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, BOOST_MULTIPLIER, FALL_DEATH_Y, PATTERN_COUNT,
   DEATH_DURATION, DEATH_SLOW_SCALE, REDUCED_DEATH_DURATION,
   MAGNET_PULL, MAGNET_RANGE, EntityKind,
   createPattern, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
-  resolveObstacleHit, scoreFor, speedForDistance, collidesWith,
+  resolveObstacleHit, scoreFor, speedForDistance, collidesWith, laneForX, supportHeightAt,
 } from './gameLogic.js';
 import { DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer } from './scene.js';
 import { SynthAudio } from './audio.js';
@@ -111,7 +111,7 @@ function startRun() {
   shards = 0;
   score = 0;
   speed = BASE_SPEED;
-  nextRowAt = 24;
+  nextRowAt = testMode ? Number.POSITIVE_INFINITY : 24;
   rowIndex = 0;
   elapsed = 0;
   shakeTime = 0;
@@ -160,14 +160,14 @@ function resumeRun() {
   audio.play('click');
 }
 
-function endRun() {
+function endRun(reason = 'hit') {
   if (state !== State.RUNNING) return;
   setState(State.DYING);
   deathTime = 0;
   deathScale = 1;
   deathOldBest = progress.best;
   player.enabled = false;
-  player.shatter(progress.reducedMotion);
+  player.shatter(progress.reducedMotion, reason === 'fall' ? -30 : 0);
   recoveryGlyphs?.reset();
   stumbleTime = 0;
   toastTime = 0;
@@ -199,8 +199,8 @@ function finishEndRun() {
   $('retry-button').focus({ preventScroll: true });
 }
 
-function spawnEntity(kind, lane, z = SPAWN_Z, height = 1.15) {
-  const entity = factory.create(kind, lane, z, height);
+function spawnEntity(kind, lane, z = SPAWN_Z, height, length) {
+  const entity = factory.create(kind, lane, z, height, length);
   entityRoot.add(entity);
   entities.push(entity);
   return entity;
@@ -214,11 +214,13 @@ function spawnBarrier(lane, z = SPAWN_Z) {
 }
 
 function spawnPattern() {
-  let pattern = Math.floor(Math.random() * 9);
+  let pattern = Math.floor(Math.random() * PATTERN_COUNT);
   if (rowIndex < 2) pattern = [0, 6, 7][rowIndex];
   const powerup = powerupForRow(rowIndex);
   rowIndex += 1;
-  for (const item of createPattern(pattern, Math.random, powerup)) spawnEntity(item.kind, item.lane, item.z, item.y);
+  for (const item of createPattern(pattern, Math.random, powerup)) {
+    spawnEntity(item.kind, item.lane, item.z, item.y, item.length);
+  }
 }
 
 function clearEntities() {
@@ -303,9 +305,21 @@ function updateEntities(travel, delta) {
       removeEntity(entity);
       continue;
     }
+    const dx = Math.abs(entity.position.x - player.group.position.x);
+    if (kind === EntityKind.PLATFORM && !entity.userData.checked) {
+      const halfLength = entity.userData.length * 0.5;
+      const crossedNearEdge = previousZ + halfLength <= PLAYER_Z && entity.position.z + halfLength >= PLAYER_Z;
+      if (crossedNearEdge) {
+        entity.userData.checked = true;
+        const hitSide = dx < 1.02 && player.group.position.y < entity.userData.height - 0.12;
+        if (hitSide && boostTime <= 0 && !player.invulnerable) {
+          handleObstacleHit();
+          if (state !== State.RUNNING) return;
+        }
+      }
+    }
     const crossedPlayer = previousZ <= PLAYER_Z && entity.position.z >= PLAYER_Z;
     if (!crossedPlayer) continue;
-    const dx = Math.abs(entity.position.x - player.group.position.x);
     if (kind === EntityKind.SHARD || isPowerupKind(kind)) {
       const dy = Math.abs(player.group.position.y + 1.1 - entity.position.y);
       if (dx < 0.9 && dy < 1.5) {
@@ -449,9 +463,13 @@ function animate(now) {
     distance += travel;
     score = scoreFor(distance, shards);
     world.advance(travel, delta);
-    player.tick(delta, speed, elapsed);
+    const supportHeight = supportHeightAt(
+      entities, laneForX(player.group.position.x), PLAYER_Z, player.group.position.y, travel,
+    );
+    player.tick(delta, speed, elapsed, supportHeight);
     player.updatePowerups(delta, magnetTime > 0, boostTime > 0, progress.reducedMotion);
-    updateEntities(travel, delta);
+    if (player.group.position.y <= FALL_DEATH_Y) endRun('fall');
+    else updateEntities(travel, delta);
     recoveryGlyphs.update(delta, stumbleTime > 0, progress.reducedMotion);
     if (state === State.RUNNING && distance >= nextRowAt) {
       spawnPattern();
@@ -595,6 +613,7 @@ function installTestHooks() {
         screenFlashOpacity: Number($('impact-flash').style.opacity), entityCount: entities.length,
         player: {
           lane: player.lane, x: player.group.position.x, y: player.group.position.y, slideTime: player.slideTime,
+          grounded: player.grounded, groundHeight: player.groundHeight, verticalVelocity: player.verticalVelocity,
           slideDirection: player.slideDirection,
           bodyTilt: player.visual.rotation.x, bodyYaw: player.visual.rotation.y, headTilt: player.headPivot.rotation.x,
           leftKnee: player.leftLeg.userData.lowerPivot.rotation.x,
@@ -612,6 +631,7 @@ function installTestHooks() {
           shatter: {
             active: player.shatterActive,
             count: player.shatterPieces.length,
+            floor: player.shatterFloor,
             sampleX: player.shatterPieces[0]?.mesh.position.x ?? 0,
             sampleY: player.shatterPieces[0]?.mesh.position.y ?? 0,
             sampleZ: player.shatterPieces[0]?.mesh.position.z ?? 0,
@@ -652,30 +672,38 @@ function installTestHooks() {
     move: moveLane,
     jump,
     slide,
-    spawn: (kind, lane = 1, z = PLAYER_Z, height = 1.15) => spawnEntity(kind, lane, z, height),
+    spawn: (kind, lane = 1, z = PLAYER_Z, height, length) => spawnEntity(kind, lane, z, height, length),
     spawnPattern: (pattern, powerup = null) => createPattern(pattern, Math.random, powerup).map((item) => {
-      const entity = spawnEntity(item.kind, item.lane, item.z, item.y);
-      return { kind: item.kind, lane: item.lane, y: entity.position.y, z: entity.position.z };
+      const entity = spawnEntity(item.kind, item.lane, item.z, item.y, item.length);
+      return {
+        kind: item.kind, lane: item.lane, y: entity.userData.height ?? entity.position.y, z: entity.position.z,
+        ...(entity.userData.length === undefined ? {} : { length: entity.userData.length }),
+      };
     }),
     spawnDirectedRow: (row) => {
       rowIndex = Math.max(0, Math.trunc(row));
       const before = entities.length;
       spawnPattern();
       return entities.slice(before).map((entity) => ({
-        kind: entity.userData.kind, lane: entity.userData.lane, y: entity.position.y, z: entity.position.z,
+        kind: entity.userData.kind, lane: entity.userData.lane,
+        y: entity.userData.height ?? entity.position.y, z: entity.position.z,
+        ...(entity.userData.length === undefined ? {} : { length: entity.userData.length }),
       }));
     },
     clearEntities,
     getEntities: () => entities.map((entity) => ({
       kind: entity.userData.kind, lane: entity.userData.lane,
-      x: entity.position.x, y: entity.position.y, z: entity.position.z,
+      x: entity.position.x, y: entity.userData.height ?? entity.position.y, z: entity.position.z,
+      ...(entity.userData.length === undefined ? {} : { length: entity.userData.length }),
     })),
-    setPlayer: ({ lane, x, y, slideTime, invulnerable }) => {
+    setPlayer: ({ lane, x, y, slideTime, invulnerable, grounded, verticalVelocity }) => {
       if (lane !== undefined) player.lane = lane;
       if (x !== undefined) player.group.position.x = x;
       if (y !== undefined) player.group.position.y = y;
       if (slideTime !== undefined) player.slideTime = slideTime;
       if (invulnerable !== undefined) player.invulnerable = invulnerable;
+      if (grounded !== undefined) player.grounded = grounded;
+      if (verticalVelocity !== undefined) player.verticalVelocity = verticalVelocity;
     },
     setDistance: (value) => {
       distance = Math.max(0, Number(value) || 0);
