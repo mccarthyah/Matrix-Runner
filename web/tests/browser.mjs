@@ -163,8 +163,23 @@ try {
   assert.equal(await page.$eval('#touch-controls', (node) => node.classList.contains('is-hidden')), false, 'mobile touch controls appear');
   await page.screenshot({ path: `${output}mobile-gameplay.png` });
 
+  // The slide camera must remain lane-relative on a narrow portrait screen.
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.clearEntities();
+    game.setPlayer({ lane: 0, x: -2.8, y: 0, slideTime: 0, invulnerable: true });
+    game.slide();
+  });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.bodyTilt > 0.85);
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  const mobileSlide = (await snapshot()).visual.runnerScreen;
+  for (const axis of ['headX', 'headY', 'centerX', 'centerY']) {
+    assert.ok(Math.abs(mobileSlide[axis]) < 0.95, `far-left mobile slide keeps ${axis} on screen (got ${mobileSlide[axis]})`);
+  }
+  await page.screenshot({ path: `${output}mobile-left-slide.png` });
+
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/menu/input/jump/slide/pause/barrier/beam/shard/collision/restart/mobile');
+  console.log('BROWSER_TEST_PASS: WebGL/menu/input/jump/slide/pause/barrier/beam/shard/collision/restart/mobile-left-slide');
   console.log(`Screenshots: ${output}`);
 } finally {
   await browser.close();

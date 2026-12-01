@@ -222,7 +222,8 @@ function updateCamera(delta) {
     camera.lookAt(0, 1.35, -7);
     return;
   }
-  const targetX = player.group.position.x * 0.17 + (sliding ? 2.8 : 0);
+  const slideOffset = camera.aspect < 0.8 ? 1.2 : 2.8;
+  const targetX = sliding ? player.group.position.x + slideOffset : player.group.position.x * 0.17;
   const targetY = 5.1 + player.group.position.y * 0.14 - (sliding ? 0.4 : 0);
   camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetX, smoothing);
   camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetY, 1 - Math.exp(-delta * (sliding ? 9 : 5)));
@@ -235,7 +236,8 @@ function updateCamera(delta) {
     shakeX = (Math.random() - 0.5) * shakeTime * 0.25;
     shakeY = (Math.random() - 0.5) * shakeTime * 0.2;
   }
-  camera.lookAt(player.group.position.x * 0.08 + shakeX, 1.25 + player.group.position.y * 0.1 + shakeY, -7);
+  const lookAtX = sliding ? player.group.position.x : player.group.position.x * 0.08;
+  camera.lookAt(lookAtX + shakeX, 1.25 + player.group.position.y * 0.1 + shakeY, -7);
 }
 
 function updateHUD() {
@@ -429,22 +431,30 @@ function resize() {
 function installTestHooks() {
   if (!testMode) return;
   window.__MATRIX_RUNNER__ = {
-    getSnapshot: () => ({
-      state, distance, shards, score, speed, entityCount: entities.length,
-      player: {
-        lane: player.lane, x: player.group.position.x, y: player.group.position.y, slideTime: player.slideTime,
-        bodyTilt: player.visual.rotation.x, headTilt: player.headPivot.rotation.x,
-        leftKnee: player.leftLeg.userData.lowerPivot.rotation.x,
-        rightKnee: player.rightLeg.userData.lowerPivot.rotation.x,
-        rightThigh: player.rightLeg.rotation.x,
-      },
-      renderer: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
-      visual: {
-        rainStreams: world.streams.length, runnerHead: player.head.geometry.type,
-        runnerHeight: player.height, headRadius: player.headRadius,
-      },
-      best: progress.best,
-    }),
+    getSnapshot: () => {
+      const headScreen = player.head.getWorldPosition(new THREE.Vector3()).project(camera);
+      const centerScreen = player.group.position.clone().add(new THREE.Vector3(0, player.height * 0.5, 0)).project(camera);
+      return {
+        state, distance, shards, score, speed, entityCount: entities.length,
+        player: {
+          lane: player.lane, x: player.group.position.x, y: player.group.position.y, slideTime: player.slideTime,
+          bodyTilt: player.visual.rotation.x, headTilt: player.headPivot.rotation.x,
+          leftKnee: player.leftLeg.userData.lowerPivot.rotation.x,
+          rightKnee: player.rightLeg.userData.lowerPivot.rotation.x,
+          rightThigh: player.rightLeg.rotation.x,
+        },
+        renderer: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
+        visual: {
+          rainStreams: world.streams.length, runnerHead: player.head.geometry.type,
+          runnerHeight: player.height, headRadius: player.headRadius,
+          runnerScreen: {
+            headX: headScreen.x, headY: headScreen.y,
+            centerX: centerScreen.x, centerY: centerScreen.y,
+          },
+        },
+        best: progress.best,
+      };
+    },
     start: startRun,
     pause: pauseRun,
     resume: resumeRun,
