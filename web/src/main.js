@@ -3,8 +3,9 @@ import * as THREE from 'three';
 import {
   BASE_SPEED, MAX_SPEED, PLAYER_Z, SPAWN_Z, STUMBLE_DURATION,
   BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, BOOST_MULTIPLIER,
+  DEATH_DURATION, DEATH_SLOW_SCALE, REDUCED_DEATH_DURATION,
   MAGNET_PULL, MAGNET_RANGE, EntityKind,
-  createPattern, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
+  createPattern, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
   resolveObstacleHit, scoreFor, speedForDistance, collidesWith,
 } from './gameLogic.js';
 import { DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer } from './scene.js';
@@ -18,7 +19,7 @@ const audio = new SynthAudio();
 const progress = loadProgress();
 const testMode = new URLSearchParams(location.search).has('test');
 
-const State = Object.freeze({ MENU: 'menu', RUNNING: 'running', PAUSED: 'paused', GAME_OVER: 'gameover' });
+const State = Object.freeze({ MENU: 'menu', RUNNING: 'running', DYING: 'dying', PAUSED: 'paused', GAME_OVER: 'gameover' });
 let state = State.MENU;
 let renderer;
 let scene;
@@ -46,6 +47,9 @@ let shakeTime = 0;
 let stumbleTime = 0;
 let magnetTime = 0;
 let boostTime = 0;
+let deathTime = 0;
+let deathScale = 1;
+let deathOldBest = 0;
 let smashedObstacles = 0;
 let flashOpacity = 0;
 let lastTime = performance.now();
@@ -89,6 +93,8 @@ function showMenu() {
   $('touch-controls').classList.add('is-hidden');
   $('menu-best').textContent = formatScore(progress.best);
   countdownTime = 0;
+  deathTime = 0;
+  deathScale = 1;
   toastTime = 0;
   shakeTime = 0;
   stumbleTime = 0;
@@ -114,6 +120,8 @@ function startRun() {
   resetPowerups();
   app.classList.remove('is-stumbling');
   countdownTime = 2.6;
+  deathTime = 0;
+  deathScale = 1;
   player.reset();
   recoveryGlyphs?.reset();
   player.enabled = true;
@@ -154,27 +162,40 @@ function resumeRun() {
 
 function endRun() {
   if (state !== State.RUNNING) return;
-  setState(State.GAME_OVER);
+  setState(State.DYING);
+  deathTime = 0;
+  deathScale = 1;
+  deathOldBest = progress.best;
   player.enabled = false;
+  player.shatter(progress.reducedMotion);
   recoveryGlyphs?.reset();
   stumbleTime = 0;
+  toastTime = 0;
+  $('toast').classList.remove('is-visible');
+  $('countdown').textContent = '';
   resetPowerups();
   app.classList.remove('is-stumbling');
   shakeTime = progress.reducedMotion ? 0 : 0.45;
   flash(0.24);
   audio.play('hit');
-  const oldBest = progress.best;
   progress.best = Math.max(progress.best, score);
   progress.totalShards += shards;
   saveProgress(progress);
-  $('hud').classList.add('is-hidden');
   $('touch-controls').classList.add('is-hidden');
+  $('gameover-screen').classList.add('is-hidden');
+  updateHUD();
+}
+
+function finishEndRun() {
+  if (state !== State.DYING) return;
+  setState(State.GAME_OVER);
+  $('hud').classList.add('is-hidden');
   $('gameover-screen').classList.remove('is-hidden');
   $('final-score').textContent = formatScore(score);
   $('final-distance').textContent = `${Math.floor(distance)} m`;
   $('final-shards').textContent = String(shards).padStart(2, '0');
   $('final-best').textContent = formatScore(progress.best);
-  $('new-best').classList.toggle('is-hidden', !(score > oldBest && score > 0));
+  $('new-best').classList.toggle('is-hidden', !(score > deathOldBest && score > 0));
   $('retry-button').focus({ preventScroll: true });
 }
 
@@ -347,7 +368,7 @@ function updateHUD() {
   $('shards').textContent = String(shards).padStart(2, '0');
   $('speed').textContent = `${speed.toFixed(1)} m/s`;
   $('speed-fill').style.width = `${Math.min(100, ((speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED)) * 100)}%`;
-  const powerupsVisible = state !== State.MENU && state !== State.GAME_OVER;
+  const powerupsVisible = state !== State.MENU && state !== State.DYING && state !== State.GAME_OVER;
   for (const [kind, remaining] of [[EntityKind.MAGNET, magnetTime], [EntityKind.BOOST, boostTime]]) {
     const active = remaining > 0 && powerupsVisible;
     $(`${kind}-status`).classList.toggle('is-hidden', !active);
@@ -384,7 +405,7 @@ function updateOverlayEffects(delta) {
     if (toastTime <= 0) $('toast').classList.remove('is-visible');
   }
   flashOpacity = THREE.MathUtils.lerp(flashOpacity, 0, 1 - Math.exp(-delta * 9));
-  const unstable = stumbleTime > 0 && state !== State.MENU && state !== State.GAME_OVER;
+  const unstable = stumbleTime > 0 && state !== State.MENU && state !== State.DYING && state !== State.GAME_OVER;
   const recoveryPulse = unstable
     ? progress.reducedMotion ? 0.025 : 0.025 + 0.035 * (0.5 + 0.5 * Math.sin(performance.now() * 0.006))
     : 0;
@@ -442,10 +463,21 @@ function animate(now) {
     particles.tick(delta);
     hudFrame += 1;
     if (hudFrame % 3 === 0) updateHUD();
+  } else if (state === State.DYING) {
+    deathTime += delta;
+    deathScale = deathTimeScale(deathTime, progress.reducedMotion);
+    const slowedDelta = delta * deathScale;
+    const travel = speed * slowedDelta;
+    world.advance(travel, slowedDelta);
+    for (const entity of entities) factory.advance(entity, travel, slowedDelta);
+    player.tickShatter(slowedDelta);
+    particles.tick(slowedDelta);
+    const duration = progress.reducedMotion ? REDUCED_DEATH_DURATION : DEATH_DURATION;
+    if (deathTime >= duration) finishEndRun();
   } else if (state === State.GAME_OVER) {
-    world.advance(0, delta);
-    player.tick(delta, 0, elapsed);
-    particles.tick(delta);
+    world.advance(0, delta * deathScale);
+    player.tickShatter(delta * deathScale);
+    particles.tick(delta * deathScale);
   }
   if (state !== State.PAUSED) updateCamera(delta);
   updateOverlayEffects(delta);
@@ -559,6 +591,7 @@ function installTestHooks() {
       const centerScreen = player.group.position.clone().add(new THREE.Vector3(0, player.height * 0.5, 0)).project(camera);
       return {
         state, distance, shards, score, speed, stumbleTime, magnetTime, boostTime, smashedObstacles, shakeTime, flashOpacity,
+        deathTime, deathScale,
         screenFlashOpacity: Number($('impact-flash').style.opacity), entityCount: entities.length,
         player: {
           lane: player.lane, x: player.group.position.x, y: player.group.position.y, slideTime: player.slideTime,
@@ -575,7 +608,14 @@ function installTestHooks() {
         renderer: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
         visual: {
           rainStreams: world.streams.length, runnerHead: player.head.geometry.type,
-          runnerHeight: player.height, headRadius: player.headRadius,
+          runnerHeight: player.height, headRadius: player.headRadius, runnerVisible: player.visual.visible,
+          shatter: {
+            active: player.shatterActive,
+            count: player.shatterPieces.length,
+            sampleX: player.shatterPieces[0]?.mesh.position.x ?? 0,
+            sampleY: player.shatterPieces[0]?.mesh.position.y ?? 0,
+            sampleZ: player.shatterPieces[0]?.mesh.position.z ?? 0,
+          },
           character: {
             torso: player.torso.geometry.type,
             armorPanels: player.armorPanels.length,

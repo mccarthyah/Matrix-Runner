@@ -421,7 +421,7 @@ try {
   assert.ok(persistentFeedback.screenFlashOpacity >= 0.02, 'recovery pulse remains after the impact flash');
   assert.ok(persistentFeedback.visual.recoveryGlyphs.count >= 6);
 
-  // A second obstacle without Boost ends the run and clears remaining power-ups.
+  // A second obstacle shatters the runner in slow motion before showing results.
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
     game.clearEntities();
@@ -429,16 +429,39 @@ try {
     game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false });
     game.spawn('wall', 1, 4);
   });
+  await waitForState('dying');
+  const impact = await snapshot();
+  assert.equal(impact.magnetTime, 0, 'death clears active power-ups immediately');
+  assert.equal(impact.visual.powerupAura.visible, false);
+  assert.equal(impact.visual.runnerVisible, false, 'the intact runner disappears at impact');
+  assert.equal(impact.visual.shatter.active, true);
+  assert.equal(impact.visual.shatter.count, 96, 'the runner becomes small armor fragments');
+  assert.equal(await page.$eval('#gameover-screen', (node) => node.classList.contains('is-hidden')), true, 'results do not appear instantly');
+  await page.waitForFunction(() => {
+    const snap = window.__MATRIX_RUNNER__.getSnapshot();
+    return snap.state === 'dying' && snap.deathTime >= 0.45;
+  });
+  const shattering = await snapshot();
+  assert.ok(shattering.deathScale <= 0.181, 'the world reaches its slow-motion rate');
+  assert.equal(shattering.distance, impact.distance, 'score distance freezes at the fatal impact');
+  assert.ok(Math.hypot(
+    shattering.visual.shatter.sampleX - impact.visual.shatter.sampleX,
+    shattering.visual.shatter.sampleY - impact.visual.shatter.sampleY,
+    shattering.visual.shatter.sampleZ - impact.visual.shatter.sampleZ,
+  ) > 0.01, 'armor fragments move after the impact');
+  assert.equal(await page.$eval('#gameover-screen', (node) => node.classList.contains('is-hidden')), true);
+  assert.equal(await page.$eval('#toast', (node) => node.classList.contains('is-visible')), false, 'fatal shatter clears the stale next-hit warning');
+  await page.screenshot({ path: `${output}shatter.png` });
   await waitForState('gameover');
-  assert.equal((await snapshot()).magnetTime, 0, 'death clears active power-ups');
-  assert.equal((await snapshot()).visual.powerupAura.visible, false);
-  await page.screenshot({ path: `${output}gameover.png` });
   assert.equal(await page.$eval('#gameover-screen', (node) => node.classList.contains('is-hidden')), false);
+  await page.screenshot({ path: `${output}gameover.png` });
   await page.click('#retry-button');
   await waitForState('running');
   assert.equal((await snapshot()).shards, 0, 'restart resets shards');
   assert.ok((await snapshot()).distance < 20, 'restart resets distance');
   assert.equal((await snapshot()).stumbleTime, 0, 'restart clears instability');
+  assert.equal((await snapshot()).visual.runnerVisible, true, 'retry restores the intact runner');
+  assert.equal((await snapshot()).visual.shatter.count, 0, 'retry removes all old fragments');
 
   // Once stabilized, a later collision earns a fresh ten-second stumble.
   await page.evaluate(() => {
@@ -565,7 +588,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/cybernetic-character/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/cybernetic-character/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } finally {
   await browser.close();
