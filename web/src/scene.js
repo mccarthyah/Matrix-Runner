@@ -8,6 +8,8 @@ import { EntityKind, LANES, SPAWN_Z } from './gameLogic.js';
 const GREEN = 0x42ff91;
 const PALE = 0xc6ffdd;
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
+const UNIT_SPHERE = new THREE.SphereGeometry(1, 18, 14);
+const RAIN_PLANE = new THREE.PlaneGeometry(1, 1);
 const GLYPHS = '01アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワンΞΣΦΨΩ';
 
 function material(color, emissive = 0x000000, intensity = 0, roughness = 0.65) {
@@ -24,6 +26,15 @@ function box(parent, position, size, mat) {
   const mesh = new THREE.Mesh(UNIT_BOX, mat);
   mesh.position.set(...position);
   mesh.scale.set(...size);
+  parent.add(mesh);
+  return mesh;
+}
+
+function sphere(parent, position, scale, mat) {
+  const mesh = new THREE.Mesh(UNIT_SPHERE, mat);
+  mesh.position.set(...position);
+  const dimensions = Array.isArray(scale) ? scale : [scale, scale, scale];
+  mesh.scale.set(...dimensions);
   parent.add(mesh);
   return mesh;
 }
@@ -45,6 +56,7 @@ export class DigitalWorld {
     this.random = seededRandom();
     this.chunks = [];
     this.streams = [];
+    this.rainMaps = [];
     this.reducedMotion = false;
     this.mats = {
       floor: material(0x03120e, 0x00140b, 0.5, 0.78),
@@ -119,19 +131,21 @@ export class DigitalWorld {
   }
 
   createRain() {
-    for (let i = 0; i < 58; i += 1) {
+    // Share a small texture pool so the denser rain stays inexpensive on mobile.
+    const materials = [];
+    for (let variant = 0; variant < 18; variant += 1) {
       const canvas = document.createElement('canvas');
       canvas.width = 96;
       canvas.height = 1024;
       const context = canvas.getContext('2d');
-      const length = 14 + Math.floor(this.random() * 7);
+      const length = 20 + Math.floor(this.random() * 9);
       const spacing = 1024 / length;
       context.textAlign = 'center';
       context.textBaseline = 'middle';
       context.font = `${38 + Math.floor(this.random() * 9)}px DotGothic, monospace`;
       for (let j = 0; j < length; j += 1) {
-        const alpha = Math.max(0.08, 1 - j / length);
-        context.fillStyle = j === 0 ? '#d2ffe2' : `rgba(42, 255, 123, ${alpha})`;
+        const alpha = Math.max(0.12, 1 - j / length);
+        context.fillStyle = j === 0 ? '#e1ffea' : `rgba(42, 255, 123, ${alpha})`;
         context.shadowColor = '#20ff77';
         context.shadowBlur = j === 0 ? 12 : 3;
         const glyph = GLYPHS[Math.floor(this.random() * GLYPHS.length)];
@@ -140,16 +154,30 @@ export class DigitalWorld {
       const texture = new THREE.CanvasTexture(canvas);
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.wrapT = THREE.RepeatWrapping;
-      const rainMaterial = new THREE.MeshBasicMaterial({
-        map: texture, transparent: true, opacity: 0.35 + this.random() * 0.5,
-        depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
-      });
-      const stream = new THREE.Mesh(new THREE.PlaneGeometry(0.75 + this.random() * 0.55, 9 + this.random() * 8), rainMaterial);
+      texture.offset.y = this.random();
+      this.rainMaps.push({ texture, speed: 0.045 + this.random() * 0.065 });
+      materials.push([0.14, 0.32, 0.62].map((opacity) => new THREE.MeshBasicMaterial({
+        map: texture, transparent: true, opacity, depthWrite: false, fog: false,
+        side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+      })));
+    }
+
+    // Side streams frame the runner; the deeper curtain fills the skyline.
+    for (let i = 0; i < 192; i += 1) {
+      const deep = i >= 108;
+      const variant = i % materials.length;
+      const brightness = deep ? Math.floor(this.random() * 2) : 1 + Math.floor(this.random() * 2);
+      const stream = new THREE.Mesh(RAIN_PLANE, materials[variant][brightness]);
       const side = i % 2 === 0 ? -1 : 1;
-      stream.position.set(side * (6.2 + this.random() * 20), 3 + this.random() * 15, -150 + this.random() * 158);
-      stream.rotation.y = side * -0.08;
+      const curtainWidth = this.random() < 0.65 ? 18 : 44;
+      const x = deep ? (this.random() - 0.5) * curtainWidth : side * (6 + this.random() * 13);
+      const y = 3 + this.random() * 15;
+      const z = deep ? -26 - this.random() * 116 : -150 + this.random() * 162;
+      stream.position.set(x, y, z);
+      stream.scale.set(0.65 + this.random() * 0.6, 12 + this.random() * 12, 1);
+      stream.rotation.y = deep ? 0 : side * -0.08;
       this.scene.add(stream);
-      this.streams.push({ mesh: stream, speed: 1.8 + this.random() * 4, resetY: 14 + this.random() * 10 });
+      this.streams.push({ mesh: stream, speed: 2.2 + this.random() * 4.8, resetY: 17 + this.random() * 12 });
     }
   }
 
@@ -184,9 +212,11 @@ export class DigitalWorld {
       if (stream.mesh.position.z > 14) stream.mesh.position.z -= 164;
       if (!this.reducedMotion) {
         stream.mesh.position.y -= stream.speed * delta;
-        stream.mesh.material.map.offset.y -= delta * 0.06;
-        if (stream.mesh.position.y < -10) stream.mesh.position.y = stream.resetY;
+        if (stream.mesh.position.y < -12) stream.mesh.position.y = stream.resetY;
       }
+    }
+    if (!this.reducedMotion) {
+      for (const rain of this.rainMaps) rain.texture.offset.y -= delta * rain.speed;
     }
   }
 }
@@ -205,33 +235,47 @@ export class Runner {
     this.runTime = 0;
     this.enabled = false;
     this.invulnerable = false;
-    this.bodyMat = material(0x071a13, 0x00180c, 0.4, 0.3);
-    this.bodyMat.metalness = 0.7;
-    this.glowMat = neon(0x31ff88, 1.8);
-    this.visorMat = neon(0xc4ffdc, 2.2);
+    // Warm, light materials make the analog runner distinct from the green world.
+    this.bodyMat = material(0xffead2, 0x6b2812, 0.3, 0.48);
+    this.bodyMat.metalness = 0.06;
+    this.accentMat = material(0xff5b28, 0xa82308, 0.7, 0.4);
+    this.accentMat.metalness = 0.12;
+    this.visorMat = material(0x160e13, 0x000000, 0, 0.24);
     this.build();
   }
 
   build() {
-    box(this.visual, [0, 1.55, 0], [0.85, 1.05, 0.46], this.bodyMat);
-    box(this.visual, [0, 1.57, 0.245], [0.07, 0.82, 0.025], this.glowMat);
-    box(this.visual, [0, 2.02, 0.25], [0.7, 0.045, 0.025], this.glowMat);
-    box(this.visual, [0, 1.02, 0.04], [0.68, 0.12, 0.39], this.glowMat);
-    box(this.visual, [-0.23, 0.84, 0.1], [0.3, 0.65, 0.34], this.bodyMat).rotation.x = -0.17;
-    box(this.visual, [0.23, 0.84, 0.1], [0.3, 0.65, 0.34], this.bodyMat).rotation.x = -0.17;
-    box(this.visual, [0, 2.38, -0.01], [0.52, 0.52, 0.5], this.bodyMat);
-    box(this.visual, [0, 2.39, -0.275], [0.48, 0.12, 0.025], this.visorMat);
-    box(this.visual, [0, 2.7, 0], [0.38, 0.055, 0.36], this.glowMat);
-    this.leftArm = this.limb([-0.58, 1.96, 0], false);
-    this.rightArm = this.limb([0.58, 1.96, 0], false);
-    this.leftLeg = this.limb([-0.24, 0.96, 0], true);
-    this.rightLeg = this.limb([0.24, 0.96, 0], true);
-    const shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.52, depthWrite: false });
-    this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.72, 32), shadowMat);
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.68, 5, 12), this.bodyMat);
+    torso.position.set(0, 1.57, 0);
+    this.visual.add(torso);
+    const backStripe = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.42, 4, 8), this.accentMat);
+    backStripe.position.set(0, 1.59, 0.127);
+    this.visual.add(backStripe);
+    sphere(this.visual, [0, 1.06, 0], [0.18, 0.13, 0.14], this.accentMat);
+    sphere(this.visual, [0, 2.06, 0], 0.09, this.accentMat);
+
+    this.head = sphere(this.visual, [0, 2.4, 0], 0.35, this.bodyMat);
+    this.head.name = 'Round stickman head';
+    // A tiny dark face preserves the simple stick-figure read from every angle.
+    for (const x of [-0.115, 0.115]) {
+      sphere(this.visual, [x, 2.43, -0.323], [0.042, 0.052, 0.025], this.visorMat);
+    }
+    sphere(this.visual, [0, 2.4, 0.342], [0.058, 0.058, 0.018], this.accentMat);
+
+    this.leftArm = this.limb([-0.32, 1.94, 0], false);
+    this.rightArm = this.limb([0.32, 1.94, 0], false);
+    this.leftLeg = this.limb([-0.16, 1.01, 0], true);
+    this.rightLeg = this.limb([0.16, 1.01, 0], true);
+
+    const warmLight = new THREE.PointLight(0xffa36b, 8, 7, 2);
+    warmLight.position.set(0, 3.1, 1.8);
+    this.group.add(warmLight);
+    const shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.58, depthWrite: false });
+    this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.64, 32), shadowMat);
     this.shadow.rotation.x = -Math.PI / 2;
     this.group.add(this.shadow);
-    const ringMat = new THREE.MeshBasicMaterial({ color: 0x19b65a, transparent: true, opacity: 0.4, side: THREE.DoubleSide });
-    this.ring = new THREE.Mesh(new THREE.RingGeometry(0.78, 0.81, 40), ringMat);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xff6a32, transparent: true, opacity: 0.65, side: THREE.DoubleSide });
+    this.ring = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.745, 40), ringMat);
     this.ring.rotation.x = -Math.PI / 2;
     this.group.add(this.ring);
   }
@@ -240,13 +284,36 @@ export class Runner {
     const pivot = new THREE.Group();
     pivot.position.set(...position);
     this.visual.add(pivot);
-    const length = leg ? 0.9 : 0.78;
-    box(pivot, [0, -length * 0.5, 0], [leg ? 0.26 : 0.2, length, leg ? 0.28 : 0.22], this.bodyMat);
-    box(pivot, [0, -length * 0.5, 0.15], [0.055, length * 0.75, 0.025], this.glowMat);
+    const upperLength = leg ? 0.43 : 0.35;
+    const lowerLength = leg ? 0.43 : 0.34;
+    const radius = leg ? 0.087 : 0.073;
+    const upper = new THREE.Mesh(
+      new THREE.CapsuleGeometry(radius, upperLength - radius * 2, 4, 10), this.bodyMat,
+    );
+    upper.position.y = -upperLength * 0.5;
+    pivot.add(upper);
+    sphere(pivot, [0, 0, 0], radius * 1.32, this.accentMat);
+
+    const lowerPivot = new THREE.Group();
+    lowerPivot.position.y = -upperLength;
+    lowerPivot.rotation.x = leg ? -0.08 : -0.3;
+    pivot.add(lowerPivot);
+    sphere(lowerPivot, [0, 0, 0], radius * 1.15, this.accentMat);
+    const lower = new THREE.Mesh(
+      new THREE.CapsuleGeometry(radius * 0.88, lowerLength - radius * 1.76, 4, 10), this.bodyMat,
+    );
+    lower.position.y = -lowerLength * 0.5;
+    lowerPivot.add(lower);
+
     if (leg) {
-      box(pivot, [0, -length - 0.03, -0.12], [0.31, 0.18, 0.55], this.bodyMat);
-      box(pivot, [0, -length - 0.12, -0.12], [0.32, 0.035, 0.57], this.glowMat);
+      const foot = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.15, 4, 10), this.accentMat);
+      foot.rotation.x = Math.PI / 2;
+      foot.position.set(0, -lowerLength - 0.025, -0.1);
+      lowerPivot.add(foot);
+    } else {
+      sphere(lowerPivot, [0, -lowerLength, 0], 0.088, this.accentMat);
     }
+    pivot.userData.lowerPivot = lowerPivot;
     return pivot;
   }
 
@@ -303,6 +370,10 @@ export class Runner {
     this.rightArm.rotation.x = -swing;
     this.leftLeg.rotation.x = -swing * 0.72;
     this.rightLeg.rotation.x = swing * 0.72;
+    this.leftLeg.userData.lowerPivot.rotation.x = running ? -0.08 - Math.max(0, swing) * 0.72 : -0.08;
+    this.rightLeg.userData.lowerPivot.rotation.x = running ? -0.08 - Math.max(0, -swing) * 0.72 : -0.08;
+    this.leftArm.userData.lowerPivot.rotation.x = -0.3 - Math.max(0, -swing) * 0.25;
+    this.rightArm.userData.lowerPivot.rotation.x = -0.3 - Math.max(0, swing) * 0.25;
     const targetTilt = this.slideTime > 0 ? -1.12 : this.enabled ? 0.1 : 0;
     this.visual.rotation.x = THREE.MathUtils.lerp(this.visual.rotation.x, targetTilt, 1 - Math.exp(-delta * 18));
     const targetY = this.slideTime > 0 ? 0.22 : this.enabled ? 0 : Math.sin(time * 1.2) * 0.025;

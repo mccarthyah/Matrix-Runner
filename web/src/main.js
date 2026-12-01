@@ -430,6 +430,7 @@ function installTestHooks() {
       state, distance, shards, score, speed, entityCount: entities.length,
       player: { lane: player.lane, x: player.group.position.x, y: player.group.position.y, slideTime: player.slideTime },
       renderer: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
+      visual: { rainStreams: world.streams.length, runnerHead: player.head.geometry.type },
       best: progress.best,
     }),
     start: startRun,

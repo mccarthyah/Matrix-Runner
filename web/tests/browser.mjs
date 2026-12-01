@@ -61,6 +61,9 @@ try {
   await page.goto(baseURL, { waitUntil: 'networkidle0', timeout: 60_000 });
   await page.waitForFunction(() => Boolean(window.__MATRIX_RUNNER__), { timeout: 60_000 });
   await waitForState('menu');
+  const visual = (await snapshot()).visual;
+  assert.equal(visual.runnerHead, 'SphereGeometry', 'runner has a volumetric spherical head');
+  assert.ok(visual.rainStreams >= 160, 'dense multi-layer glyph rain is active');
   await page.screenshot({ path: `${output}menu.png` });
   assert.equal(await page.$eval('#menu-screen', (node) => node.classList.contains('is-hidden')), false);
   assert.equal(await page.$eval('#error-screen', (node) => node.classList.contains('is-hidden')), true);
@@ -81,6 +84,8 @@ try {
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.y === 0, { timeout: 15_000 });
   await page.keyboard.press('KeyS');
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideTime > 0);
+  await page.screenshot({ path: `${output}slide.png` });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideTime === 0);
   await page.screenshot({ path: `${output}gameplay.png` });
 
   await page.click('#pause-button');
