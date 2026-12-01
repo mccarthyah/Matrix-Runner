@@ -50,6 +50,20 @@ const browser = await puppeteer.launch({
 const page = await browser.newPage();
 // Software WebGL on CI can advance capped game-time much more slowly than wall time.
 page.setDefaultTimeout(90_000);
+const waitForFunction = page.waitForFunction.bind(page);
+page.waitForFunction = async (condition, ...args) => {
+  try {
+    return await waitForFunction(condition, ...args);
+  } catch (error) {
+    console.error(`BROWSER_WAIT_TIMEOUT: ${String(condition).replace(/\s+/g, ' ').slice(0, 500)}`);
+    const diagnostic = await page.evaluate(() => {
+      const game = window.__MATRIX_RUNNER__;
+      return { snapshot: game?.getSnapshot(), entities: game?.getEntities() };
+    }).catch(() => null);
+    console.error(`BROWSER_WAIT_STATE: ${JSON.stringify(diagnostic)}`);
+    throw error;
+  }
+};
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
 page.on('console', (message) => {
