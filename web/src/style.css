@@ -29,6 +29,7 @@
   --pale: #d7ffe6;
   --muted: #78a78c;
   --dim: #1c4a31;
+  --amber: #ffd166;
   --black: #020a07;
 }
 
@@ -52,6 +53,7 @@ button:disabled { opacity: .45; cursor: wait; }
   background: repeating-linear-gradient(to bottom, transparent 0, transparent 3px, rgba(21, 98, 54, .11) 4px);
   mix-blend-mode: screen;
 }
+#app.is-stumbling .scanlines { opacity: .42; }
 #impact-flash { position: absolute; inset: 0; pointer-events: none; background: #54ff9f; opacity: 0; }
 .screen { position: absolute; inset: 0; }
 
@@ -126,6 +128,8 @@ kbd { min-width: 20px; padding: 4px 5px; border: 1px solid #214c32; border-radiu
 #distance { margin-top: 7px; font-size: 24px; font-weight: 700; }
 .hud-speed { position: absolute; top: 30px; right: 101px; width: 188px; text-align: right; }
 .signal { display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--green); font-size: 9px; }
+.signal.is-unstable { color: var(--amber); }
+.signal.is-unstable .status-dot { background: var(--amber); box-shadow: 0 0 9px rgba(255, 209, 102, .75); }
 #speed { margin: 8px 0 9px; font-size: 18px; font-weight: 700; }
 .speed-track { height: 2px; margin-left: 36px; background: var(--dim); }
 .speed-track span { display: block; height: 100%; width: 0; background: var(--green); transition: width .3s; }
@@ -180,6 +184,7 @@ kbd { min-width: 20px; padding: 4px 5px; border: 1px solid #214c32; border-radiu
   #distance { font-size: 19px; }
   .hud-speed { top: 78px; right: 22px; width: 120px; }
   .hud-speed .signal { display: none; }
+  .hud-speed .signal.is-unstable { display: flex; font-size: 8px; }
   #speed { margin-top: 0; font-size: 14px; }
   .speed-track { margin-left: 25px; }
   .icon-button { top: 20px; right: 21px; width: 38px; height: 38px; }

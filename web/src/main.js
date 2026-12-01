@@ -1,8 +1,9 @@
 import './style.css';
 import * as THREE from 'three';
 import {
-  BASE_SPEED, MAX_SPEED, PLAYER_Z, SPAWN_Z, EntityKind,
-  createPattern, scoreFor, speedForDistance, collidesWith,
+  BASE_SPEED, MAX_SPEED, PLAYER_Z, SPAWN_Z, STUMBLE_DURATION,
+  BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, EntityKind,
+  createPattern, resolveObstacleHit, scoreFor, speedForDistance, collidesWith,
 } from './gameLogic.js';
 import { DigitalWorld, Runner, EntityFactory, ParticlePool, createRenderer } from './scene.js';
 import { SynthAudio } from './audio.js';
@@ -39,6 +40,7 @@ let menuTime = 0;
 let countdownTime = 0;
 let toastTime = 0;
 let shakeTime = 0;
+let stumbleTime = 0;
 let flashOpacity = 0;
 let lastTime = performance.now();
 let pointerStart = null;
@@ -74,6 +76,9 @@ function showMenu() {
   $('menu-best').textContent = formatScore(progress.best);
   countdownTime = 0;
   toastTime = 0;
+  shakeTime = 0;
+  stumbleTime = 0;
+  app.classList.remove('is-stumbling');
   $('toast').classList.remove('is-visible');
 }
 
@@ -88,6 +93,8 @@ function startRun() {
   rowIndex = 0;
   elapsed = 0;
   shakeTime = 0;
+  stumbleTime = 0;
+  app.classList.remove('is-stumbling');
   countdownTime = 2.6;
   player.reset();
   player.enabled = true;
@@ -101,7 +108,7 @@ function startRun() {
   audio.play('start');
   spawnEntity(EntityKind.SHARD, 1, -28);
   for (let i = 1; i < 5; i += 1) spawnEntity(EntityKind.SHARD, 1, -28 - i * 2.2);
-  spawnEntity(EntityKind.BARRIER, 1, -48);
+  spawnBarrier(1, -48);
   for (let i = 0; i < 4; i += 1) spawnEntity(EntityKind.SHARD, 0, -59 - i * 2.2);
   spawnEntity(EntityKind.WALL, 1, -72);
   spawnEntity(EntityKind.BEAM, 0, -90);
@@ -130,6 +137,8 @@ function endRun() {
   if (state !== State.RUNNING) return;
   setState(State.GAME_OVER);
   player.enabled = false;
+  stumbleTime = 0;
+  app.classList.remove('is-stumbling');
   shakeTime = progress.reducedMotion ? 0 : 0.45;
   flash(0.24);
   audio.play('hit');
@@ -153,6 +162,13 @@ function spawnEntity(kind, lane, z = SPAWN_Z, height = 1.15) {
   entityRoot.add(entity);
   entities.push(entity);
   return entity;
+}
+
+function spawnBarrier(lane, z = SPAWN_Z) {
+  spawnEntity(EntityKind.BARRIER, lane, z);
+  for (let i = 0; i < BARRIER_ARC_OFFSETS.length; i += 1) {
+    spawnEntity(EntityKind.SHARD, lane, z + BARRIER_ARC_OFFSETS[i], BARRIER_ARC_HEIGHTS[i]);
+  }
 }
 
 function spawnPattern() {
@@ -182,6 +198,20 @@ function collectShard(entity) {
   if (shards % 10 === 0) showToast(`DATA CHAIN  × ${String(shards).padStart(2, '0')}`);
 }
 
+function handleObstacleHit() {
+  const result = resolveObstacleHit(stumbleTime);
+  if (result.gameOver) {
+    endRun();
+    return;
+  }
+  stumbleTime = result.stumbleTime;
+  shakeTime = progress.reducedMotion ? 0 : 0.65;
+  flash(progress.reducedMotion ? 0.12 : 0.32);
+  audio.play('hit');
+  showToast('STUMBLE // NEXT HIT LOST', 2.4);
+  updateHUD();
+}
+
 function updateEntities(travel, delta) {
   for (let i = entities.length - 1; i >= 0; i -= 1) {
     const entity = entities[i];
@@ -206,8 +236,8 @@ function updateEntities(travel, delta) {
       y: player.group.position.y,
       slideTime: player.slideTime,
     })) {
-      endRun();
-      return;
+      handleObstacleHit();
+      if (state !== State.RUNNING) return;
     }
   }
 }
@@ -229,9 +259,15 @@ function updateCamera(delta) {
   let shakeX = 0;
   let shakeY = 0;
   if (shakeTime > 0) {
-    shakeTime -= delta;
+    shakeTime = Math.max(0, shakeTime - delta);
     shakeX = (Math.random() - 0.5) * shakeTime * 0.25;
     shakeY = (Math.random() - 0.5) * shakeTime * 0.2;
+  }
+  if (stumbleTime > 0 && !progress.reducedMotion) {
+    // A low tremor persists until recovery; the initial impact shake is stronger.
+    const instability = 0.02 * (0.4 + 0.6 * (stumbleTime / STUMBLE_DURATION));
+    shakeX += (Math.random() - 0.5) * instability * 2;
+    shakeY += (Math.random() - 0.5) * instability * 1.5;
   }
   camera.lookAt(player.group.position.x * laneFollow + shakeX, 1.25 + player.group.position.y * 0.1 + shakeY, -7);
 }
@@ -243,12 +279,16 @@ function updateHUD() {
   $('shards').textContent = String(shards).padStart(2, '0');
   $('speed').textContent = `${speed.toFixed(1)} m/s`;
   $('speed-fill').style.width = `${((speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED)) * 100}%`;
+  const unstable = stumbleTime > 0 && state === State.RUNNING;
+  app.classList.toggle('is-stumbling', unstable);
+  $('signal-status').classList.toggle('is-unstable', unstable);
+  $('signal-label').textContent = unstable ? `STUMBLE // ${Math.ceil(stumbleTime)}s` : 'SIGNAL STABLE';
 }
 
-function showToast(text) {
+function showToast(text, duration = 1.2) {
   $('toast').textContent = text;
   $('toast').classList.add('is-visible');
-  toastTime = 1.2;
+  toastTime = duration;
 }
 
 function flash(amount) {
@@ -299,6 +339,7 @@ function animate(now) {
     particles.tick(delta);
   } else if (state === State.RUNNING) {
     elapsed += delta;
+    stumbleTime = Math.max(0, stumbleTime - delta);
     speed = speedForDistance(distance);
     const travel = speed * delta;
     distance += travel;
@@ -431,7 +472,7 @@ function installTestHooks() {
       const headScreen = player.head.getWorldPosition(new THREE.Vector3()).project(camera);
       const centerScreen = player.group.position.clone().add(new THREE.Vector3(0, player.height * 0.5, 0)).project(camera);
       return {
-        state, distance, shards, score, speed, entityCount: entities.length,
+        state, distance, shards, score, speed, stumbleTime, shakeTime, flashOpacity, entityCount: entities.length,
         player: {
           lane: player.lane, x: player.group.position.x, y: player.group.position.y, slideTime: player.slideTime,
           slideDirection: player.slideDirection,
@@ -477,6 +518,10 @@ function installTestHooks() {
       if (invulnerable !== undefined) player.invulnerable = invulnerable;
     },
     setDistance: (value) => { distance = Math.max(0, Number(value) || 0); },
+    setStumbleTime: (value) => {
+      stumbleTime = Math.max(0, Number(value) || 0);
+      updateHUD();
+    },
   };
 }
 

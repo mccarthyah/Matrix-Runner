@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BASE_SPEED, MAX_SPEED, BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS,
-  EntityKind, clampLane, collidesWith, createPattern, rowHasSolution,
-  scoreFor, shardIntersectsSolid, shardsClearSolids, speedForDistance,
+  STUMBLE_DURATION, EntityKind, clampLane, collidesWith, createPattern,
+  resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
+  shardsClearSolids, speedForDistance,
 } from '../src/gameLogic.js';
 
 test('score combines distance and data shards', () => {
@@ -30,6 +31,14 @@ test('each hazard enforces its distinct response', () => {
   assert.equal(collidesWith(EntityKind.BEAM, { y: 0, slideTime: 0 }), true);
   assert.equal(collidesWith(EntityKind.BEAM, { y: 0, slideTime: 0.3 }), false);
   assert.equal(collidesWith(EntityKind.WALL, { y: 10, slideTime: 1 }), true);
+});
+
+test('one stumble is allowed, a second hit within ten seconds loses, and recovery recharges it', () => {
+  assert.equal(STUMBLE_DURATION, 10);
+  assert.deepEqual(resolveObstacleHit(0), { gameOver: false, stumbleTime: 10 });
+  assert.deepEqual(resolveObstacleHit(9.99), { gameOver: true, stumbleTime: 0 });
+  assert.deepEqual(resolveObstacleHit(0.01), { gameOver: true, stumbleTime: 0 });
+  assert.deepEqual(resolveObstacleHit(-0.01), { gameOver: false, stumbleTime: 10 });
 });
 
 test('all nine procedural patterns always have a solution', () => {

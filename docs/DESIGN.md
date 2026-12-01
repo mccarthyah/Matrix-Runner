@@ -28,6 +28,12 @@ The opening is authored to teach the visual language without a separate tutorial
 
 Pattern types include single hazards, mixed hazards, twin firewalls with one opening, all-lane jump rows, all-lane slide rows, and collectible-only breathers. Every low barrier carries a five-shard arc (`1.15 → 2.35 → 3.15 → 2.35 → 1.15` units high) centred over the obstacle, so the reward follows the jump rather than crossing solid geometry. Full firewalls never contain shard trails; ground-level trails may remain beneath slidable trace beams. Placement tests use conservative shard and obstacle bounds to preserve these clearances. Spacing contracts gradually as speed increases.
 
+## Stumble and signal stability
+
+The first obstacle collision while stable causes a **stumble**, not an immediate loss. The screen flashes, an impact shake settles into a subtle tremor, and the HUD displays an amber 10-second recovery countdown alongside a `NEXT HIT LOST` warning. Movement, scoring, and speed continue normally. A different obstacle hit during that window terminates the run; each individual obstacle can resolve only once, so overlapping frames cannot cause an unfair double hit.
+
+After exactly 10 seconds of active gameplay, the tremor stops, the stable signal treatment returns, and the one-stumble allowance recharges. Pausing freezes recovery; restarting or returning to the menu clears it. Reduced-motion mode keeps the flash, warning, and countdown but disables camera shake.
+
 ## Scoring and difficulty
 
 - Distance: **10 points / metre**.

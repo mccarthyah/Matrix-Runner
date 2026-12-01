@@ -12,6 +12,7 @@ const SPAWN_Z := -112.0
 const SAVE_PATH := "user://matrix_runner.cfg"
 const BASE_SPEED := 18.0
 const MAX_SPEED := 34.0
+const STUMBLE_DURATION := 10.0
 const SHARD_HEIGHT := 1.15
 const BARRIER_ARC_OFFSETS := [4.4, 2.2, 0.0, -2.2, -4.4]
 const BARRIER_ARC_HEIGHTS := [SHARD_HEIGHT, 2.35, 3.15, 2.35, SHARD_HEIGHT]
@@ -40,6 +41,7 @@ var total_shards := 0
 var sound_enabled := true
 var reduced_motion := false
 var shake_time := 0.0
+var stumble_time := 0.0
 var menu_time := 0.0
 var swipe_start := Vector2.ZERO
 var swipe_active := false
@@ -122,13 +124,14 @@ func start_run() -> void:
 	speed = BASE_SPEED
 	elapsed = 0.0
 	shake_time = 0.0
+	stumble_time = 0.0
 	next_row_at = 24.0
 	row_index = 0
 	state = State.RUNNING
 	player.reset()
 	player.start()
 	hud.show_game()
-	hud.update_stats(0, 0, 0, speed)
+	hud.update_stats(0, 0, 0, speed, 0.0)
 	hud.begin_countdown()
 	audio.play("start")
 	# Readable opening sequence before procedural patterns take over.
@@ -155,6 +158,8 @@ func resume_run() -> void:
 func return_to_menu() -> void:
 	_clear_entities()
 	state = State.MENU
+	shake_time = 0.0
+	stumble_time = 0.0
 	player.reset()
 	hud.show_menu(best_score)
 	audio.play("click")
@@ -165,6 +170,7 @@ func end_run() -> void:
 	state = State.GAME_OVER
 	player.enabled = false
 	player.trail.emitting = false
+	stumble_time = 0.0
 	shake_time = 0.0 if reduced_motion else 0.45
 	hud.impact()
 	audio.play("hit")
@@ -172,6 +178,17 @@ func end_run() -> void:
 	best_score = maxi(best_score, score)
 	_save()
 	hud.show_results(score, int(distance), shards, best_score, score > old_best and score > 0)
+
+func _handle_obstacle_hit() -> void:
+	if stumble_time > 0.0:
+		end_run()
+		return
+	stumble_time = STUMBLE_DURATION
+	shake_time = 0.0 if reduced_motion else 0.65
+	hud.impact()
+	audio.play("hit")
+	hud.show_toast("STUMBLE // NEXT HIT LOST", 2.4)
+	hud.update_stats(score, int(distance), shards, speed, stumble_time)
 
 func _physics_process(delta: float) -> void:
 	match state:
@@ -182,6 +199,7 @@ func _physics_process(delta: float) -> void:
 			_update_menu_camera(delta)
 		State.RUNNING:
 			elapsed += delta
+			stumble_time = maxf(0.0, stumble_time - delta)
 			speed = minf(MAX_SPEED, BASE_SPEED + distance * 0.0075)
 			var travel := speed * delta
 			distance += travel
@@ -194,7 +212,7 @@ func _physics_process(delta: float) -> void:
 				_spawn_pattern()
 				var spacing := lerpf(24.0, 17.0, inverse_lerp(BASE_SPEED, MAX_SPEED, speed))
 				next_row_at = distance + spacing
-			hud.update_stats(score, int(distance), shards, speed)
+			hud.update_stats(score, int(distance), shards, speed, stumble_time)
 		State.GAME_OVER:
 			world.advance(0.0, delta)
 			player.tick(delta, 0.0)
@@ -214,10 +232,20 @@ func _update_camera(delta: float) -> void:
 	camera.position.x = lerpf(camera.position.x, player.position.x * lane_follow, 1.0 - exp(-delta * 4.0))
 	camera.position.y = lerpf(camera.position.y, 5.1 + player.position.y * 0.14, 1.0 - exp(-delta * 5.0))
 	camera.fov = lerpf(camera.fov, 62.0 + inverse_lerp(BASE_SPEED, MAX_SPEED, speed) * 5.0, 1.0 - exp(-delta * 2.0))
+	var offset_x := 0.0
+	var offset_y := 0.0
 	if shake_time > 0.0:
-		shake_time -= delta
-		camera.h_offset = rng.randf_range(-0.12, 0.12) * shake_time
-		camera.v_offset = rng.randf_range(-0.09, 0.09) * shake_time
+		shake_time = maxf(0.0, shake_time - delta)
+		offset_x = rng.randf_range(-0.12, 0.12) * shake_time
+		offset_y = rng.randf_range(-0.09, 0.09) * shake_time
+	if stumble_time > 0.0 and not reduced_motion:
+		# A low tremor persists until recovery; the initial impact shake is stronger.
+		var instability := 0.02 * (0.4 + 0.6 * (stumble_time / STUMBLE_DURATION))
+		offset_x += rng.randf_range(-instability, instability)
+		offset_y += rng.randf_range(-instability, instability) * 0.75
+	if shake_time > 0.0 or stumble_time > 0.0:
+		camera.h_offset = offset_x
+		camera.v_offset = offset_y
 	else:
 		camera.h_offset = lerpf(camera.h_offset, 0.0, 1.0 - exp(-delta * 12.0))
 		camera.v_offset = lerpf(camera.v_offset, 0.0, 1.0 - exp(-delta * 12.0))
@@ -298,7 +326,8 @@ func _update_entities(travel: float, delta: float) -> void:
 				_collect_shard(entity)
 				entities.remove_at(i)
 			continue
-		if dz < 0.72 and dx < 1.02 and not player.invulnerable:
+		if dz < 0.72 and dx < 1.02 and not player.invulnerable and not entity.passed:
+			entity.passed = true
 			var collision := false
 			match entity.kind:
 				EntityScript.Kind.BARRIER:
@@ -308,8 +337,9 @@ func _update_entities(travel: float, delta: float) -> void:
 				EntityScript.Kind.WALL:
 					collision = true
 			if collision:
-				end_run()
-				return
+				_handle_obstacle_hit()
+				if state != State.RUNNING:
+					return
 
 func _collect_shard(entity: Node3D) -> void:
 	var burst_position := entity.position
@@ -622,18 +652,65 @@ func _run_smoke_test() -> void:
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	assert(shards == old_shards + 1)
-	# A full firewall must end the run.
+	# The first firewall hit stumbles once; overlapping frames cannot retrigger it.
 	_clear_entities()
+	player.position = Vector3(0, 0, PLAYER_Z)
+	player.vertical_velocity = 0.0
 	player.slide_time = 0.0
+	_spawn_entity(EntityScript.Kind.WALL, 1, PLAYER_Z)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert(state == State.RUNNING)
+	assert(stumble_time > 9.0)
+	assert("STUMBLE" in hud.status_label.text)
+	assert(hud.flash.color.a > 0.0)
+	if not reduced_motion:
+		assert(shake_time > 0.0)
+	for i in 4:
+		await get_tree().physics_frame
+	assert(state == State.RUNNING)
+	pause_run()
+	var paused_stumble := stumble_time
+	for i in 10:
+		await get_tree().physics_frame
+	assert(is_equal_approx(stumble_time, paused_stumble))
+	resume_run()
+	# A different obstacle during the same ten-second window ends the run.
+	_clear_entities()
 	_spawn_entity(EntityScript.Kind.WALL, 1, PLAYER_Z)
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	assert(state == State.GAME_OVER)
 	start_run()
 	assert(score == 0 and shards == 0 and state == State.RUNNING)
+	assert(stumble_time == 0.0)
+	# After recovery, a new hit grants a fresh stumble rather than ending the run.
+	_clear_entities()
+	player.position = Vector3(0, 0, PLAYER_Z)
+	_spawn_entity(EntityScript.Kind.WALL, 1, PLAYER_Z)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert(state == State.RUNNING and stumble_time > 9.0)
+	stumble_time = 0.08
+	for i in 8:
+		await get_tree().physics_frame
+	assert(stumble_time == 0.0)
+	assert("SIGNAL STABLE" in hud.status_label.text)
+	for i in 50:
+		await get_tree().physics_frame
+	assert(shake_time == 0.0)
+	assert(absf(camera.h_offset) < 0.01 and absf(camera.v_offset) < 0.01)
+	_clear_entities()
+	player.position = Vector3(0, 0, PLAYER_Z)
+	_spawn_entity(EntityScript.Kind.WALL, 1, PLAYER_Z)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert(state == State.RUNNING and stumble_time > 9.0)
+	start_run()
+	assert(stumble_time == 0.0)
 	return_to_menu()
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: start/input/jump/mirrored-slide-direction/generation/pause/barrier-arc/beam/shard/collision/restart")
+	print("SMOKE_TEST_PASS: start/input/jump/mirrored-slide-direction/generation/pause/barrier-arc/beam/shard/stumble/second-hit/recovery/restart")
 	get_tree().quit(0)
