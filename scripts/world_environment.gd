@@ -8,6 +8,7 @@ const LANES := [-2.8, 0.0, 2.8]
 
 var chunks: Array[Node3D] = []
 var glyph_streams: Array[Dictionary] = []
+var rain_maps: Array[Dictionary] = []
 var rng := RandomNumberGenerator.new()
 var elapsed := 0.0
 var reduced_motion := false
@@ -18,11 +19,9 @@ var mat_dim: StandardMaterial3D
 var mat_dark: StandardMaterial3D
 var mat_building: StandardMaterial3D
 var mat_window: StandardMaterial3D
-var font: Font
 
 func _ready() -> void:
 	rng.seed = 0x4d415452
-	font = load("res://assets/fonts/DotGothic16-Regular.ttf")
 	_make_materials()
 	_build_environment()
 	for i in CHUNK_COUNT:
@@ -123,32 +122,43 @@ func _build_city_side(chunk: Node3D, side: float, index: int) -> void:
 			_box(chunk, Vector3(x, height - 0.8, z), Vector3(0.045, 3.0, 0.045), mat_dim)
 
 func _make_code_rain() -> void:
-	# Label3D glyphs are geometry in the 3D scene, not a flat background image.
-	for i in 64:
-		var side := -1.0 if i % 2 == 0 else 1.0
-		var stream := Node3D.new()
-		var x := side * rng.randf_range(6.3, 26.0)
-		var z := rng.randf_range(-150.0, 8.0)
-		stream.position = Vector3(x, rng.randf_range(1.0, 17.0), z)
-		add_child(stream)
-		var length := rng.randi_range(7, 16)
-		for j in length:
-			var glyph := Label3D.new()
-			glyph.font = font
-			glyph.text = _random_glyph()
-			glyph.font_size = 42
-			glyph.pixel_size = rng.randf_range(0.009, 0.015)
-			glyph.position.y = -float(j) * 0.62
-			glyph.modulate = Color("a9ffd0") if j == 0 else Color(0.12, 0.95, 0.43, maxf(0.12, 1.0 - float(j) / float(length)))
-			glyph.outline_size = 0
-			glyph.no_depth_test = false
-			glyph.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			stream.add_child(glyph)
-		glyph_streams.append({"node": stream, "speed": rng.randf_range(2.0, 5.5), "reset_y": rng.randf_range(13.0, 23.0), "length": length})
+	# Shared glyph-strip textures match the web without thousands of Label3D nodes.
+	var materials: Array = []
+	for variant in 18:
+		var texture: Texture2D = load("res://assets/rain/rain_%02d.png" % variant)
+		var variants: Array[StandardMaterial3D] = []
+		for opacity in [0.14, 0.32, 0.62]:
+			var material := StandardMaterial3D.new()
+			material.albedo_texture = texture
+			material.albedo_color = Color(1.0, 1.0, 1.0, opacity)
+			material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			material.cull_mode = BaseMaterial3D.CULL_DISABLED
+			material.texture_repeat = true
+			material.disable_fog = true
+			variants.append(material)
+		materials.append(variants)
+		rain_maps.append({"materials": variants, "speed": rng.randf_range(0.045, 0.11)})
 
-func _random_glyph() -> String:
-	const GLYPHS := "01アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワンΞΣΦΨΩ"
-	return GLYPHS[rng.randi_range(0, GLYPHS.length() - 1)]
+	for i in 192:
+		var deep := i >= 108
+		var variant := i % materials.size()
+		var brightness := rng.randi_range(0, 1) if deep else rng.randi_range(1, 2)
+		var side := -1.0 if i % 2 == 0 else 1.0
+		var curtain_width := 18.0 if rng.randf() < 0.65 else 44.0
+		var x := rng.randf_range(-curtain_width * 0.5, curtain_width * 0.5) if deep else side * rng.randf_range(6.0, 19.0)
+		var y := rng.randf_range(3.0, 18.0)
+		var z := rng.randf_range(-142.0, -26.0) if deep else rng.randf_range(-150.0, 12.0)
+		var stream := MeshInstance3D.new()
+		var quad := QuadMesh.new()
+		quad.size = Vector2(rng.randf_range(0.65, 1.25), rng.randf_range(12.0, 24.0))
+		stream.mesh = quad
+		stream.material_override = materials[variant][brightness]
+		stream.position = Vector3(x, y, z)
+		stream.rotation.y = 0.0 if deep else side * -0.08
+		add_child(stream)
+		glyph_streams.append({"node": stream, "speed": rng.randf_range(2.2, 7.0), "reset_y": rng.randf_range(17.0, 29.0)})
 
 func advance(distance: float, delta: float) -> void:
 	elapsed += delta
@@ -163,11 +173,14 @@ func advance(distance: float, delta: float) -> void:
 			stream.position.z -= 164.0
 		if not reduced_motion:
 			stream.position.y -= float(stream_data.speed) * delta
-			if stream.position.y < -float(stream_data.length) * 0.3:
+			if stream.position.y < -12.0:
 				stream.position.y = float(stream_data.reset_y)
-				# Refresh only the lead glyph to keep the effect inexpensive.
-				var lead := stream.get_child(0) as Label3D
-				lead.text = _random_glyph()
+	if not reduced_motion:
+		for rain in rain_maps:
+			for material in rain.materials:
+				var offset: Vector3 = material.uv1_offset
+				offset.y -= delta * float(rain.speed)
+				material.uv1_offset = offset
 
 func _box(parent: Node3D, pos: Vector3, size: Vector3, material: Material) -> MeshInstance3D:
 	var mesh := BoxMesh.new()

@@ -206,9 +206,11 @@ func _update_menu_camera(delta: float) -> void:
 	camera.look_at(Vector3(0, 1.35, -7.0), Vector3.UP)
 
 func _update_camera(delta: float) -> void:
-	var target_x := player.position.x * 0.17
-	camera.position.x = lerpf(camera.position.x, target_x, 1.0 - exp(-delta * 4.0))
-	camera.position.y = lerpf(camera.position.y, 5.1 + player.position.y * 0.14, 1.0 - exp(-delta * 5.0))
+	var sliding: bool = player.slide_time > 0.0
+	var target_x := player.position.x * 0.17 + (2.8 if sliding else 0.0)
+	var target_y := 5.1 + player.position.y * 0.14 - (0.4 if sliding else 0.0)
+	camera.position.x = lerpf(camera.position.x, target_x, 1.0 - exp(-delta * (9.0 if sliding else 4.0)))
+	camera.position.y = lerpf(camera.position.y, target_y, 1.0 - exp(-delta * (9.0 if sliding else 5.0)))
 	camera.fov = lerpf(camera.fov, 62.0 + inverse_lerp(BASE_SPEED, MAX_SPEED, speed) * 5.0, 1.0 - exp(-delta * 2.0))
 	if shake_time > 0.0:
 		shake_time -= delta
@@ -461,6 +463,10 @@ func _run_smoke_test() -> void:
 	start_run()
 	assert(state == State.RUNNING)
 	assert(player.enabled)
+	assert(player.head.mesh is SphereMesh)
+	assert(is_equal_approx(player.RUNNER_HEIGHT, 2.75 * 0.75))
+	assert(is_equal_approx(player.HEAD_RADIUS, 0.35))
+	assert(world.glyph_streams.size() == 192)
 	_move_lane(-1)
 	assert(player.lane == 0)
 	_move_lane(1)
@@ -498,6 +504,13 @@ func _run_smoke_test() -> void:
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	assert(state == State.RUNNING)
+	_clear_entities()
+	for i in 12:
+		await get_tree().physics_frame
+	assert(player.visual.rotation.x > 0.95) # Feet first, shoulders back.
+	assert(player.head_pivot.rotation.x < -1.2) # Head tucked forward.
+	assert(player.right_knee.rotation.x < player.left_knee.rotation.x - 1.0)
+	assert(player.right_leg.rotation.x > 0.7) # Raised thigh makes the knee visible.
 	# A same-lane shard must be collected exactly once.
 	_clear_entities()
 	var old_shards := shards

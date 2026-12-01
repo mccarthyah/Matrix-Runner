@@ -213,7 +213,8 @@ function updateEntities(travel, delta) {
 }
 
 function updateCamera(delta) {
-  const smoothing = 1 - Math.exp(-delta * 4);
+  const sliding = state === State.RUNNING && player.slideTime > 0;
+  const smoothing = 1 - Math.exp(-delta * (sliding ? 9 : 4));
   if (state === State.MENU) {
     const targetX = 1.2 + Math.sin(menuTime * 0.16) * (progress.reducedMotion ? 0 : 0.3);
     camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetX, 1 - Math.exp(-delta * 2));
@@ -221,8 +222,10 @@ function updateCamera(delta) {
     camera.lookAt(0, 1.35, -7);
     return;
   }
-  camera.position.x = THREE.MathUtils.lerp(camera.position.x, player.group.position.x * 0.17, smoothing);
-  camera.position.y = THREE.MathUtils.lerp(camera.position.y, 5.1 + player.group.position.y * 0.14, 1 - Math.exp(-delta * 5));
+  const targetX = player.group.position.x * 0.17 + (sliding ? 2.8 : 0);
+  const targetY = 5.1 + player.group.position.y * 0.14 - (sliding ? 0.4 : 0);
+  camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetX, smoothing);
+  camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetY, 1 - Math.exp(-delta * (sliding ? 9 : 5)));
   camera.fov = THREE.MathUtils.lerp(camera.fov, 62 + ((speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED)) * 5, 1 - Math.exp(-delta * 2));
   camera.updateProjectionMatrix();
   let shakeX = 0;
@@ -428,9 +431,18 @@ function installTestHooks() {
   window.__MATRIX_RUNNER__ = {
     getSnapshot: () => ({
       state, distance, shards, score, speed, entityCount: entities.length,
-      player: { lane: player.lane, x: player.group.position.x, y: player.group.position.y, slideTime: player.slideTime },
+      player: {
+        lane: player.lane, x: player.group.position.x, y: player.group.position.y, slideTime: player.slideTime,
+        bodyTilt: player.visual.rotation.x, headTilt: player.headPivot.rotation.x,
+        leftKnee: player.leftLeg.userData.lowerPivot.rotation.x,
+        rightKnee: player.rightLeg.userData.lowerPivot.rotation.x,
+        rightThigh: player.rightLeg.rotation.x,
+      },
       renderer: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
-      visual: { rainStreams: world.streams.length, runnerHead: player.head.geometry.type },
+      visual: {
+        rainStreams: world.streams.length, runnerHead: player.head.geometry.type,
+        runnerHeight: player.height, headRadius: player.headRadius,
+      },
       best: progress.best,
     }),
     start: startRun,

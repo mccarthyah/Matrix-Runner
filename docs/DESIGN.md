@@ -37,7 +37,9 @@ Pattern types include single hazards, mixed hazards, twin firewalls with one ope
 
 ## Visual direction
 
-The chase camera sits above and behind a circuit-lined, coat-wearing runner. A suspended three-lane causeway disappears into green fog. Reusable track sectors carry illuminated seams and dashed lane marks. Procedural towers form a dark architectural canyon while individual katakana/symbol glyphs fall through 3D space at different speeds.
+The chase camera sits above and behind an ivory-and-orange stick figure whose warm palette contrasts with the simulation. Both editions use the same rounded proportions: 2.0625 units tall overall with an unchanged 0.35-unit spherical head radius. The runner slides feet first on a slight diagonal, extending one leg, raising the other knee, and tucking the head forward from a neck pivot. A subtle side shift in the chase camera keeps that pose readable.
+
+A suspended three-lane causeway disappears into green fog. Reusable track sectors carry illuminated seams and dashed lane marks. Procedural towers form a dark architectural canyon while 192 layered streams of katakana/symbol glyphs fall through 3D space at different speeds. Native glyph-strip textures keep the dense rain efficient.
 
 The UI uses monospaced typography, thin one-pixel borders, small system annotations, and generous negative space. Menus intentionally leave most of the animated world visible. A restrained scanline/vignette pass unifies the scene without obscuring hazards.
 

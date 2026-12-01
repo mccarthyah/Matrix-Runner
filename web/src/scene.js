@@ -11,6 +11,12 @@ const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 const UNIT_SPHERE = new THREE.SphereGeometry(1, 18, 14);
 const RAIN_PLANE = new THREE.PlaneGeometry(1, 1);
 const GLYPHS = '01アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワンΞΣΦΨΩ';
+const RUNNER_HEIGHT = 2.75 * 0.75;
+const HEAD_RADIUS = 0.35;
+const BODY_SCALE = (RUNNER_HEIGHT - HEAD_RADIUS * 2) / (2.4 - HEAD_RADIUS);
+const HEAD_Y = RUNNER_HEIGHT - HEAD_RADIUS;
+const HEAD_OFFSET = HEAD_Y - 2.06 * BODY_SCALE;
+const bodyY = (value) => value * BODY_SCALE;
 
 function material(color, emissive = 0x000000, intensity = 0, roughness = 0.65) {
   return new THREE.MeshStandardMaterial({
@@ -235,6 +241,8 @@ export class Runner {
     this.runTime = 0;
     this.enabled = false;
     this.invulnerable = false;
+    this.height = RUNNER_HEIGHT;
+    this.headRadius = HEAD_RADIUS;
     // Warm, light materials make the analog runner distinct from the green world.
     this.bodyMat = material(0xffead2, 0x6b2812, 0.3, 0.48);
     this.bodyMat.metalness = 0.06;
@@ -245,30 +253,33 @@ export class Runner {
   }
 
   build() {
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.68, 5, 12), this.bodyMat);
-    torso.position.set(0, 1.57, 0);
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.68 * BODY_SCALE, 5, 12), this.bodyMat);
+    torso.position.set(0, bodyY(1.57), 0);
     this.visual.add(torso);
-    const backStripe = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.42, 4, 8), this.accentMat);
-    backStripe.position.set(0, 1.59, 0.127);
+    const backStripe = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.42 * BODY_SCALE, 4, 8), this.accentMat);
+    backStripe.position.set(0, bodyY(1.59), 0.127);
     this.visual.add(backStripe);
-    sphere(this.visual, [0, 1.06, 0], [0.18, 0.13, 0.14], this.accentMat);
-    sphere(this.visual, [0, 2.06, 0], 0.09, this.accentMat);
+    sphere(this.visual, [0, bodyY(1.06), 0], [0.18, 0.13, 0.14], this.accentMat);
+    sphere(this.visual, [0, bodyY(2.06), 0], 0.09, this.accentMat);
 
-    this.head = sphere(this.visual, [0, 2.4, 0], 0.35, this.bodyMat);
+    // The head keeps its original volume while the complete figure is 25% shorter.
+    this.headPivot = new THREE.Group();
+    this.headPivot.position.set(0, bodyY(2.06), 0);
+    this.visual.add(this.headPivot);
+    this.head = sphere(this.headPivot, [0, HEAD_OFFSET, 0], HEAD_RADIUS, this.bodyMat);
     this.head.name = 'Round stickman head';
-    // A tiny dark face preserves the simple stick-figure read from every angle.
     for (const x of [-0.115, 0.115]) {
-      sphere(this.visual, [x, 2.43, -0.323], [0.042, 0.052, 0.025], this.visorMat);
+      sphere(this.headPivot, [x, HEAD_OFFSET + 0.03, -0.323], [0.042, 0.052, 0.025], this.visorMat);
     }
-    sphere(this.visual, [0, 2.4, 0.342], [0.058, 0.058, 0.018], this.accentMat);
+    sphere(this.headPivot, [0, HEAD_OFFSET, 0.342], [0.058, 0.058, 0.018], this.accentMat);
 
-    this.leftArm = this.limb([-0.32, 1.94, 0], false);
-    this.rightArm = this.limb([0.32, 1.94, 0], false);
-    this.leftLeg = this.limb([-0.16, 1.01, 0], true);
-    this.rightLeg = this.limb([0.16, 1.01, 0], true);
+    this.leftArm = this.limb([-0.32, bodyY(1.94), 0], false);
+    this.rightArm = this.limb([0.32, bodyY(1.94), 0], false);
+    this.leftLeg = this.limb([-0.16, bodyY(1.01), 0], true);
+    this.rightLeg = this.limb([0.16, bodyY(1.01), 0], true);
 
     const warmLight = new THREE.PointLight(0xffa36b, 8, 7, 2);
-    warmLight.position.set(0, 3.1, 1.8);
+    warmLight.position.set(0, 2.6, 1.6);
     this.group.add(warmLight);
     const shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.58, depthWrite: false });
     this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.64, 32), shadowMat);
@@ -284,8 +295,8 @@ export class Runner {
     const pivot = new THREE.Group();
     pivot.position.set(...position);
     this.visual.add(pivot);
-    const upperLength = leg ? 0.43 : 0.35;
-    const lowerLength = leg ? 0.43 : 0.34;
+    const upperLength = (leg ? 0.43 : 0.35) * BODY_SCALE;
+    const lowerLength = (leg ? 0.43 : 0.34) * BODY_SCALE;
     const radius = leg ? 0.087 : 0.073;
     const upper = new THREE.Mesh(
       new THREE.CapsuleGeometry(radius, upperLength - radius * 2, 4, 10), this.bodyMat,
@@ -326,6 +337,7 @@ export class Runner {
     this.invulnerable = false;
     this.visual.rotation.set(0, 0, 0);
     this.visual.position.set(0, 0, 0);
+    this.headPivot.rotation.set(0, 0, 0);
   }
 
   move(direction) {
@@ -364,19 +376,30 @@ export class Runner {
       }
     }
     this.slideTime = Math.max(0, this.slideTime - delta);
-    const running = this.enabled && this.group.position.y < 0.05 && this.slideTime <= 0;
+    const sliding = this.slideTime > 0;
+    const running = this.enabled && this.group.position.y < 0.05 && !sliding;
     const swing = running ? Math.sin(this.runTime) * 0.85 : 0;
-    this.leftArm.rotation.x = swing;
-    this.rightArm.rotation.x = -swing;
-    this.leftLeg.rotation.x = -swing * 0.72;
-    this.rightLeg.rotation.x = swing * 0.72;
-    this.leftLeg.userData.lowerPivot.rotation.x = running ? -0.08 - Math.max(0, swing) * 0.72 : -0.08;
-    this.rightLeg.userData.lowerPivot.rotation.x = running ? -0.08 - Math.max(0, -swing) * 0.72 : -0.08;
-    this.leftArm.userData.lowerPivot.rotation.x = -0.3 - Math.max(0, -swing) * 0.25;
-    this.rightArm.userData.lowerPivot.rotation.x = -0.3 - Math.max(0, swing) * 0.25;
-    const targetTilt = this.slideTime > 0 ? -1.12 : this.enabled ? 0.1 : 0;
-    this.visual.rotation.x = THREE.MathUtils.lerp(this.visual.rotation.x, targetTilt, 1 - Math.exp(-delta * 18));
-    const targetY = this.slideTime > 0 ? 0.22 : this.enabled ? 0 : Math.sin(time * 1.2) * 0.025;
+    const poseBlend = 1 - Math.exp(-delta * 20);
+    const leftShinTarget = sliding ? 0.05 : running ? -0.08 - Math.max(0, swing) * 0.72 : -0.08;
+    const rightShinTarget = sliding ? -1.65 : running ? -0.08 - Math.max(0, -swing) * 0.72 : -0.08;
+
+    // Positive body tilt sends the feet forward and shoulders back.
+    this.leftArm.rotation.x = THREE.MathUtils.lerp(this.leftArm.rotation.x, sliding ? -0.5 : swing, poseBlend);
+    this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, sliding ? -0.7 : -swing, poseBlend);
+    this.leftLeg.rotation.x = THREE.MathUtils.lerp(this.leftLeg.rotation.x, sliding ? 0.55 : -swing * 0.72, poseBlend);
+    this.rightLeg.rotation.x = THREE.MathUtils.lerp(this.rightLeg.rotation.x, sliding ? 1.35 : swing * 0.72, poseBlend);
+    this.rightLeg.rotation.z = THREE.MathUtils.lerp(this.rightLeg.rotation.z, sliding ? 0.55 : 0, poseBlend);
+    this.leftLeg.userData.lowerPivot.rotation.x = THREE.MathUtils.lerp(this.leftLeg.userData.lowerPivot.rotation.x, leftShinTarget, poseBlend);
+    this.rightLeg.userData.lowerPivot.rotation.x = THREE.MathUtils.lerp(this.rightLeg.userData.lowerPivot.rotation.x, rightShinTarget, poseBlend);
+    this.leftArm.userData.lowerPivot.rotation.x = THREE.MathUtils.lerp(this.leftArm.userData.lowerPivot.rotation.x, sliding ? -0.45 : -0.3 - Math.max(0, -swing) * 0.25, poseBlend);
+    this.rightArm.userData.lowerPivot.rotation.x = THREE.MathUtils.lerp(this.rightArm.userData.lowerPivot.rotation.x, sliding ? -0.55 : -0.3 - Math.max(0, swing) * 0.25, poseBlend);
+
+    // Tuck the head forward relative to the reclined torso, not head-first.
+    this.headPivot.rotation.x = THREE.MathUtils.lerp(this.headPivot.rotation.x, sliding ? -1.4 : 0, poseBlend);
+    const targetTilt = sliding ? 1.0 : this.enabled ? 0.1 : 0;
+    this.visual.rotation.x = THREE.MathUtils.lerp(this.visual.rotation.x, targetTilt, poseBlend);
+    this.visual.rotation.y = THREE.MathUtils.lerp(this.visual.rotation.y, sliding ? -1.0 : 0, poseBlend);
+    const targetY = sliding ? 0.16 : this.enabled ? 0 : Math.sin(time * 1.2) * 0.025;
     this.visual.position.y = THREE.MathUtils.lerp(this.visual.position.y, targetY, 1 - Math.exp(-delta * 15));
     this.visual.rotation.z = THREE.MathUtils.lerp(this.visual.rotation.z, (LANES[this.lane] - this.group.position.x) * -0.07, 1 - Math.exp(-delta * 10));
     this.shadow.position.y = -this.group.position.y + 0.035;
