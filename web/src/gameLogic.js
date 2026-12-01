@@ -3,6 +3,9 @@ export const PLAYER_Z = 4;
 export const SPAWN_Z = -112;
 export const BASE_SPEED = 18;
 export const MAX_SPEED = 34;
+export const SHARD_HEIGHT = 1.15;
+export const BARRIER_ARC_OFFSETS = Object.freeze([4.4, 2.2, 0, -2.2, -4.4]);
+export const BARRIER_ARC_HEIGHTS = Object.freeze([SHARD_HEIGHT, 2.35, 3.15, 2.35, SHARD_HEIGHT]);
 
 export const EntityKind = Object.freeze({
   BARRIER: 'barrier',
@@ -40,19 +43,28 @@ export function createPattern(pattern, random = Math.random) {
   const b = (a + 1 + Math.floor(random() * 2)) % 3;
   const safe = 3 - a - b;
   const rows = [];
-  const add = (kind, laneIndex, z = SPAWN_Z) => rows.push({ kind, lane: laneIndex, z });
+  const add = (kind, laneIndex, z = SPAWN_Z, y) => rows.push({
+    kind, lane: laneIndex, z, ...(y === undefined ? {} : { y }),
+  });
   const shards = (laneIndex, z, count = 4) => {
-    for (let i = 0; i < count; i += 1) add(EntityKind.SHARD, laneIndex, z - i * 2.2);
+    for (let i = 0; i < count; i += 1) add(EntityKind.SHARD, laneIndex, z - i * 2.2, SHARD_HEIGHT);
+  };
+  const barrier = (laneIndex, z = SPAWN_Z) => {
+    add(EntityKind.BARRIER, laneIndex, z);
+    // Approach from +Z: rise over the solid, then descend beyond it.
+    for (let i = 0; i < BARRIER_ARC_OFFSETS.length; i += 1) {
+      add(EntityKind.SHARD, laneIndex, z + BARRIER_ARC_OFFSETS[i], BARRIER_ARC_HEIGHTS[i]);
+    }
   };
 
   switch (pattern) {
     case 0:
       add(EntityKind.WALL, a); shards(b, SPAWN_Z + 4); break;
     case 1:
-      add(EntityKind.WALL, a); add(EntityKind.BARRIER, b); shards(safe, SPAWN_Z + 3); break;
+      add(EntityKind.WALL, a); barrier(b); shards(safe, SPAWN_Z + 3); break;
     case 2:
-      for (let i = 0; i < 3; i += 1) add(EntityKind.BARRIER, i);
-      shards(a, SPAWN_Z + 5, 3); break;
+      for (let i = 0; i < 3; i += 1) barrier(i);
+      break;
     case 3:
       for (let i = 0; i < 3; i += 1) add(EntityKind.BEAM, i);
       shards(a, SPAWN_Z + 5, 3); break;
@@ -63,11 +75,28 @@ export function createPattern(pattern, random = Math.random) {
     case 6:
       shards(a, SPAWN_Z + 4, 7); break;
     case 7:
-      add(EntityKind.BARRIER, a); shards((a + 1) % 3, SPAWN_Z + 4); break;
+      barrier(a); shards((a + 1) % 3, SPAWN_Z + 4); break;
     default:
       add(EntityKind.BEAM, a); shards((a + 2) % 3, SPAWN_Z + 4); break;
   }
   return rows;
+}
+
+export function shardIntersectsSolid(shard, solid) {
+  if (shard.kind !== EntityKind.SHARD || shard.lane !== solid.lane) return false;
+  if (solid.kind !== EntityKind.BARRIER && solid.kind !== EntityKind.WALL) return false;
+  // Conservative bounds include shard depth, half-height and idle bob.
+  const solidHalfDepth = solid.kind === EntityKind.BARRIER ? 0.31 : 0.37;
+  if (Math.abs(shard.z - solid.z) > solidHalfDepth + 0.43) return false;
+  const y = shard.y ?? SHARD_HEIGHT;
+  const solidTop = solid.kind === EntityKind.BARRIER ? 1.05 : 3.02;
+  return y - 0.75 < solidTop && y + 0.75 > 0;
+}
+
+export function shardsClearSolids(rows) {
+  const shards = rows.filter((entity) => entity.kind === EntityKind.SHARD);
+  const solids = rows.filter((entity) => entity.kind === EntityKind.BARRIER || entity.kind === EntityKind.WALL);
+  return shards.every((shard) => solids.every((solid) => !shardIntersectsSolid(shard, solid)));
 }
 
 export function rowHasSolution(rows) {

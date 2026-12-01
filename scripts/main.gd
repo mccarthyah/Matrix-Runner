@@ -12,6 +12,9 @@ const SPAWN_Z := -112.0
 const SAVE_PATH := "user://matrix_runner.cfg"
 const BASE_SPEED := 18.0
 const MAX_SPEED := 34.0
+const SHARD_HEIGHT := 1.15
+const BARRIER_ARC_OFFSETS := [4.4, 2.2, 0.0, -2.2, -4.4]
+const BARRIER_ARC_HEIGHTS := [SHARD_HEIGHT, 2.35, 3.15, 2.35, SHARD_HEIGHT]
 
 enum State { MENU, RUNNING, PAUSED, GAME_OVER }
 
@@ -130,7 +133,7 @@ func start_run() -> void:
 	audio.play("start")
 	# Readable opening sequence before procedural patterns take over.
 	_spawn_shard_line(1, -28.0, 5)
-	_spawn_entity(EntityScript.Kind.BARRIER, 1, -48.0)
+	_spawn_barrier(1, -48.0)
 	_spawn_shard_line(0, -59.0, 4)
 	_spawn_entity(EntityScript.Kind.WALL, 1, -72.0)
 	_spawn_entity(EntityScript.Kind.BEAM, 0, -90.0)
@@ -220,10 +223,10 @@ func _update_camera(delta: float) -> void:
 		camera.v_offset = lerpf(camera.v_offset, 0.0, 1.0 - exp(-delta * 12.0))
 	camera.look_at(Vector3(player.position.x * lane_follow, 1.25 + player.position.y * 0.1, -7.0), Vector3.UP)
 
-func _spawn_entity(kind: EntityScript.Kind, lane: int, z: float) -> Node3D:
+func _spawn_entity(kind: EntityScript.Kind, lane: int, z: float, height: float = SHARD_HEIGHT) -> Node3D:
 	var entity := EntityScript.new()
 	entity_root.add_child(entity)
-	entity.configure(kind, lane, z)
+	entity.configure(kind, lane, z, height)
 	entities.append(entity)
 	return entity
 
@@ -231,9 +234,15 @@ func _spawn_shard_line(lane: int, z: float, count: int = 4) -> void:
 	for i in count:
 		_spawn_entity(EntityScript.Kind.SHARD, lane, z - float(i) * 2.2)
 
-func _spawn_pattern() -> void:
-	var pattern := rng.randi_range(0, 8)
-	if row_index < 2:
+func _spawn_barrier(lane: int, z: float = SPAWN_Z) -> void:
+	_spawn_entity(EntityScript.Kind.BARRIER, lane, z)
+	# Approach from +Z: rise over the solid, then descend beyond it.
+	for i in BARRIER_ARC_OFFSETS.size():
+		_spawn_entity(EntityScript.Kind.SHARD, lane, z + float(BARRIER_ARC_OFFSETS[i]), float(BARRIER_ARC_HEIGHTS[i]))
+
+func _spawn_pattern(pattern_override: int = -1) -> void:
+	var pattern := pattern_override if pattern_override >= 0 else rng.randi_range(0, 8)
+	if pattern_override < 0 and row_index < 2:
 		pattern = [0, 6, 7][row_index]
 	row_index += 1
 	var a := rng.randi_range(0, 2)
@@ -245,12 +254,11 @@ func _spawn_pattern() -> void:
 			_spawn_shard_line(b, SPAWN_Z + 4.0, 4)
 		1: # Two threats, one clean lane.
 			_spawn_entity(EntityScript.Kind.WALL, a, SPAWN_Z)
-			_spawn_entity(EntityScript.Kind.BARRIER, b, SPAWN_Z)
+			_spawn_barrier(b)
 			_spawn_shard_line(safe, SPAWN_Z + 3.0, 4)
-		2: # Synchronized low barriers; jump anywhere.
+		2: # Synchronized low barriers; jump anywhere along a shard arc.
 			for lane in 3:
-				_spawn_entity(EntityScript.Kind.BARRIER, lane, SPAWN_Z)
-			_spawn_shard_line(a, SPAWN_Z + 5.0, 3)
+				_spawn_barrier(lane)
 		3: # Synchronized overhead trace beams; slide anywhere.
 			for lane in 3:
 				_spawn_entity(EntityScript.Kind.BEAM, lane, SPAWN_Z)
@@ -266,7 +274,7 @@ func _spawn_pattern() -> void:
 		6: # Breather / data trail.
 			_spawn_shard_line(a, SPAWN_Z + 4.0, 7)
 		7:
-			_spawn_entity(EntityScript.Kind.BARRIER, a, SPAWN_Z)
+			_spawn_barrier(a)
 			_spawn_shard_line((a + 1) % 3, SPAWN_Z + 4.0, 4)
 		8:
 			_spawn_entity(EntityScript.Kind.BEAM, a, SPAWN_Z)
@@ -456,6 +464,29 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and state == State.RUNNING and not test_mode:
 		pause_run()
 
+func _assert_shard_placement() -> void:
+	for solid in entities:
+		if not is_instance_valid(solid):
+			continue
+		if solid.kind != EntityScript.Kind.BARRIER and solid.kind != EntityScript.Kind.WALL:
+			continue
+		var solid_half_depth := 0.31 if solid.kind == EntityScript.Kind.BARRIER else 0.37
+		var solid_top := 1.05 if solid.kind == EntityScript.Kind.BARRIER else 3.02
+		for shard in entities:
+			if not is_instance_valid(shard) or shard.kind != EntityScript.Kind.SHARD or shard.lane != solid.lane:
+				continue
+			if absf(shard.position.z - solid.position.z) <= solid_half_depth + 0.43:
+				assert(shard.position.y - 0.75 >= solid_top or shard.position.y + 0.75 <= 0.0, "Shard intersects a non-slidable solid")
+		if solid.kind == EntityScript.Kind.BARRIER:
+			for i in BARRIER_ARC_OFFSETS.size():
+				var expected_z: float = solid.position.z + float(BARRIER_ARC_OFFSETS[i])
+				var matches := 0
+				for shard in entities:
+					if is_instance_valid(shard) and shard.kind == EntityScript.Kind.SHARD and shard.lane == solid.lane and absf(shard.position.z - expected_z) < 0.001:
+						matches += 1
+						assert(is_equal_approx(shard.position.y, float(BARRIER_ARC_HEIGHTS[i])), "Barrier arc shard has the wrong height")
+				assert(matches == 1, "Barrier must have exactly one shard at each arc point")
+
 func _run_smoke_test() -> void:
 	# Exercises actual game state without requiring a window or input device.
 	await get_tree().physics_frame
@@ -466,6 +497,7 @@ func _run_smoke_test() -> void:
 	assert(is_equal_approx(player.RUNNER_HEIGHT, 2.75 * 0.75))
 	assert(is_equal_approx(player.HEAD_RADIUS, 0.35))
 	assert(world.glyph_streams.size() == 192)
+	_assert_shard_placement() # Authored opening, including its centre barrier arc.
 	_move_lane(-1)
 	assert(player.lane == 0)
 	_move_lane(1)
@@ -484,6 +516,11 @@ func _run_smoke_test() -> void:
 	assert(is_equal_approx(distance, paused_distance))
 	resume_run()
 	assert(state == State.RUNNING)
+	# Audit every procedural pattern through the actual native spawn path.
+	for pattern in 9:
+		_clear_entities()
+		_spawn_pattern(pattern)
+		_assert_shard_placement()
 	# A barrier must be survivable at jump height.
 	_clear_entities()
 	player.invulnerable = false
@@ -509,18 +546,79 @@ func _run_smoke_test() -> void:
 		await get_tree().physics_frame
 	assert(player.visual.rotation.x > 0.95) # Feet first, shoulders back.
 	assert(player.head_pivot.rotation.x < -1.2) # Head tucked forward.
+	assert(player.slide_direction == -1)
+	assert(player.visual.rotation.y < -0.95)
 	assert(player.right_knee.rotation.x < player.left_knee.rotation.x - 1.0)
 	assert(player.right_leg.rotation.x > 0.7) # Raised thigh makes the knee visible.
+	var left_pose := {
+		"yaw": player.visual.rotation.y,
+		"left_thigh": player.left_leg.rotation.x, "right_thigh": player.right_leg.rotation.x,
+		"left_knee": player.left_knee.rotation.x, "right_knee": player.right_knee.rotation.x,
+		"left_arm": player.left_arm.rotation.x, "right_arm": player.right_arm.rotation.x,
+		"left_elbow": player.left_elbow.rotation.x, "right_elbow": player.right_elbow.rotation.x,
+		"left_hip_roll": player.left_leg.rotation.z, "right_hip_roll": player.right_leg.rotation.z,
+	}
 	var head_screen := camera.unproject_position(player.head.global_position)
 	var viewport_size := get_viewport().get_visible_rect().size
 	assert(head_screen.x > 0.0 and head_screen.x < viewport_size.x)
 	assert(head_screen.y > 0.0 and head_screen.y < viewport_size.y)
+	# Left -> centre retains the accepted left-directed pose.
+	player.lane = 1
+	player.position = Vector3(0, 0, PLAYER_Z)
+	player.slide_time = 0.0
+	player.slide()
+	for i in 12:
+		await get_tree().physics_frame
+	assert(player.slide_direction == -1)
+	assert(player.visual.rotation.y < -0.95)
+	assert(player.right_knee.rotation.x < player.left_knee.rotation.x - 1.0)
+	# Right slide mirrors every articulated limb and the lateral body yaw.
+	player.lane = 2
+	player.position = Vector3(2.8, 0, PLAYER_Z)
+	player.slide_time = 0.0
+	player.slide()
+	for i in 12:
+		await get_tree().physics_frame
+	assert(player.slide_direction == 1)
+	assert(player.visual.rotation.y > 0.95)
+	assert(player.left_knee.rotation.x < player.right_knee.rotation.x - 1.0)
+	assert(player.left_leg.rotation.x > 0.7)
+	assert(absf(player.visual.rotation.y + float(left_pose.yaw)) < 0.03)
+	assert(absf(player.left_leg.rotation.x - float(left_pose.right_thigh)) < 0.03)
+	assert(absf(player.right_leg.rotation.x - float(left_pose.left_thigh)) < 0.03)
+	assert(absf(player.left_knee.rotation.x - float(left_pose.right_knee)) < 0.03)
+	assert(absf(player.right_knee.rotation.x - float(left_pose.left_knee)) < 0.03)
+	assert(absf(player.left_arm.rotation.x - float(left_pose.right_arm)) < 0.03)
+	assert(absf(player.right_arm.rotation.x - float(left_pose.left_arm)) < 0.03)
+	assert(absf(player.left_elbow.rotation.x - float(left_pose.right_elbow)) < 0.03)
+	assert(absf(player.right_elbow.rotation.x - float(left_pose.left_elbow)) < 0.03)
+	assert(absf(player.left_leg.rotation.z + float(left_pose.right_hip_roll)) < 0.03)
+	assert(absf(player.right_leg.rotation.z + float(left_pose.left_hip_roll)) < 0.03)
+	# Right -> centre retains the mirrored pose instead of resetting left.
+	player.lane = 1
+	player.position = Vector3(0, 0, PLAYER_Z)
+	player.slide_time = 0.0
+	player.slide()
+	for i in 12:
+		await get_tree().physics_frame
+	assert(player.slide_direction == 1)
+	assert(player.visual.rotation.y > 0.95)
+	assert(player.left_knee.rotation.x < player.right_knee.rotation.x - 1.0)
 	# A same-lane shard must be collected exactly once.
 	_clear_entities()
 	player.lane = 1
 	player.position = Vector3(0, 0, PLAYER_Z)
 	var old_shards := shards
 	_spawn_entity(EntityScript.Kind.SHARD, 1, PLAYER_Z)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert(shards == old_shards + 1)
+	# The configured peak of a barrier arc is collectible at jump height.
+	_clear_entities()
+	player.position = Vector3(0, 2.05, PLAYER_Z)
+	player.vertical_velocity = 0.0
+	old_shards = shards
+	_spawn_entity(EntityScript.Kind.SHARD, 1, PLAYER_Z, 3.15)
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	assert(shards == old_shards + 1)
@@ -537,5 +635,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: start/input/jump/generation/pause/barrier/beam/shard/collision/restart")
+	print("SMOKE_TEST_PASS: start/input/jump/mirrored-slide-direction/generation/pause/barrier-arc/beam/shard/collision/restart")
 	get_tree().quit(0)

@@ -238,6 +238,7 @@ export class Runner {
     this.lane = 1;
     this.verticalVelocity = 0;
     this.slideTime = 0;
+    this.slideDirection = -1;
     this.runTime = 0;
     this.enabled = false;
     this.invulnerable = false;
@@ -333,6 +334,7 @@ export class Runner {
     this.group.position.set(0, 0, 4);
     this.verticalVelocity = 0;
     this.slideTime = 0;
+    this.slideDirection = -1;
     this.enabled = false;
     this.invulnerable = false;
     this.visual.rotation.set(0, 0, 0);
@@ -359,6 +361,7 @@ export class Runner {
       this.verticalVelocity = Math.min(this.verticalVelocity, -15);
       return false;
     }
+    if (this.lane !== 1) this.slideDirection = this.lane === 0 ? -1 : 1;
     this.slideTime = 0.78;
     return true;
   }
@@ -380,25 +383,35 @@ export class Runner {
     const running = this.enabled && this.group.position.y < 0.05 && !sliding;
     const swing = running ? Math.sin(this.runTime) * 0.85 : 0;
     const poseBlend = 1 - Math.exp(-delta * 20);
-    const leftShinTarget = sliding ? 0.05 : running ? -0.08 - Math.max(0, swing) * 0.72 : -0.08;
-    const rightShinTarget = sliding ? -1.65 : running ? -0.08 - Math.max(0, -swing) * 0.72 : -0.08;
+    const mirrorSlide = sliding && this.slideDirection > 0;
+    const raiseLeft = sliding && mirrorSlide;
+    const raiseRight = sliding && !mirrorSlide;
+    const leftThighTarget = raiseLeft ? 1.35 : sliding ? 0.55 : -swing * 0.72;
+    const rightThighTarget = raiseRight ? 1.35 : sliding ? 0.55 : swing * 0.72;
+    const leftShinTarget = raiseLeft ? -1.65 : sliding ? 0.05 : running ? -0.08 - Math.max(0, swing) * 0.72 : -0.08;
+    const rightShinTarget = raiseRight ? -1.65 : sliding ? 0.05 : running ? -0.08 - Math.max(0, -swing) * 0.72 : -0.08;
+    const leftArmTarget = sliding ? (mirrorSlide ? -0.7 : -0.5) : swing;
+    const rightArmTarget = sliding ? (mirrorSlide ? -0.5 : -0.7) : -swing;
+    const leftElbowTarget = sliding ? (mirrorSlide ? -0.55 : -0.45) : -0.3 - Math.max(0, -swing) * 0.25;
+    const rightElbowTarget = sliding ? (mirrorSlide ? -0.45 : -0.55) : -0.3 - Math.max(0, swing) * 0.25;
 
     // Positive body tilt sends the feet forward and shoulders back.
-    this.leftArm.rotation.x = THREE.MathUtils.lerp(this.leftArm.rotation.x, sliding ? -0.5 : swing, poseBlend);
-    this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, sliding ? -0.7 : -swing, poseBlend);
-    this.leftLeg.rotation.x = THREE.MathUtils.lerp(this.leftLeg.rotation.x, sliding ? 0.55 : -swing * 0.72, poseBlend);
-    this.rightLeg.rotation.x = THREE.MathUtils.lerp(this.rightLeg.rotation.x, sliding ? 1.35 : swing * 0.72, poseBlend);
-    this.rightLeg.rotation.z = THREE.MathUtils.lerp(this.rightLeg.rotation.z, sliding ? 0.55 : 0, poseBlend);
+    this.leftArm.rotation.x = THREE.MathUtils.lerp(this.leftArm.rotation.x, leftArmTarget, poseBlend);
+    this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, rightArmTarget, poseBlend);
+    this.leftLeg.rotation.x = THREE.MathUtils.lerp(this.leftLeg.rotation.x, leftThighTarget, poseBlend);
+    this.rightLeg.rotation.x = THREE.MathUtils.lerp(this.rightLeg.rotation.x, rightThighTarget, poseBlend);
+    this.leftLeg.rotation.z = THREE.MathUtils.lerp(this.leftLeg.rotation.z, raiseLeft ? -0.55 : 0, poseBlend);
+    this.rightLeg.rotation.z = THREE.MathUtils.lerp(this.rightLeg.rotation.z, raiseRight ? 0.55 : 0, poseBlend);
     this.leftLeg.userData.lowerPivot.rotation.x = THREE.MathUtils.lerp(this.leftLeg.userData.lowerPivot.rotation.x, leftShinTarget, poseBlend);
     this.rightLeg.userData.lowerPivot.rotation.x = THREE.MathUtils.lerp(this.rightLeg.userData.lowerPivot.rotation.x, rightShinTarget, poseBlend);
-    this.leftArm.userData.lowerPivot.rotation.x = THREE.MathUtils.lerp(this.leftArm.userData.lowerPivot.rotation.x, sliding ? -0.45 : -0.3 - Math.max(0, -swing) * 0.25, poseBlend);
-    this.rightArm.userData.lowerPivot.rotation.x = THREE.MathUtils.lerp(this.rightArm.userData.lowerPivot.rotation.x, sliding ? -0.55 : -0.3 - Math.max(0, swing) * 0.25, poseBlend);
+    this.leftArm.userData.lowerPivot.rotation.x = THREE.MathUtils.lerp(this.leftArm.userData.lowerPivot.rotation.x, leftElbowTarget, poseBlend);
+    this.rightArm.userData.lowerPivot.rotation.x = THREE.MathUtils.lerp(this.rightArm.userData.lowerPivot.rotation.x, rightElbowTarget, poseBlend);
 
     // Tuck the head forward relative to the reclined torso, not head-first.
     this.headPivot.rotation.x = THREE.MathUtils.lerp(this.headPivot.rotation.x, sliding ? -1.4 : 0, poseBlend);
     const targetTilt = sliding ? 1.0 : this.enabled ? 0.1 : 0;
     this.visual.rotation.x = THREE.MathUtils.lerp(this.visual.rotation.x, targetTilt, poseBlend);
-    this.visual.rotation.y = THREE.MathUtils.lerp(this.visual.rotation.y, sliding ? -1.0 : 0, poseBlend);
+    this.visual.rotation.y = THREE.MathUtils.lerp(this.visual.rotation.y, sliding ? this.slideDirection : 0, poseBlend);
     const targetY = sliding ? 0.16 : this.enabled ? 0 : Math.sin(time * 1.2) * 0.025;
     this.visual.position.y = THREE.MathUtils.lerp(this.visual.position.y, targetY, 1 - Math.exp(-delta * 15));
     this.visual.rotation.z = THREE.MathUtils.lerp(this.visual.rotation.z, (LANES[this.lane] - this.group.position.x) * -0.07, 1 - Math.exp(-delta * 10));
@@ -450,14 +463,14 @@ export class EntityFactory {
     this.ringGeometry = new THREE.TorusGeometry(0.38, 0.025, 8, 32);
   }
 
-  create(kind, lane, z = SPAWN_Z) {
+  create(kind, lane, z = SPAWN_Z, height = 1.15) {
     const group = new THREE.Group();
     group.position.set(LANES[lane], 0, z);
     group.userData = { kind, lane, spin: Math.random() * 4 };
     if (kind === EntityKind.BARRIER) this.barrier(group);
     if (kind === EntityKind.BEAM) this.beam(group);
     if (kind === EntityKind.WALL) this.wall(group);
-    if (kind === EntityKind.SHARD) this.dataShard(group);
+    if (kind === EntityKind.SHARD) this.dataShard(group, height);
     return group;
   }
 
@@ -486,8 +499,8 @@ export class EntityFactory {
     label(group, 'ACCESS\nDENIED', [0, 1.6, 0.39], [1.65, 0.9]);
   }
 
-  dataShard(group) {
-    group.position.y = 1.15;
+  dataShard(group, height) {
+    group.position.y = height;
     const crystal = new THREE.Mesh(this.shardGeometry, this.shard);
     crystal.scale.y = 1.35;
     group.add(crystal);
