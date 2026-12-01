@@ -207,7 +207,9 @@ func _update_menu_camera(delta: float) -> void:
 
 func _update_camera(delta: float) -> void:
 	var sliding: bool = player.slide_time > 0.0
-	var target_x := player.position.x * 0.17 + (2.8 if sliding else 0.0)
+	var viewport_size := get_viewport().get_visible_rect().size
+	var slide_offset := 1.2 if viewport_size.x / maxf(viewport_size.y, 1.0) < 0.8 else 2.8
+	var target_x := player.position.x + slide_offset if sliding else player.position.x * 0.17
 	var target_y := 5.1 + player.position.y * 0.14 - (0.4 if sliding else 0.0)
 	camera.position.x = lerpf(camera.position.x, target_x, 1.0 - exp(-delta * (9.0 if sliding else 4.0)))
 	camera.position.y = lerpf(camera.position.y, target_y, 1.0 - exp(-delta * (9.0 if sliding else 5.0)))
@@ -219,7 +221,8 @@ func _update_camera(delta: float) -> void:
 	else:
 		camera.h_offset = lerpf(camera.h_offset, 0.0, 1.0 - exp(-delta * 12.0))
 		camera.v_offset = lerpf(camera.v_offset, 0.0, 1.0 - exp(-delta * 12.0))
-	camera.look_at(Vector3(player.position.x * 0.08, 1.25 + player.position.y * 0.1, -7.0), Vector3.UP)
+	var look_at_x: float = player.position.x if sliding else player.position.x * 0.08
+	camera.look_at(Vector3(look_at_x, 1.25 + player.position.y * 0.1, -7.0), Vector3.UP)
 
 func _spawn_entity(kind: EntityScript.Kind, lane: int, z: float) -> Node3D:
 	var entity := EntityScript.new()
@@ -498,9 +501,10 @@ func _run_smoke_test() -> void:
 	assert(state == State.RUNNING)
 	# An overhead beam must be survivable while sliding.
 	_clear_entities()
-	player.position = Vector3(0, 0, PLAYER_Z)
+	player.lane = 0
+	player.position = Vector3(-2.8, 0, PLAYER_Z)
 	player.slide()
-	_spawn_entity(EntityScript.Kind.BEAM, 1, PLAYER_Z)
+	_spawn_entity(EntityScript.Kind.BEAM, 0, PLAYER_Z)
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	assert(state == State.RUNNING)
@@ -511,8 +515,14 @@ func _run_smoke_test() -> void:
 	assert(player.head_pivot.rotation.x < -1.2) # Head tucked forward.
 	assert(player.right_knee.rotation.x < player.left_knee.rotation.x - 1.0)
 	assert(player.right_leg.rotation.x > 0.7) # Raised thigh makes the knee visible.
+	var head_screen := camera.unproject_position(player.head.global_position)
+	var viewport_size := get_viewport().get_visible_rect().size
+	assert(head_screen.x > 0.0 and head_screen.x < viewport_size.x)
+	assert(head_screen.y > 0.0 and head_screen.y < viewport_size.y)
 	# A same-lane shard must be collected exactly once.
 	_clear_entities()
+	player.lane = 1
+	player.position = Vector3(0, 0, PLAYER_Z)
 	var old_shards := shards
 	_spawn_entity(EntityScript.Kind.SHARD, 1, PLAYER_Z)
 	await get_tree().physics_frame
