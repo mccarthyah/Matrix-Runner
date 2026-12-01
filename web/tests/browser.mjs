@@ -344,16 +344,20 @@ try {
     game.jump();
   }, { platformHeight: PLATFORM_HEIGHT, platformLength: PLATFORM_LENGTH, gravity: GRAVITY, velocity: JUMP_VELOCITY });
   await page.waitForFunction((height) => {
-    const snap = window.__MATRIX_RUNNER__.getSnapshot();
-    return snap.state === 'running' && snap.player.grounded && Math.abs(snap.player.y - height) < 0.001
+    const game = window.__MATRIX_RUNNER__;
+    const snap = game.getSnapshot();
+    const landed = snap.state === 'running' && snap.player.grounded && Math.abs(snap.player.y - height) < 0.001
       && Math.abs(snap.player.groundHeight - height) < 0.001;
+    // Do not let a slow CI screenshot/CDP round trip run the fixture off the
+    // short platform before takeoff. Landing and the real jump share this task.
+    if (landed) game.jump();
+    return landed && !game.getSnapshot().player.grounded;
   }, { timeout: 10_000 }, PLATFORM_HEIGHT);
-  await page.screenshot({ path: `${output}platform-landing.png` });
-  await page.evaluate(() => window.__MATRIX_RUNNER__.jump());
   await page.waitForFunction((height) => {
     const player = window.__MATRIX_RUNNER__.getSnapshot().player;
     return !player.grounded && player.y > height + 0.15 && player.verticalVelocity > 0;
   }, { timeout: 5000 }, PLATFORM_HEIGHT);
+  await page.screenshot({ path: `${output}platform-landing.png` });
 
   // Approaching a platform below its top is a normal instability contact.
   await page.evaluate(({ platformLength, platformHeight }) => {
