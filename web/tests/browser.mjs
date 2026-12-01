@@ -44,6 +44,8 @@ const browser = await puppeteer.launch({
 });
 
 const page = await browser.newPage();
+// Software WebGL on CI can advance capped game-time much more slowly than wall time.
+page.setDefaultTimeout(90_000);
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
 page.on('console', (message) => {
@@ -55,17 +57,24 @@ async function snapshot() {
 }
 
 async function waitForState(state) {
-  await page.waitForFunction((expected) => window.__MATRIX_RUNNER__?.getSnapshot().state === expected, { timeout: 30_000 }, state);
+  await page.waitForFunction((expected) => window.__MATRIX_RUNNER__?.getSnapshot().state === expected, { timeout: 90_000 }, state);
 }
 
 try {
   await page.goto(baseURL, { waitUntil: 'networkidle0', timeout: 60_000 });
   await page.waitForFunction(() => Boolean(window.__MATRIX_RUNNER__), { timeout: 60_000 });
   await waitForState('menu');
+  console.log('BROWSER_STAGE: menu-and-character');
   const visual = (await snapshot()).visual;
-  assert.equal(visual.runnerHead, 'SphereGeometry', 'runner has a volumetric spherical head');
+  assert.equal(visual.runnerHead, 'SphereGeometry', 'runner retains the volumetric helmet shell');
   assert.ok(Math.abs(visual.runnerHeight - 2.75 * 0.75) < 0.0001, 'runner is exactly 25% shorter');
-  assert.equal(visual.headRadius, 0.35, 'head radius stays unchanged');
+  assert.equal(visual.headRadius, 0.35, 'helmet radius stays unchanged');
+  assert.equal(visual.character.torso, 'CylinderGeometry', 'runner has a shaped armor torso');
+  assert.ok(visual.character.armorPanels >= 18, 'runner has layered ceramic armor');
+  assert.equal(visual.character.visorVisible, true, 'wraparound visor is visible');
+  assert.equal(visual.character.powerSpineVisible, true, 'illuminated rear power spine is visible');
+  assert.equal(visual.character.armoredBoots, 2);
+  assert.equal(visual.character.gloves, 2);
   assert.ok(visual.rainStreams >= 160, 'dense multi-layer glyph rain is active');
   await page.screenshot({ path: `${output}menu.png` });
   assert.equal(await page.$eval('#menu-screen', (node) => node.classList.contains('is-hidden')), false);
@@ -98,6 +107,7 @@ try {
   await page.screenshot({ path: `${output}slide.png` });
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideTime === 0);
   await page.screenshot({ path: `${output}gameplay.png` });
+  console.log('BROWSER_STAGE: controls-and-first-slide');
 
   // Left -> centre retains the accepted pose; right -> centre retains its mirror.
   await page.evaluate(() => {
@@ -157,6 +167,7 @@ try {
   const centreAfterRight = (await snapshot()).player;
   assert.equal(centreAfterRight.slideDirection, 1, 'right -> centre remembers right');
   assert.ok(centreAfterRight.bodyYaw > 0.95 && centreAfterRight.leftKnee < centreAfterRight.rightKnee - 1);
+  console.log('BROWSER_STAGE: mirrored-slides');
 
   // The procedural spawn path preserves generated heights on actual entities.
   const generatedBarrierRow = await page.evaluate(() => {
@@ -240,6 +251,7 @@ try {
     game.spawn('shard', 1, 4);
   });
   await page.waitForFunction((old) => window.__MATRIX_RUNNER__.getSnapshot().shards === old + 1, { timeout: 10_000 }, oldShards);
+  console.log('BROWSER_STAGE: ballistic-arc-and-shards');
 
   // The actual director alternates power-ups on its scheduled rows.
   const directedPowerups = await page.evaluate(() => {
@@ -361,6 +373,7 @@ try {
   assert.equal((await snapshot()).magnetTime, 0, 'restart clears Magnet');
   assert.equal((await snapshot()).boostTime, 0, 'restart clears Boost');
   assert.equal((await snapshot()).smashedObstacles, 0);
+  console.log('BROWSER_STAGE: power-ups');
 
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
@@ -438,6 +451,7 @@ try {
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().state === 'running'
     && window.__MATRIX_RUNNER__.getSnapshot().stumbleTime > 9.8);
 
+  console.log('BROWSER_STAGE: instability-and-recovery');
   // Small-screen layout and touch controls.
   await page.evaluate(() => window.__MATRIX_RUNNER__.menu());
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
@@ -536,7 +550,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/menu/input/jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/cybernetic-character/menu/input/jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } finally {
   await browser.close();

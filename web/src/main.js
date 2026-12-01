@@ -576,6 +576,14 @@ function installTestHooks() {
         visual: {
           rainStreams: world.streams.length, runnerHead: player.head.geometry.type,
           runnerHeight: player.height, headRadius: player.headRadius,
+          character: {
+            torso: player.torso.geometry.type,
+            armorPanels: player.armorPanels.length,
+            visorVisible: player.visor.visible,
+            powerSpineVisible: player.backpack.visible,
+            armoredBoots: Number(Boolean(player.leftLeg.userData.boot)) + Number(Boolean(player.rightLeg.userData.boot)),
+            gloves: Number(Boolean(player.leftArm.userData.glove)) + Number(Boolean(player.rightArm.userData.glove)),
+          },
           recoveryGlyphs: {
             visible: recoveryGlyphs.group.visible,
             count: recoveryGlyphs.visibleCount(),

@@ -244,35 +244,66 @@ export class Runner {
     this.invulnerable = false;
     this.height = RUNNER_HEIGHT;
     this.headRadius = HEAD_RADIUS;
-    // Warm, light materials make the analog runner distinct from the green world.
-    this.bodyMat = material(0xffead2, 0x6b2812, 0.3, 0.48);
-    this.bodyMat.metalness = 0.06;
-    this.accentMat = material(0xff5b28, 0xa82308, 0.7, 0.4);
-    this.accentMat.metalness = 0.12;
-    this.visorMat = material(0x160e13, 0x000000, 0, 0.24);
+    // Ivory ceramic armor, a graphite pressure suit, and orange power conduits.
+    this.bodyMat = material(0xe9eee8, 0x302d25, 0.18, 0.34);
+    this.bodyMat.metalness = 0.22;
+    this.suitMat = material(0x111b1c, 0x03110f, 0.18, 0.72);
+    this.suitMat.metalness = 0.16;
+    this.accentMat = material(0xff682e, 0xc9370d, 1.15, 0.3);
+    this.accentMat.metalness = 0.28;
+    this.visorMat = material(0x061416, 0x063b35, 0.62, 0.12);
+    this.visorMat.metalness = 0.85;
+    this.armorPanels = [];
     this.build();
   }
 
-  build() {
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.68 * BODY_SCALE, 5, 12), this.bodyMat);
-    torso.position.set(0, bodyY(1.57), 0);
-    this.visual.add(torso);
-    const backStripe = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.42 * BODY_SCALE, 4, 8), this.accentMat);
-    backStripe.position.set(0, bodyY(1.59), 0.127);
-    this.visual.add(backStripe);
-    sphere(this.visual, [0, bodyY(1.06), 0], [0.18, 0.13, 0.14], this.accentMat);
-    sphere(this.visual, [0, bodyY(2.06), 0], 0.09, this.accentMat);
+  armor(mesh) {
+    this.armorPanels.push(mesh);
+    return mesh;
+  }
 
-    // The head keeps its original volume while the complete figure is 25% shorter.
+  armorCylinder(parent, position, topRadius, bottomRadius, height, mat, depthScale = 0.85) {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(topRadius, bottomRadius, height, 8), mat);
+    mesh.position.set(...position);
+    mesh.scale.z = depthScale;
+    parent.add(mesh);
+    return this.armor(mesh);
+  }
+
+  build() {
+    this.torso = this.armorCylinder(this.visual, [0, bodyY(1.56), 0], 0.29, 0.2, 0.68 * BODY_SCALE, this.bodyMat, 0.66);
+    this.torso.name = 'Layered ceramic torso';
+    // Separate floating plates keep the silhouette human rather than robotic.
+    this.armor(box(this.visual, [0, bodyY(1.6), -0.16], [0.39, 0.4 * BODY_SCALE, 0.065], this.bodyMat));
+    this.backpack = box(this.visual, [0, bodyY(1.57), 0.165], [0.3, 0.44 * BODY_SCALE, 0.105], this.suitMat);
+    this.backpack.name = 'Illuminated power spine';
+    this.armor(box(this.visual, [0, bodyY(1.57), 0.224], [0.18, 0.32 * BODY_SCALE, 0.025], this.visorMat));
+    for (const x of [-0.105, 0.105]) {
+      box(this.visual, [x, bodyY(1.57), 0.247], [0.026, 0.3 * BODY_SCALE, 0.018], this.accentMat);
+    }
+    box(this.visual, [0, bodyY(1.25), 0.02], [0.38, 0.055, 0.26], this.accentMat);
+    sphere(this.visual, [0, bodyY(1.06), 0], [0.23, 0.15, 0.17], this.suitMat);
+    this.armor(sphere(this.visual, [0, bodyY(1.08), 0.11], [0.19, 0.12, 0.08], this.bodyMat));
+    this.armorCylinder(this.visual, [0, bodyY(2.01), 0], 0.105, 0.115, 0.16, this.suitMat, 1);
+
+    // The original head volume is retained as a closed, human-sized helmet.
     this.headPivot = new THREE.Group();
     this.headPivot.position.set(0, bodyY(2.06), 0);
     this.visual.add(this.headPivot);
     this.head = sphere(this.headPivot, [0, HEAD_OFFSET, 0], HEAD_RADIUS, this.bodyMat);
-    this.head.name = 'Round stickman head';
-    for (const x of [-0.115, 0.115]) {
-      sphere(this.headPivot, [x, HEAD_OFFSET + 0.03, -0.323], [0.042, 0.052, 0.025], this.visorMat);
+    this.head.name = 'Cybernetic helmet';
+    this.visor = sphere(this.headPivot, [0, HEAD_OFFSET + 0.035, -0.294], [0.295, 0.14, 0.105], this.visorMat);
+    this.visor.name = 'Wraparound dark visor';
+    for (const x of [-0.326, 0.326]) {
+      sphere(this.headPivot, [x, HEAD_OFFSET + 0.01, 0], [0.045, 0.115, 0.13], this.suitMat);
+      sphere(this.headPivot, [x * 1.015, HEAD_OFFSET + 0.01, 0.015], [0.018, 0.055, 0.055], this.accentMat);
     }
-    sphere(this.headPivot, [0, HEAD_OFFSET, 0.342], [0.058, 0.058, 0.018], this.accentMat);
+    box(this.headPivot, [0, HEAD_OFFSET + 0.02, 0.327], [0.22, 0.15, 0.035], this.suitMat);
+    box(this.headPivot, [0, HEAD_OFFSET + 0.025, 0.35], [0.04, 0.09, 0.018], this.accentMat);
+    const helmetBand = new THREE.Mesh(new THREE.TorusGeometry(0.315, 0.018, 8, 32), this.suitMat);
+    helmetBand.rotation.x = Math.PI / 2;
+    helmetBand.position.set(0, HEAD_OFFSET - 0.13, 0);
+    this.headPivot.add(helmetBand);
 
     this.leftArm = this.limb([-0.32, bodyY(1.94), 0], false);
     this.rightArm = this.limb([0.32, bodyY(1.94), 0], false);
@@ -310,32 +341,49 @@ export class Runner {
     this.visual.add(pivot);
     const upperLength = (leg ? 0.43 : 0.35) * BODY_SCALE;
     const lowerLength = (leg ? 0.43 : 0.34) * BODY_SCALE;
-    const radius = leg ? 0.087 : 0.073;
+    const radius = leg ? 0.09 : 0.076;
     const upper = new THREE.Mesh(
-      new THREE.CapsuleGeometry(radius, upperLength - radius * 2, 4, 10), this.bodyMat,
+      new THREE.CapsuleGeometry(radius, upperLength - radius * 2, 5, 12), this.suitMat,
     );
     upper.position.y = -upperLength * 0.5;
     pivot.add(upper);
-    sphere(pivot, [0, 0, 0], radius * 1.32, this.accentMat);
+    this.armorCylinder(pivot, [0, -upperLength * 0.43, 0], radius * 1.34, radius * 1.08,
+      upperLength * 0.64, this.bodyMat, 0.88);
+    box(pivot, [0, -upperLength * 0.43, radius * 0.93], [radius * 0.42, upperLength * 0.38, 0.025], this.accentMat);
+    sphere(pivot, [0, 0, 0], radius * 1.4, this.suitMat);
+    this.armor(sphere(pivot, [0, -0.025, 0], leg ? [radius * 1.3, radius * 0.95, radius * 1.15]
+      : [radius * 1.72, radius * 1.12, radius * 1.45], this.bodyMat));
 
     const lowerPivot = new THREE.Group();
     lowerPivot.position.y = -upperLength;
     lowerPivot.rotation.x = leg ? -0.08 : -0.3;
     pivot.add(lowerPivot);
-    sphere(lowerPivot, [0, 0, 0], radius * 1.15, this.accentMat);
+    sphere(lowerPivot, [0, 0, 0], radius * 1.18, this.suitMat);
+    this.armor(sphere(lowerPivot, [0, -0.018, -radius * 0.72],
+      [radius * 1.18, radius * 0.88, radius * 0.62], this.bodyMat));
     const lower = new THREE.Mesh(
-      new THREE.CapsuleGeometry(radius * 0.88, lowerLength - radius * 1.76, 4, 10), this.bodyMat,
+      new THREE.CapsuleGeometry(radius * 0.9, lowerLength - radius * 1.8, 5, 12), this.suitMat,
     );
     lower.position.y = -lowerLength * 0.5;
     lowerPivot.add(lower);
+    this.armorCylinder(lowerPivot, [0, -lowerLength * 0.5, 0], radius * 1.13, radius * 0.88,
+      lowerLength * 0.68, this.bodyMat, 0.86);
+    box(lowerPivot, [0, -lowerLength * 0.48, radius * 0.83], [radius * 0.36, lowerLength * 0.38, 0.022], this.accentMat);
 
     if (leg) {
-      const foot = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.15, 4, 10), this.accentMat);
+      const foot = new THREE.Mesh(new THREE.CapsuleGeometry(0.105, 0.18, 5, 12), this.suitMat);
       foot.rotation.x = Math.PI / 2;
       foot.position.set(0, -lowerLength - 0.025, -0.1);
+      foot.name = 'Armored running boot';
       lowerPivot.add(foot);
+      box(lowerPivot, [0, -lowerLength - 0.09, -0.11], [0.19, 0.035, 0.32], this.accentMat);
+      this.armor(box(lowerPivot, [0, -lowerLength + 0.005, 0.025], [0.17, 0.12, 0.16], this.bodyMat));
+      pivot.userData.boot = foot;
     } else {
-      sphere(lowerPivot, [0, -lowerLength, 0], 0.088, this.accentMat);
+      const glove = sphere(lowerPivot, [0, -lowerLength - 0.012, 0], [0.095, 0.115, 0.088], this.suitMat);
+      glove.name = 'Graphite glove';
+      this.armorCylinder(lowerPivot, [0, -lowerLength + 0.045, 0], 0.094, 0.086, 0.065, this.accentMat, 1);
+      pivot.userData.glove = glove;
     }
     pivot.userData.lowerPivot = lowerPivot;
     return pivot;
@@ -442,8 +490,9 @@ export class Runner {
     this.headPivot.rotation.x = THREE.MathUtils.lerp(this.headPivot.rotation.x, sliding ? -1.4 : 0, poseBlend);
     const targetTilt = sliding ? 1.0 : this.enabled ? 0.1 : 0;
     this.visual.rotation.x = THREE.MathUtils.lerp(this.visual.rotation.x, targetTilt, poseBlend);
-    this.visual.rotation.y = THREE.MathUtils.lerp(this.visual.rotation.y, sliding ? this.slideDirection : 0, poseBlend);
-    const targetY = sliding ? 0.16 : this.enabled ? 0 : Math.sin(time * 1.2) * 0.025;
+    const targetYaw = sliding ? this.slideDirection : running ? Math.sin(this.runTime) * 0.035 : 0;
+    this.visual.rotation.y = THREE.MathUtils.lerp(this.visual.rotation.y, targetYaw, poseBlend);
+    const targetY = sliding ? 0.16 : running ? Math.abs(Math.sin(this.runTime)) * 0.035 : this.enabled ? 0 : Math.sin(time * 1.2) * 0.025;
     this.visual.position.y = THREE.MathUtils.lerp(this.visual.position.y, targetY, 1 - Math.exp(-delta * 15));
     this.visual.rotation.z = THREE.MathUtils.lerp(this.visual.rotation.z, (LANES[this.lane] - this.group.position.x) * -0.07, 1 - Math.exp(-delta * 10));
     this.shadow.position.y = -this.group.position.y + 0.035;
