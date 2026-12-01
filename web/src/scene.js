@@ -3,7 +3,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { EntityKind, LANES, SPAWN_Z } from './gameLogic.js';
+import { EntityKind, GRAVITY, JUMP_VELOCITY, LANES, SPAWN_Z } from './gameLogic.js';
 
 const GREEN = 0x42ff91;
 const PALE = 0xc6ffdd;
@@ -350,7 +350,7 @@ export class Runner {
 
   jump() {
     if (!this.enabled || this.group.position.y > 0.02) return false;
-    this.verticalVelocity = 11.5;
+    this.verticalVelocity = JUMP_VELOCITY;
     this.slideTime = 0;
     return true;
   }
@@ -371,7 +371,7 @@ export class Runner {
     const smoothing = 1 - Math.exp(-delta * 15);
     this.group.position.x = THREE.MathUtils.lerp(this.group.position.x, LANES[this.lane], smoothing);
     if (this.enabled && (this.group.position.y > 0 || this.verticalVelocity > 0)) {
-      this.verticalVelocity -= 30 * delta;
+      this.verticalVelocity -= GRAVITY * delta;
       this.group.position.y += this.verticalVelocity * delta;
       if (this.group.position.y <= 0) {
         this.group.position.y = 0;
@@ -451,6 +451,76 @@ function label(parent, text, position, size, color) {
   mesh.position.set(...position);
   parent.add(mesh);
   return mesh;
+}
+
+const recoveryTextureCache = new Map();
+function recoveryGlyphTexture(glyph) {
+  if (recoveryTextureCache.has(glyph)) return recoveryTextureCache.get(glyph);
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const context = canvas.getContext('2d');
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.font = '72px DotGothic, monospace';
+  context.fillStyle = '#74ffad';
+  context.shadowColor = '#35ff8b';
+  context.shadowBlur = 8;
+  context.fillText(glyph, 64, 66);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  recoveryTextureCache.set(glyph, texture);
+  return texture;
+}
+
+export class RecoveryGlyphs {
+  constructor(parent) {
+    this.group = new THREE.Group();
+    this.group.visible = false;
+    parent.add(this.group);
+    this.glyphs = [];
+    this.time = 0;
+    const characters = ['0', '1', 'ア', 'イ', 'カ', 'キ', 'Σ', 'Ψ', 'Ω', 'シ'];
+    characters.forEach((character, index) => {
+      const material = new THREE.SpriteMaterial({
+        map: recoveryGlyphTexture(character), transparent: true, opacity: 0,
+        depthWrite: false, depthTest: false, fog: false, blending: THREE.AdditiveBlending,
+      });
+      const sprite = new THREE.Sprite(material);
+      sprite.scale.set(0.3, 0.3, 1);
+      sprite.renderOrder = 6;
+      this.group.add(sprite);
+      this.glyphs.push({ sprite, phase: index / characters.length, angle: index * 2.4 });
+    });
+  }
+
+  reset() {
+    this.time = 0;
+    this.group.visible = false;
+  }
+
+  update(delta, active, reducedMotion) {
+    if (!active) {
+      this.reset();
+      return;
+    }
+    this.group.visible = true;
+    this.time += delta;
+    for (const glyph of this.glyphs) {
+      const phase = reducedMotion ? glyph.phase : (this.time * 0.5 + glyph.phase) % 1;
+      const angle = glyph.angle + (reducedMotion ? 0 : this.time * 0.35);
+      glyph.sprite.position.set(
+        Math.sin(angle) * 0.48,
+        0.55 + phase * 2.9,
+        0.2 + Math.cos(angle) * 0.3,
+      );
+      glyph.sprite.material.opacity = reducedMotion ? 0.55 : Math.sin(phase * Math.PI) * 0.72;
+    }
+  }
+
+  visibleCount() {
+    return this.glyphs.filter((glyph) => glyph.sprite.material.opacity > 0.05).length;
+  }
 }
 
 export class EntityFactory {

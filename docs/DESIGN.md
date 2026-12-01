@@ -26,13 +26,13 @@ The opening is authored to teach the visual language without a separate tutorial
 | Firewall | Full-height grid marked `ACCESS DENIED` | Change lane |
 | Data shard | Floating pale prism and rotating ring | Collect for 100 points |
 
-Pattern types include single hazards, mixed hazards, twin firewalls with one opening, all-lane jump rows, all-lane slide rows, and collectible-only breathers. Every low barrier carries a five-shard arc (`1.15 → 2.35 → 3.15 → 2.35 → 1.15` units high) centred over the obstacle, so the reward follows the jump rather than crossing solid geometry. Full firewalls never contain shard trails; ground-level trails may remain beneath slidable trace beams. Placement tests use conservative shard and obstacle bounds to preserve these clearances. Spacing contracts gradually as speed increases.
+Pattern types include single hazards, mixed hazards, twin firewalls with one opening, all-lane jump rows, all-lane slide rows, and collectible-only breathers. Every low barrier carries a five-shard arc (`2.70 → 3.15 → 3.30 → 3.15 → 2.70` units high, rounded) sampled from the actual ballistic equation `11.5t − 15t²` around the jump apex. The spatial samples use a 24 m/s reference speed; collection tests verify the complete arc remains collectible in one jump from 18 through 34 m/s, including a live maximum-speed browser jump. Full firewalls never contain shard trails; ground-level trails may remain beneath slidable trace beams. Placement tests use conservative shard and obstacle bounds to preserve these clearances. Spacing contracts gradually as speed increases.
 
-## Stumble and signal stability
+## Connection instability and recovery
 
-The first obstacle collision while stable causes a **stumble**, not an immediate loss. The screen flashes, an impact shake settles into a subtle tremor, and the HUD displays an amber 10-second recovery countdown alongside a `NEXT HIT LOST` warning. Movement, scoring, and speed continue normally. A different obstacle hit during that window terminates the run; each individual obstacle can resolve only once, so overlapping frames cannot cause an unfair double hit.
+The first obstacle collision while stable causes a **CONNECTION UNSTABLE** state, not an immediate loss. The screen flashes, an impact shake settles into a subtle tremor, and the HUD displays an amber 10-second recovery countdown alongside a `NEXT HIT LOST` warning. A restrained amber pulse continues throughout recovery, and ten small katakana/binary glyphs rise and fade around the runner as a persistent world-space indicator. Movement, scoring, and speed continue normally. A different obstacle hit during that window terminates the run; each individual obstacle can resolve only once, so overlapping frames cannot cause an unfair double hit.
 
-After exactly 10 seconds of active gameplay, the tremor stops, the stable signal treatment returns, and the one-stumble allowance recharges. Pausing freezes recovery; restarting or returning to the menu clears it. Reduced-motion mode keeps the flash, warning, and countdown but disables camera shake.
+After exactly 10 seconds of active gameplay, the tremor and pulse stop, the glyphs disappear, the stable signal treatment returns, and the allowance recharges. Pausing freezes recovery and the glyph stream; restarting or returning to the menu clears them. Reduced-motion mode keeps a steady low-intensity warning and static glyphs but disables camera shake and glyph movement.
 
 ## Scoring and difficulty
 

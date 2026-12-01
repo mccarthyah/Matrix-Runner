@@ -14,8 +14,9 @@ const BASE_SPEED := 18.0
 const MAX_SPEED := 34.0
 const STUMBLE_DURATION := 10.0
 const SHARD_HEIGHT := 1.15
-const BARRIER_ARC_OFFSETS := [4.4, 2.2, 0.0, -2.2, -4.4]
-const BARRIER_ARC_HEIGHTS := [SHARD_HEIGHT, 2.35, 3.15, 2.35, SHARD_HEIGHT]
+const PLAYER_COLLECTION_HEIGHT := 1.1
+const BARRIER_ARC_TIME_OFFSETS := [0.2, 0.1, 0.0, -0.1, -0.2]
+const BARRIER_ARC_REFERENCE_SPEED := 24.0
 
 enum State { MENU, RUNNING, PAUSED, GAME_OVER }
 
@@ -187,7 +188,7 @@ func _handle_obstacle_hit() -> void:
 	shake_time = 0.0 if reduced_motion else 0.65
 	hud.impact()
 	audio.play("hit")
-	hud.show_toast("STUMBLE // NEXT HIT LOST", 2.4)
+	hud.show_toast("CONNECTION UNSTABLE // NEXT HIT LOST", 2.4)
 	hud.update_stats(score, int(distance), shards, speed, stumble_time)
 
 func _physics_process(delta: float) -> void:
@@ -208,6 +209,7 @@ func _physics_process(delta: float) -> void:
 			player.tick(delta, speed)
 			_update_camera(delta)
 			_update_entities(travel, delta)
+			player.update_recovery_glyphs(delta, stumble_time > 0.0, reduced_motion)
 			if distance >= next_row_at:
 				_spawn_pattern()
 				var spacing := lerpf(24.0, 17.0, inverse_lerp(BASE_SPEED, MAX_SPEED, speed))
@@ -264,9 +266,12 @@ func _spawn_shard_line(lane: int, z: float, count: int = 4) -> void:
 
 func _spawn_barrier(lane: int, z: float = SPAWN_Z) -> void:
 	_spawn_entity(EntityScript.Kind.BARRIER, lane, z)
-	# Approach from +Z: rise over the solid, then descend beyond it.
-	for i in BARRIER_ARC_OFFSETS.size():
-		_spawn_entity(EntityScript.Kind.SHARD, lane, z + float(BARRIER_ARC_OFFSETS[i]), float(BARRIER_ARC_HEIGHTS[i]))
+	# Sample the runner's real ballistic path around the jump apex.
+	for offset in BARRIER_ARC_TIME_OFFSETS:
+		var time_offset := float(offset)
+		var sample_time: float = PlayerScript.JUMP_APEX_TIME - time_offset
+		var height: float = PLAYER_COLLECTION_HEIGHT + PlayerScript.jump_height_at(sample_time)
+		_spawn_entity(EntityScript.Kind.SHARD, lane, z + time_offset * BARRIER_ARC_REFERENCE_SPEED, height)
 
 func _spawn_pattern(pattern_override: int = -1) -> void:
 	var pattern := pattern_override if pattern_override >= 0 else rng.randi_range(0, 8)
@@ -508,14 +513,26 @@ func _assert_shard_placement() -> void:
 			if absf(shard.position.z - solid.position.z) <= solid_half_depth + 0.43:
 				assert(shard.position.y - 0.75 >= solid_top or shard.position.y + 0.75 <= 0.0, "Shard intersects a non-slidable solid")
 		if solid.kind == EntityScript.Kind.BARRIER:
-			for i in BARRIER_ARC_OFFSETS.size():
-				var expected_z: float = solid.position.z + float(BARRIER_ARC_OFFSETS[i])
+			for offset in BARRIER_ARC_TIME_OFFSETS:
+				var time_offset := float(offset)
+				var expected_z: float = solid.position.z + time_offset * BARRIER_ARC_REFERENCE_SPEED
+				var expected_height: float = PLAYER_COLLECTION_HEIGHT + PlayerScript.jump_height_at(PlayerScript.JUMP_APEX_TIME - time_offset)
 				var matches := 0
 				for shard in entities:
 					if is_instance_valid(shard) and shard.kind == EntityScript.Kind.SHARD and shard.lane == solid.lane and absf(shard.position.z - expected_z) < 0.001:
 						matches += 1
-						assert(is_equal_approx(shard.position.y, float(BARRIER_ARC_HEIGHTS[i])), "Barrier arc shard has the wrong height")
+						assert(is_equal_approx(shard.position.y, expected_height), "Barrier arc shard does not match the ballistic jump")
 				assert(matches == 1, "Barrier must have exactly one shard at each arc point")
+
+func _assert_barrier_arc_collectible() -> void:
+	for run_speed in [BASE_SPEED, BARRIER_ARC_REFERENCE_SPEED, MAX_SPEED]:
+		for offset in BARRIER_ARC_TIME_OFFSETS:
+			var time_offset := float(offset)
+			var seconds_from_apex: float = absf(time_offset * BARRIER_ARC_REFERENCE_SPEED / float(run_speed))
+			var player_center: float = PLAYER_COLLECTION_HEIGHT + PlayerScript.jump_height_at(PlayerScript.JUMP_APEX_TIME - seconds_from_apex)
+			var shard_height: float = PLAYER_COLLECTION_HEIGHT + PlayerScript.jump_height_at(PlayerScript.JUMP_APEX_TIME - time_offset)
+			assert(absf(player_center - shard_height) < 0.55, "Five-shard arc must be collectible in one jump at every speed")
+	assert(PlayerScript.jump_height_at(PlayerScript.JUMP_APEX_TIME) > 0.82)
 
 func _run_smoke_test() -> void:
 	# Exercises actual game state without requiring a window or input device.
@@ -528,6 +545,7 @@ func _run_smoke_test() -> void:
 	assert(is_equal_approx(player.HEAD_RADIUS, 0.35))
 	assert(world.glyph_streams.size() == 192)
 	_assert_shard_placement() # Authored opening, including its centre barrier arc.
+	_assert_barrier_arc_collectible()
 	_move_lane(-1)
 	assert(player.lane == 0)
 	_move_lane(1)
@@ -648,11 +666,11 @@ func _run_smoke_test() -> void:
 	player.position = Vector3(0, 2.05, PLAYER_Z)
 	player.vertical_velocity = 0.0
 	old_shards = shards
-	_spawn_entity(EntityScript.Kind.SHARD, 1, PLAYER_Z, 3.15)
+	_spawn_entity(EntityScript.Kind.SHARD, 1, PLAYER_Z, PLAYER_COLLECTION_HEIGHT + PlayerScript.jump_height_at(PlayerScript.JUMP_APEX_TIME))
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	assert(shards == old_shards + 1)
-	# The first firewall hit stumbles once; overlapping frames cannot retrigger it.
+	# The first firewall hit destabilizes the connection; overlapping frames cannot retrigger it.
 	_clear_entities()
 	player.position = Vector3(0, 0, PLAYER_Z)
 	player.vertical_velocity = 0.0
@@ -662,8 +680,9 @@ func _run_smoke_test() -> void:
 	await get_tree().physics_frame
 	assert(state == State.RUNNING)
 	assert(stumble_time > 9.0)
-	assert("STUMBLE" in hud.status_label.text)
+	assert("CONNECTION UNSTABLE" in hud.status_label.text)
 	assert(hud.flash.color.a > 0.0)
+	assert(player.visible_recovery_glyph_count() >= 6)
 	if not reduced_motion:
 		assert(shake_time > 0.0)
 	for i in 4:
@@ -684,13 +703,17 @@ func _run_smoke_test() -> void:
 	start_run()
 	assert(score == 0 and shards == 0 and state == State.RUNNING)
 	assert(stumble_time == 0.0)
-	# After recovery, a new hit grants a fresh stumble rather than ending the run.
+	# After recovery, a new hit grants a fresh instability window rather than ending the run.
 	_clear_entities()
 	player.position = Vector3(0, 0, PLAYER_Z)
 	_spawn_entity(EntityScript.Kind.WALL, 1, PLAYER_Z)
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	assert(state == State.RUNNING and stumble_time > 9.0)
+	for i in 50:
+		await get_tree().physics_frame
+	assert(player.visible_recovery_glyph_count() >= 6)
+	assert(hud.flash.color.a >= 0.02) # Recovery pulse outlasts the impact flash.
 	stumble_time = 0.08
 	for i in 8:
 		await get_tree().physics_frame
@@ -699,6 +722,9 @@ func _run_smoke_test() -> void:
 	for i in 50:
 		await get_tree().physics_frame
 	assert(shake_time == 0.0)
+	assert(player.visible_recovery_glyph_count() == 0)
+	assert(hud.instability_remaining == 0.0)
+	assert(hud.flash.color.a < 0.02)
 	assert(absf(camera.h_offset) < 0.01 and absf(camera.v_offset) < 0.01)
 	_clear_entities()
 	player.position = Vector3(0, 0, PLAYER_Z)
@@ -712,5 +738,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: start/input/jump/mirrored-slide-direction/generation/pause/barrier-arc/beam/shard/stumble/second-hit/recovery/restart")
+	print("SMOKE_TEST_PASS: start/input/jump/mirrored-slide-direction/generation/pause/ballistic-arc/beam/shard/connection-instability/pulse/glyphs/second-hit/recovery/restart")
 	get_tree().quit(0)

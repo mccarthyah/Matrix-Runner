@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BASE_SPEED, MAX_SPEED, BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS,
+  BARRIER_ARC_REFERENCE_SPEED, JUMP_APEX_TIME, PLAYER_COLLECTION_HEIGHT,
   STUMBLE_DURATION, EntityKind, clampLane, collidesWith, createPattern,
+  jumpHeightAt,
   resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
   shardsClearSolids, speedForDistance,
 } from '../src/gameLogic.js';
@@ -33,7 +35,7 @@ test('each hazard enforces its distinct response', () => {
   assert.equal(collidesWith(EntityKind.WALL, { y: 10, slideTime: 1 }), true);
 });
 
-test('one stumble is allowed, a second hit within ten seconds loses, and recovery recharges it', () => {
+test('one unstable-connection window is allowed, a second hit loses, and recovery recharges it', () => {
   assert.equal(STUMBLE_DURATION, 10);
   assert.deepEqual(resolveObstacleHit(0), { gameOver: false, stumbleTime: 10 });
   assert.deepEqual(resolveObstacleHit(9.99), { gameOver: true, stumbleTime: 0 });
@@ -67,6 +69,19 @@ test('every barrier has a five-shard jump arc and all shards clear non-slidable 
       }
     }
   }
+});
+
+test('all five arc shards follow the ballistic jump and are collectible together at every speed', () => {
+  assert.deepEqual(BARRIER_ARC_HEIGHTS.map((height) => Number(height.toFixed(2))), [2.70, 3.15, 3.30, 3.15, 2.70]);
+  for (const speed of [BASE_SPEED, BARRIER_ARC_REFERENCE_SPEED, MAX_SPEED]) {
+    for (let i = 0; i < BARRIER_ARC_OFFSETS.length; i += 1) {
+      const secondsFromApex = Math.abs(BARRIER_ARC_OFFSETS[i] / speed);
+      const playerCenter = PLAYER_COLLECTION_HEIGHT + jumpHeightAt(JUMP_APEX_TIME - secondsFromApex);
+      const collectionError = Math.abs(playerCenter - BARRIER_ARC_HEIGHTS[i]);
+      assert.ok(collectionError < 0.55, `arc shard ${i} misses the jump at ${speed} m/s by ${collectionError}`);
+    }
+  }
+  assert.ok(jumpHeightAt(JUMP_APEX_TIME) > 0.82, 'the same apex clears the barrier');
 });
 
 test('solid clearance includes shard geometry and permits only the high point above a barrier', () => {
