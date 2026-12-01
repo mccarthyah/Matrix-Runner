@@ -1,0 +1,41 @@
+extends SceneTree
+## Headless UI regression test. Run with --script res://tests/ui_layout_test.gd.
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _run() -> void:
+	var scene = load("res://scenes/main.tscn").instantiate()
+	scene.test_mode = true
+	root.add_child(scene)
+	await process_frame
+	await process_frame
+	_assert_rect(scene.hud.distance_label.get_global_rect(), root.get_visible_rect(), "distance HUD")
+	scene.hud.show_pause()
+	await process_frame
+	var pause_box := _dialog_panel(scene.hud.pause_screen)
+	_assert_rect(pause_box.get_global_rect(), root.get_visible_rect(), "pause dialog")
+	scene.hud.show_results(1200, 120, 0, 1200, false)
+	await process_frame
+	var results_box := _dialog_panel(scene.hud.game_over)
+	_assert_rect(results_box.get_global_rect(), root.get_visible_rect(), "results dialog")
+	for child in scene.hud.touch_controls.get_children():
+		if child is Button:
+			_assert_rect(child.get_global_rect(), root.get_visible_rect(), "touch control " + child.text)
+	scene.queue_free()
+	await process_frame
+	await process_frame
+	print("UI_LAYOUT_TEST_PASS: HUD/pause/results/touch controls are inside viewport")
+	quit(0)
+
+func _dialog_panel(screen: Control) -> Panel:
+	for child in screen.get_children():
+		if child is Panel and child.size.x < 700:
+			return child
+	return null
+
+func _assert_rect(rect: Rect2, viewport: Rect2, label: String) -> void:
+	assert(rect.position.x >= viewport.position.x, label + " crosses left edge")
+	assert(rect.position.y >= viewport.position.y, label + " crosses top edge")
+	assert(rect.end.x <= viewport.end.x + 1.0, label + " crosses right edge")
+	assert(rect.end.y <= viewport.end.y + 1.0, label + " crosses bottom edge")

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#020a07" />
+    <meta name="description" content="Outrun the system in MATRIX // RUNNER, a neon 3D endless runner. Dodge firewalls, follow the signal, and stay in the stream." />
+    <link rel="icon" type="image/svg+xml" href="../assets/icon.svg" />
+    <title>MATRIX // RUNNER</title>
+  </head>
+  <body>
+    <main id="app" aria-label="Matrix Runner game">
+      <canvas id="game-canvas" aria-label="3D endless runner game world"></canvas>
+      <div class="world-shade" aria-hidden="true"></div>
+      <div class="scanlines" aria-hidden="true"></div>
+      <div id="impact-flash" aria-hidden="true"></div>
+
+      <section id="loading-screen" class="screen loading-screen" aria-live="polite">
+        <div class="loader-brand">M//R</div>
+        <div class="loader-line"><span></span></div>
+        <p>INITIALIZING SIMULATION</p>
+        <small>LOADING THE DATA STREAM...</small>
+      </section>
+
+      <section id="menu-screen" class="screen menu-screen is-hidden" aria-labelledby="game-title">
+        <div class="menu-panel">
+          <header class="menu-header">
+            <span class="brand">M//R</span>
+            <span class="build-label">WEB EDITION&nbsp; / &nbsp;NODE 01</span>
+          </header>
+          <div class="menu-content">
+            <p class="eyebrow">AN ENDLESS SIGNAL</p>
+            <h1 id="game-title"><span>MATRIX</span><strong>RUNNER</strong></h1>
+            <div class="title-rule"></div>
+            <p class="menu-copy">The system is everywhere.<br />Your only way out is forward.</p>
+            <button id="start-button" class="button button-primary button-wide" type="button">
+              <span>ENTER THE MATRIX</span><span aria-hidden="true">→</span>
+            </button>
+            <p class="best-line">PERSONAL BEST&nbsp;&nbsp; <output id="menu-best">000000</output></p>
+            <div class="menu-controls" aria-label="Controls">
+              <p><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd><span>SWITCH LANE</span></p>
+              <p><kbd>SPACE</kbd> / <kbd>↑</kbd><span>JUMP</span></p>
+              <p><kbd>S</kbd> / <kbd>↓</kbd><span>SLIDE</span></p>
+              <p><kbd>ESC</kbd><span>PAUSE</span></p>
+            </div>
+          </div>
+          <footer class="menu-settings">
+            <button id="sound-button" class="button button-small" type="button" aria-pressed="true">SOUND&nbsp; ON</button>
+            <button id="motion-button" class="button button-small" type="button" aria-pressed="false">MOTION&nbsp; FULL</button>
+          </footer>
+        </div>
+        <div class="live-tag"><span class="status-dot"></span> LIVE SIMULATION</div>
+        <div class="menu-annotation">
+          <p>SECTOR 07<br /><span>DATA STREAM / UNSTABLE</span></p>
+          <p>NO END. NO EXIT. JUST RUN.</p>
+        </div>
+        <a class="source-link" href="https://github.com/mccarthyah/Matrix-Runner" target="_blank" rel="noreferrer" aria-label="View source on GitHub">SOURCE&nbsp; ↗</a>
+      </section>
+
+      <section id="hud" class="hud is-hidden" aria-label="Game statistics">
+        <div class="hud-score">
+          <span class="hud-label">SCORE</span>
+          <output id="score">000000</output>
+          <div class="shard-count"><span aria-hidden="true">◇</span><output id="shards">00</output></div>
+        </div>
+        <div class="hud-distance">
+          <span class="hud-label">DISTANCE</span>
+          <output id="distance">0000 m</output>
+        </div>
+        <div class="hud-speed">
+          <span class="signal"><span class="status-dot"></span> SIGNAL STABLE</span>
+          <output id="speed">18.0 m/s</output>
+          <div class="speed-track"><span id="speed-fill"></span></div>
+        </div>
+        <button id="pause-button" class="icon-button" type="button" aria-label="Pause game">Ⅱ</button>
+        <div id="countdown" class="countdown" aria-live="polite"></div>
+        <p class="hud-footer">STAY IN THE STREAM&nbsp; // &nbsp;COLLECT DATA&nbsp; // &nbsp;AVOID FIREWALLS</p>
+      </section>
+
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+      <section id="pause-screen" class="screen modal-screen is-hidden" aria-labelledby="pause-title">
+        <div class="modal">
+          <p class="eyebrow">// SIMULATION SUSPENDED</p>
+          <h2 id="pause-title">PAUSED</h2>
+          <p class="modal-copy">Take a breath. The code can wait.</p>
+          <button id="resume-button" class="button button-primary button-wide" type="button"><span>RESUME RUN</span><span aria-hidden="true">→</span></button>
+          <div class="button-row">
+            <button id="pause-restart-button" class="button" type="button">RESTART</button>
+            <button id="pause-menu-button" class="button" type="button">MAIN MENU</button>
+          </div>
+          <p class="modal-hint">ESC TO RESUME</p>
+        </div>
+      </section>
+
+      <section id="gameover-screen" class="screen modal-screen is-hidden" aria-labelledby="gameover-title">
+        <div class="modal results-modal">
+          <div class="results-heading">
+            <div>
+              <p class="eyebrow">// CONNECTION TERMINATED</p>
+              <h2 id="gameover-title">SIGNAL LOST</h2>
+            </div>
+            <span id="new-best" class="new-best is-hidden">NEW PERSONAL BEST</span>
+          </div>
+          <span class="hud-label">FINAL SCORE</span>
+          <output id="final-score" class="final-score">000000</output>
+          <div class="results-stats">
+            <div><span class="hud-label">DISTANCE</span><output id="final-distance">0 m</output></div>
+            <div><span class="hud-label">DATA SHARDS</span><output id="final-shards">0</output></div>
+            <div><span class="hud-label">PERSONAL BEST</span><output id="final-best">0</output></div>
+          </div>
+          <button id="retry-button" class="button button-primary button-wide" type="button"><span>RE-ENTER THE MATRIX</span><span aria-hidden="true">→</span></button>
+          <button id="gameover-menu-button" class="button button-wide subtle-button" type="button">RETURN TO MAIN MENU</button>
+        </div>
+      </section>
+
+      <nav id="touch-controls" class="touch-controls is-hidden" aria-label="Touch game controls">
+        <div class="touch-left">
+          <button id="touch-left" class="touch-button" type="button" aria-label="Move left">←</button>
+          <button id="touch-right" class="touch-button" type="button" aria-label="Move right">→</button>
+        </div>
+        <div class="touch-right">
+          <button id="touch-slide" class="touch-button" type="button">SLIDE</button>
+          <button id="touch-jump" class="touch-button touch-primary" type="button">JUMP</button>
+        </div>
+      </nav>
+
+      <section id="error-screen" class="screen error-screen is-hidden" role="alert">
+        <div class="modal">
+          <p class="eyebrow">// RENDERER OFFLINE</p>
+          <h2>WEBGL REQUIRED</h2>
+          <p class="modal-copy">This simulation needs WebGL. Enable hardware acceleration or try a current version of Chrome, Firefox, Safari, or Edge.</p>
+          <button class="button button-primary button-wide" type="button" onclick="location.reload()">RETRY CONNECTION</button>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

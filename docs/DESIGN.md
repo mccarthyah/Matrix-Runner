@@ -1,0 +1,50 @@
+# MATRIX // RUNNER — Prototype Design
+
+## High concept
+
+An endless runner about escaping an all-seeing simulation. The player does not need a combat system: mastery comes from reading the data stream and reacting cleanly at increasing speed.
+
+## Design pillars
+
+1. **The world is code.** Motion, scenery, pickups, obstacles, and sound all reinforce a living digital system.
+2. **Readable at speed.** Each hazard has a unique silhouette, height, colour treatment, and response. Procedural rows always leave a solvable route.
+3. **One more run.** Restarts are immediate, scores are legible, and a persistent personal best provides the initial progression goal.
+4. **Neon with restraint.** Near-black blue-green surfaces carry the scene; bright green is reserved for pathways, feedback, and threats.
+
+## Core loop
+
+**Read row → choose lane/action → collect shards → survive acceleration → beat best score → restart.**
+
+The opening is authored to teach the visual language without a separate tutorial: a centre-lane shard trail, a low barrier, a side-lane trail, a full firewall, then an overhead trace beam. Subsequent rows are selected procedurally.
+
+## Obstacle grammar
+
+| Entity | Silhouette | Required response |
+|---|---|---|
+| Data barrier | Waist-high horizontal grid with upward arrows | Jump, or avoid its lane |
+| Trace beam | Two posts and a bright overhead bar | Slide, or avoid its lane |
+| Firewall | Full-height grid marked `ACCESS DENIED` | Change lane |
+| Data shard | Floating pale prism and rotating ring | Collect for 100 points |
+
+Pattern types include single hazards, mixed hazards, twin firewalls with one opening, all-lane jump rows, all-lane slide rows, and collectible-only breathers. Spacing contracts gradually as speed increases.
+
+## Scoring and difficulty
+
+- Distance: **10 points / metre**.
+- Data shard: **100 points**.
+- Speed: **18 m/s**, increasing by **0.0075 m/s per metre travelled**, capped at **34 m/s**.
+- Best score, lifetime shards, sound, and reduced-motion preferences persist locally.
+
+## Visual direction
+
+The chase camera sits above and behind a circuit-lined, coat-wearing runner. A suspended three-lane causeway disappears into green fog. Reusable track sectors carry illuminated seams and dashed lane marks. Procedural towers form a dark architectural canyon while individual katakana/symbol glyphs fall through 3D space at different speeds.
+
+The UI uses monospaced typography, thin one-pixel borders, small system annotations, and generous negative space. Menus intentionally leave most of the animated world visible. A restrained scanline/vignette pass unifies the scene without obscuring hazards.
+
+## Suggested next milestones
+
+1. **Game feel pass:** coyote time, input buffering, near-miss bonuses, footstep sounds, and a music layer.
+2. **Run variety:** branching elevated sectors, moving sentinels, curved-track illusions, and timed firewall warnings.
+3. **Progression:** unlockable runner palettes, shard-powered abilities, daily seeded runs, and local achievements.
+4. **Content:** additional environment profiles (archive, reactor, core) while preserving the same green-code visual grammar.
+5. **Release hardening:** on-device performance profiling, object pooling, gamepad navigation, localisation, and export presets for desktop/mobile.
