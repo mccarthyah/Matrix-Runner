@@ -29,7 +29,11 @@ for (let attempt = 0; attempt < 60; attempt += 1) {
 }
 
 const browserArgs = process.env.CHROME_BIN
-  ? [...Chromium.args.filter((arg) => !arg.startsWith('--headless')), '--headless=new', '--disable-dev-shm-usage']
+  ? [
+      '--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage',
+      '--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=swiftshader',
+      '--enable-unsafe-swiftshader', '--headless=new',
+    ]
   : [...Chromium.args, '--disable-dev-shm-usage'];
 const browser = await puppeteer.launch({
   args: [...browserArgs, '--window-size=1280,720'],
