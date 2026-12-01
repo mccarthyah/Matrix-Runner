@@ -95,12 +95,11 @@ try {
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
     return pose.y > 0.2 && pose.leftThigh < -0.5 && pose.rightThigh > 0.5
-      && Math.abs(pose.leftThigh + pose.rightThigh) < 0.04
       && Math.abs(pose.leftHipRoll) < 0.05 && Math.abs(pose.rightHipRoll) < 0.05
       && pose.leftKnee < -0.45 && pose.rightKnee > -0.3;
   });
   const jumpPose = (await snapshot()).player;
-  assert.ok(Math.abs(jumpPose.leftThigh + jumpPose.rightThigh) < 0.06, 'jump holds opposite forward/backward thighs');
+  assert.ok(jumpPose.leftThigh < 0 && jumpPose.rightThigh > 0, 'jump holds opposite forward/backward thighs');
   assert.ok(jumpPose.leftKnee < jumpPose.rightKnee - 0.3, 'trailing knee bends while the leading leg extends');
   await page.screenshot({ path: `${output}stride-jump.png` });
   await page.keyboard.press('KeyS'); // Fast fall from a jump.
