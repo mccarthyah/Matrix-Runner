@@ -16,9 +16,9 @@ const HEAD_RADIUS = 0.35;
 const BODY_SCALE = (RUNNER_HEIGHT - HEAD_RADIUS * 2) / (2.4 - HEAD_RADIUS);
 const HEAD_Y = RUNNER_HEIGHT - HEAD_RADIUS;
 const HEAD_OFFSET = HEAD_Y - 2.06 * BODY_SCALE;
-const JUMP_LEG_SPLAY = 0.62;
-const JUMP_THIGH_ANGLE = -0.18;
-const JUMP_KNEE_BEND = -0.42;
+const JUMP_STRIDE_ANGLE = 0.72;
+const JUMP_LEAD_KNEE_BEND = -0.12;
+const JUMP_TRAIL_KNEE_BEND = -0.68;
 const bodyY = (value) => value * BODY_SCALE;
 
 function material(color, emissive = 0x000000, intensity = 0, roughness = 0.65) {
@@ -469,12 +469,12 @@ export class Runner {
     const mirrorSlide = sliding && this.slideDirection > 0;
     const raiseLeft = sliding && mirrorSlide;
     const raiseRight = sliding && !mirrorSlide;
-    const leftThighTarget = airborne ? JUMP_THIGH_ANGLE : raiseLeft ? 1.35 : sliding ? 0.55 : -swing * 0.72;
-    const rightThighTarget = airborne ? JUMP_THIGH_ANGLE : raiseRight ? 1.35 : sliding ? 0.55 : swing * 0.72;
-    const leftShinTarget = airborne ? JUMP_KNEE_BEND : raiseLeft ? -1.65 : sliding ? 0.05 : running ? -0.08 - Math.max(0, swing) * 0.72 : -0.08;
-    const rightShinTarget = airborne ? JUMP_KNEE_BEND : raiseRight ? -1.65 : sliding ? 0.05 : running ? -0.08 - Math.max(0, -swing) * 0.72 : -0.08;
-    const leftHipTarget = airborne ? -JUMP_LEG_SPLAY : raiseLeft ? -0.55 : 0;
-    const rightHipTarget = airborne ? JUMP_LEG_SPLAY : raiseRight ? 0.55 : 0;
+    const leftThighTarget = airborne ? -JUMP_STRIDE_ANGLE : raiseLeft ? 1.35 : sliding ? 0.55 : -swing * 0.72;
+    const rightThighTarget = airborne ? JUMP_STRIDE_ANGLE : raiseRight ? 1.35 : sliding ? 0.55 : swing * 0.72;
+    const leftShinTarget = airborne ? JUMP_TRAIL_KNEE_BEND : raiseLeft ? -1.65 : sliding ? 0.05 : running ? -0.08 - Math.max(0, swing) * 0.72 : -0.08;
+    const rightShinTarget = airborne ? JUMP_LEAD_KNEE_BEND : raiseRight ? -1.65 : sliding ? 0.05 : running ? -0.08 - Math.max(0, -swing) * 0.72 : -0.08;
+    const leftHipTarget = raiseLeft ? -0.55 : 0;
+    const rightHipTarget = raiseRight ? 0.55 : 0;
     const leftArmTarget = sliding ? (mirrorSlide ? -0.7 : -0.5) : swing;
     const rightArmTarget = sliding ? (mirrorSlide ? -0.5 : -0.7) : -swing;
     const leftElbowTarget = sliding ? (mirrorSlide ? -0.55 : -0.45) : -0.3 - Math.max(0, -swing) * 0.25;
@@ -485,7 +485,7 @@ export class Runner {
     this.rightArm.rotation.x = THREE.MathUtils.lerp(this.rightArm.rotation.x, rightArmTarget, poseBlend);
     this.leftLeg.rotation.x = THREE.MathUtils.lerp(this.leftLeg.rotation.x, leftThighTarget, poseBlend);
     this.rightLeg.rotation.x = THREE.MathUtils.lerp(this.rightLeg.rotation.x, rightThighTarget, poseBlend);
-    // Airborne legs open symmetrically; slide hip rolls retain their own pose.
+    // Airborne hips stay neutral while the thighs hold a fore-aft running stride.
     this.leftLeg.rotation.z = THREE.MathUtils.lerp(this.leftLeg.rotation.z, leftHipTarget, poseBlend);
     this.rightLeg.rotation.z = THREE.MathUtils.lerp(this.rightLeg.rotation.z, rightHipTarget, poseBlend);
     this.leftLeg.userData.lowerPivot.rotation.x = THREE.MathUtils.lerp(this.leftLeg.userData.lowerPivot.rotation.x, leftShinTarget, poseBlend);

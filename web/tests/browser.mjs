@@ -94,17 +94,20 @@ try {
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.y > 0.05);
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
-    return pose.y > 0.2 && pose.leftHipRoll < -0.45 && pose.rightHipRoll > 0.45
-      && pose.leftKnee < -0.25 && pose.rightKnee < -0.25;
+    return pose.y > 0.2 && pose.leftThigh < -0.5 && pose.rightThigh > 0.5
+      && Math.abs(pose.leftHipRoll) < 0.05 && Math.abs(pose.rightHipRoll) < 0.05
+      && pose.leftKnee < -0.45 && pose.rightKnee > -0.3;
   });
   const jumpPose = (await snapshot()).player;
-  assert.ok(Math.abs(jumpPose.leftHipRoll + jumpPose.rightHipRoll) < 0.04, 'jump splays both legs symmetrically');
-  await page.screenshot({ path: `${output}splayed-jump.png` });
+  assert.ok(Math.abs(jumpPose.leftThigh + jumpPose.rightThigh) < 0.06, 'jump holds opposite forward/backward thighs');
+  assert.ok(jumpPose.leftKnee < jumpPose.rightKnee - 0.3, 'trailing knee bends while the leading leg extends');
+  await page.screenshot({ path: `${output}stride-jump.png` });
   await page.keyboard.press('KeyS'); // Fast fall from a jump.
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.y === 0, { timeout: 15_000 });
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
-    return Math.abs(pose.leftHipRoll) < 0.05 && Math.abs(pose.rightHipRoll) < 0.05;
+    return Math.abs(pose.leftHipRoll) < 0.05 && Math.abs(pose.rightHipRoll) < 0.05
+      && Math.abs(pose.leftThigh) < 0.68 && Math.abs(pose.rightThigh) < 0.68;
   });
   await page.keyboard.press('KeyS');
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideTime > 0);
@@ -562,7 +565,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/cybernetic-character/menu/input/splayed-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/cybernetic-character/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } finally {
   await browser.close();
