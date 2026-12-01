@@ -45,8 +45,10 @@ jobs:
           PREVIEW_PID=$!
           trap 'kill "$PREVIEW_PID" 2>/dev/null || true' EXIT
           set -o pipefail
+          set +e
           npm run test:browser 2>&1 | tee /tmp/matrix-browser-test.log
           TEST_STATUS=${PIPESTATUS[0]}
+          set -e
           if [[ "$TEST_STATUS" -ne 0 ]]; then
             while IFS= read -r line; do
               echo "::error title=WebGL browser test::${line//'%'/'%25'}"
