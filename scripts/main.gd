@@ -206,13 +206,10 @@ func _update_menu_camera(delta: float) -> void:
 	camera.look_at(Vector3(0, 1.35, -7.0), Vector3.UP)
 
 func _update_camera(delta: float) -> void:
-	var sliding: bool = player.slide_time > 0.0
 	var viewport_size := get_viewport().get_visible_rect().size
-	var slide_offset := 1.2 if viewport_size.x / maxf(viewport_size.y, 1.0) < 0.8 else 2.8
-	var target_x := player.position.x + slide_offset if sliding else player.position.x * 0.17
-	var target_y := 5.1 + player.position.y * 0.14 - (0.4 if sliding else 0.0)
-	camera.position.x = lerpf(camera.position.x, target_x, 1.0 - exp(-delta * (9.0 if sliding else 4.0)))
-	camera.position.y = lerpf(camera.position.y, target_y, 1.0 - exp(-delta * (9.0 if sliding else 5.0)))
+	var lane_follow := 0.85 if viewport_size.x / maxf(viewport_size.y, 1.0) < 0.8 else 0.17
+	camera.position.x = lerpf(camera.position.x, player.position.x * lane_follow, 1.0 - exp(-delta * 4.0))
+	camera.position.y = lerpf(camera.position.y, 5.1 + player.position.y * 0.14, 1.0 - exp(-delta * 5.0))
 	camera.fov = lerpf(camera.fov, 62.0 + inverse_lerp(BASE_SPEED, MAX_SPEED, speed) * 5.0, 1.0 - exp(-delta * 2.0))
 	if shake_time > 0.0:
 		shake_time -= delta
@@ -221,8 +218,7 @@ func _update_camera(delta: float) -> void:
 	else:
 		camera.h_offset = lerpf(camera.h_offset, 0.0, 1.0 - exp(-delta * 12.0))
 		camera.v_offset = lerpf(camera.v_offset, 0.0, 1.0 - exp(-delta * 12.0))
-	var look_at_x: float = player.position.x if sliding else player.position.x * 0.08
-	camera.look_at(Vector3(look_at_x, 1.25 + player.position.y * 0.1, -7.0), Vector3.UP)
+	camera.look_at(Vector3(player.position.x * lane_follow, 1.25 + player.position.y * 0.1, -7.0), Vector3.UP)
 
 func _spawn_entity(kind: EntityScript.Kind, lane: int, z: float) -> Node3D:
 	var entity := EntityScript.new()

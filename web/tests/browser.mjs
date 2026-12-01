@@ -174,12 +174,29 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 120));
   const mobileSlide = (await snapshot()).visual.runnerScreen;
   for (const axis of ['headX', 'headY', 'centerX', 'centerY']) {
-    assert.ok(Math.abs(mobileSlide[axis]) < 0.95, `far-left mobile slide keeps ${axis} on screen (got ${mobileSlide[axis]})`);
+    const limit = axis.endsWith('X') ? 0.8 : 0.95;
+    assert.ok(Math.abs(mobileSlide[axis]) < limit, `far-left mobile slide keeps ${axis} inside the safe frame (got ${mobileSlide[axis]})`);
   }
   await page.screenshot({ path: `${output}mobile-left-slide.png` });
 
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setPlayer({ lane: 2, x: 2.8, y: 0, slideTime: 0, invulnerable: true });
+  });
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  await page.evaluate(() => window.__MATRIX_RUNNER__.slide());
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.bodyTilt > 0.85);
+  const mobileRightSlide = (await snapshot()).visual.runnerScreen;
+  for (const axis of ['headX', 'headY', 'centerX', 'centerY']) {
+    const limit = axis.endsWith('X') ? 0.8 : 0.95;
+    assert.ok(Math.abs(mobileRightSlide[axis]) < limit, `far-right mobile slide keeps ${axis} inside the safe frame (got ${mobileRightSlide[axis]})`);
+  }
+  await page.screenshot({ path: `${output}mobile-right-slide.png` });
+
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/menu/input/jump/slide/pause/barrier/beam/shard/collision/restart/mobile-left-slide');
+  console.log('BROWSER_TEST_PASS: WebGL/menu/input/jump/slide/pause/barrier/beam/shard/collision/restart/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } finally {
   await browser.close();
