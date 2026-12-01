@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BASE_SPEED, MAX_SPEED, EntityKind, clampLane, collidesWith,
-  createPattern, rowHasSolution, scoreFor, speedForDistance,
+  BASE_SPEED, MAX_SPEED, BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS,
+  EntityKind, clampLane, collidesWith, createPattern, rowHasSolution,
+  scoreFor, shardIntersectsSolid, shardsClearSolids, speedForDistance,
 } from '../src/gameLogic.js';
 
 test('score combines distance and data shards', () => {
@@ -38,6 +39,36 @@ test('all nine procedural patterns always have a solution', () => {
       assert.equal(rowHasSolution(rows), true, `pattern ${pattern} generated an impossible row`);
     }
   }
+});
+
+test('every barrier has a five-shard jump arc and all shards clear non-slidable solids', () => {
+  for (let pattern = 0; pattern < 9; pattern += 1) {
+    for (let sample = 0; sample < 500; sample += 1) {
+      const rows = createPattern(pattern);
+      assert.equal(shardsClearSolids(rows), true, `pattern ${pattern} embedded a shard in a solid`);
+      const barriers = rows.filter((entity) => entity.kind === EntityKind.BARRIER);
+      for (const barrier of barriers) {
+        for (let i = 0; i < BARRIER_ARC_OFFSETS.length; i += 1) {
+          const arcShard = rows.find((entity) => entity.kind === EntityKind.SHARD
+            && entity.lane === barrier.lane
+            && Math.abs(entity.z - (barrier.z + BARRIER_ARC_OFFSETS[i])) < 0.0001);
+          assert.ok(arcShard, `pattern ${pattern} barrier is missing arc shard ${i}`);
+          assert.ok(Math.abs(arcShard.y - BARRIER_ARC_HEIGHTS[i]) < 0.0001, `arc shard ${i} has the wrong height`);
+        }
+      }
+    }
+  }
+});
+
+test('solid clearance includes shard geometry and permits only the high point above a barrier', () => {
+  const wall = { kind: EntityKind.WALL, lane: 1, z: -20 };
+  const barrier = { kind: EntityKind.BARRIER, lane: 1, z: -20 };
+  const beam = { kind: EntityKind.BEAM, lane: 1, z: -20 };
+  assert.equal(shardIntersectsSolid({ kind: EntityKind.SHARD, lane: 1, z: -20 }, wall), true);
+  assert.equal(shardIntersectsSolid({ kind: EntityKind.SHARD, lane: 1, z: -20 }, barrier), true);
+  assert.equal(shardIntersectsSolid({ kind: EntityKind.SHARD, lane: 1, z: -20, y: 3.15 }, barrier), false);
+  assert.equal(shardIntersectsSolid({ kind: EntityKind.SHARD, lane: 1, z: -20 }, beam), false, 'slidable beam lines stay low');
+  assert.equal(shardIntersectsSolid({ kind: EntityKind.SHARD, lane: 0, z: -20 }, wall), false);
 });
 
 test('a row of full firewalls is correctly rejected', () => {

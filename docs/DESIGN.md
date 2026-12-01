@@ -15,7 +15,7 @@ An endless runner about escaping an all-seeing simulation. The player does not n
 
 **Read row → choose lane/action → collect shards → survive acceleration → beat best score → restart.**
 
-The opening is authored to teach the visual language without a separate tutorial: a centre-lane shard trail, a low barrier, a side-lane trail, a full firewall, then an overhead trace beam. Subsequent rows are selected procedurally.
+The opening is authored to teach the visual language without a separate tutorial: a centre-lane shard trail, a low barrier with a jump-over shard arc, a side-lane trail, a full firewall, then an overhead trace beam. Subsequent rows are selected procedurally.
 
 ## Obstacle grammar
 
@@ -26,7 +26,7 @@ The opening is authored to teach the visual language without a separate tutorial
 | Firewall | Full-height grid marked `ACCESS DENIED` | Change lane |
 | Data shard | Floating pale prism and rotating ring | Collect for 100 points |
 
-Pattern types include single hazards, mixed hazards, twin firewalls with one opening, all-lane jump rows, all-lane slide rows, and collectible-only breathers. Spacing contracts gradually as speed increases.
+Pattern types include single hazards, mixed hazards, twin firewalls with one opening, all-lane jump rows, all-lane slide rows, and collectible-only breathers. Every low barrier carries a five-shard arc (`1.15 → 2.35 → 3.15 → 2.35 → 1.15` units high) centred over the obstacle, so the reward follows the jump rather than crossing solid geometry. Full firewalls never contain shard trails; ground-level trails may remain beneath slidable trace beams. Placement tests use conservative shard and obstacle bounds to preserve these clearances. Spacing contracts gradually as speed increases.
 
 ## Scoring and difficulty
 
@@ -37,7 +37,7 @@ Pattern types include single hazards, mixed hazards, twin firewalls with one ope
 
 ## Visual direction
 
-The chase camera sits above and behind an ivory-and-orange stick figure whose warm palette contrasts with the simulation. Both editions use the same rounded proportions: 2.0625 units tall overall with an unchanged 0.35-unit spherical head radius. The runner slides feet first on a slight diagonal, extending one leg, raising the other knee, and tucking the head forward from a neck pivot. The diagonal pose keeps the knee readable without any slide-specific camera movement. Narrow screens instead use gentle, continuous lane following to keep both outer lanes framed.
+The chase camera sits above and behind an ivory-and-orange stick figure whose warm palette contrasts with the simulation. Both editions use the same rounded proportions: 2.0625 units tall overall with an unchanged 0.35-unit spherical head radius. The runner slides feet first on a slight diagonal, extending one leg, raising the other knee, and tucking the head forward from a neck pivot. Left-lane slides retain the original pose; right-lane slides mirror its body yaw and every articulated limb. Centre-lane slides inherit the most recent outer-lane direction, defaulting deterministically to the left-directed pose. The diagonal pose keeps the knee readable without any slide-specific camera movement. Narrow screens instead use gentle, continuous lane following to keep both outer lanes framed.
 
 A suspended three-lane causeway disappears into green fog. Reusable track sectors carry illuminated seams and dashed lane marks. Procedural towers form a dark architectural canyon while 192 layered streams of katakana/symbol glyphs fall through 3D space at different speeds. Native glyph-strip textures keep the dense rain efficient.
 

@@ -88,14 +88,98 @@ try {
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideTime > 0);
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
-    return pose.bodyTilt > 0.95 && pose.headTilt < -1.2 && pose.rightKnee < -1.2;
+    return pose.bodyTilt > 0.95 && pose.bodyYaw < -0.95 && pose.headTilt < -1.2 && pose.rightKnee < -1.2;
   });
   const slidePose = (await snapshot()).player;
+  assert.equal(slidePose.slideDirection, -1, 'the deterministic initial slide direction is left');
   assert.ok(slidePose.rightKnee < slidePose.leftKnee - 1, 'one knee folds up while the other leg extends');
   assert.ok(slidePose.rightThigh > 0.7, 'raised thigh keeps the bent knee visible');
   await page.screenshot({ path: `${output}slide.png` });
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideTime === 0);
   await page.screenshot({ path: `${output}gameplay.png` });
+
+  // Left -> centre retains the accepted pose; right -> centre retains its mirror.
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.setPlayer({ lane: 0, x: -2.8, y: 0, slideTime: 0, invulnerable: true });
+    game.slide();
+  });
+  await page.waitForFunction(() => {
+    const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
+    return pose.slideTime > 0 && pose.bodyYaw < -0.995 && pose.bodyTilt > 0.995;
+  });
+  const leftDirectedPose = (await snapshot()).player;
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0 });
+    game.slide();
+  });
+  await page.waitForFunction(() => {
+    const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
+    return pose.slideTime > 0 && pose.bodyYaw < -0.95 && pose.rightKnee < -1.2;
+  });
+  const centreAfterLeft = (await snapshot()).player;
+  assert.equal(centreAfterLeft.slideDirection, -1, 'left -> centre remembers left');
+  assert.ok(centreAfterLeft.bodyYaw < -0.95 && centreAfterLeft.rightKnee < centreAfterLeft.leftKnee - 1);
+
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.setPlayer({ lane: 2, x: 2.8, y: 0, slideTime: 0 });
+    game.slide();
+  });
+  await page.waitForFunction(() => {
+    const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
+    return pose.slideTime > 0 && pose.bodyYaw > 0.995 && pose.bodyTilt > 0.995;
+  });
+  const rightDirectedPose = (await snapshot()).player;
+  assert.equal(rightDirectedPose.slideDirection, 1);
+  assert.ok(rightDirectedPose.leftKnee < rightDirectedPose.rightKnee - 1, 'right slide raises the opposite knee');
+  assert.ok(rightDirectedPose.leftThigh > 0.7);
+  assert.ok(Math.abs(leftDirectedPose.bodyYaw + rightDirectedPose.bodyYaw) < 0.04, 'body yaw is mirrored');
+  for (const part of ['Thigh', 'Knee', 'Arm', 'Elbow']) {
+    assert.ok(Math.abs(leftDirectedPose[`left${part}`] - rightDirectedPose[`right${part}`]) < 0.04, `${part} left/right articulation mirrors`);
+    assert.ok(Math.abs(leftDirectedPose[`right${part}`] - rightDirectedPose[`left${part}`]) < 0.04, `${part} right/left articulation mirrors`);
+  }
+  assert.ok(Math.abs(leftDirectedPose.leftHipRoll + rightDirectedPose.rightHipRoll) < 0.04, 'left hip roll mirrors');
+  assert.ok(Math.abs(leftDirectedPose.rightHipRoll + rightDirectedPose.leftHipRoll) < 0.04, 'right hip roll mirrors');
+  await page.screenshot({ path: `${output}desktop-right-directed-slide.png` });
+
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0 });
+    game.slide();
+  });
+  await page.waitForFunction(() => {
+    const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
+    return pose.slideTime > 0 && pose.bodyYaw > 0.95 && pose.leftKnee < -1.2;
+  });
+  const centreAfterRight = (await snapshot()).player;
+  assert.equal(centreAfterRight.slideDirection, 1, 'right -> centre remembers right');
+  assert.ok(centreAfterRight.bodyYaw > 0.95 && centreAfterRight.leftKnee < centreAfterRight.rightKnee - 1);
+
+  // The procedural spawn path preserves generated heights on actual entities.
+  const generatedBarrierRow = await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.clearEntities();
+    return game.spawnPattern(2);
+  });
+  const generatedCentreArc = generatedBarrierRow.filter((entity) => entity.kind === 'shard' && entity.lane === 1);
+  assert.deepEqual(generatedCentreArc.map((entity) => entity.y), [1.15, 2.35, 3.15, 2.35, 1.15]);
+  assert.deepEqual(generatedCentreArc.map((entity) => entity.z), [-107.6, -109.8, -112, -114.2, -116.4]);
+
+  // A real rendered barrier arc uses the generated per-shard heights.
+  const renderedArcHeights = await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.clearEntities();
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: true });
+    game.spawn('barrier', 1, -10);
+    const offsets = [4.4, 2.2, 0, -2.2, -4.4];
+    const heights = [1.15, 2.35, 3.15, 2.35, 1.15];
+    return offsets.map((offset, index) => game.spawn('shard', 1, -10 + offset, heights[index]).position.y);
+  });
+  assert.deepEqual(renderedArcHeights, [1.15, 2.35, 3.15, 2.35, 1.15]);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await page.screenshot({ path: `${output}barrier-shard-arc.png` });
 
   await page.click('#pause-button');
   await waitForState('paused');
@@ -124,6 +208,15 @@ try {
   });
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.equal((await snapshot()).state, 'running', 'slide clears beam');
+
+  const oldArcShards = (await snapshot()).shards;
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.clearEntities();
+    game.setPlayer({ lane: 1, x: 0, y: 2.05, slideTime: 0, invulnerable: true });
+    game.spawn('shard', 1, 4, 3.15);
+  });
+  await page.waitForFunction((old) => window.__MATRIX_RUNNER__.getSnapshot().shards === old + 1, { timeout: 10_000 }, oldArcShards);
 
   const oldShards = (await snapshot()).shards;
   await page.evaluate(() => {
@@ -163,15 +256,21 @@ try {
   assert.equal(await page.$eval('#touch-controls', (node) => node.classList.contains('is-hidden')), false, 'mobile touch controls appear');
   await page.screenshot({ path: `${output}mobile-gameplay.png` });
 
-  // The slide camera must remain lane-relative on a narrow portrait screen.
+  // No slide-specific camera movement: continuous lane following frames both outer poses.
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
     game.clearEntities();
     game.setPlayer({ lane: 0, x: -2.8, y: 0, slideTime: 0, invulnerable: true });
     game.slide();
   });
-  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.bodyTilt > 0.85);
+  await page.waitForFunction(() => {
+    const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
+    return pose.bodyTilt > 0.85 && pose.bodyYaw < -0.95;
+  });
   await new Promise((resolve) => setTimeout(resolve, 120));
+  const mobileLeftPlayer = (await snapshot()).player;
+  assert.equal(mobileLeftPlayer.slideDirection, -1);
+  assert.ok(mobileLeftPlayer.rightKnee < mobileLeftPlayer.leftKnee - 1);
   const mobileSlide = (await snapshot()).visual.runnerScreen;
   for (const axis of ['headX', 'headY', 'centerX', 'centerY']) {
     const limit = axis.endsWith('X') ? 0.8 : 0.95;
@@ -187,7 +286,13 @@ try {
   });
   await new Promise((resolve) => setTimeout(resolve, 350));
   await page.evaluate(() => window.__MATRIX_RUNNER__.slide());
-  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.bodyTilt > 0.85);
+  await page.waitForFunction(() => {
+    const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
+    return pose.bodyTilt > 0.85 && pose.bodyYaw > 0.95;
+  });
+  const mobileRightPlayer = (await snapshot()).player;
+  assert.equal(mobileRightPlayer.slideDirection, 1);
+  assert.ok(mobileRightPlayer.leftKnee < mobileRightPlayer.rightKnee - 1, 'mobile right slide mirrors the raised knee');
   const mobileRightSlide = (await snapshot()).visual.runnerScreen;
   for (const axis of ['headX', 'headY', 'centerX', 'centerY']) {
     const limit = axis.endsWith('X') ? 0.8 : 0.95;
@@ -196,7 +301,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/menu/input/jump/slide/pause/barrier/beam/shard/collision/restart/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/menu/input/jump/mirrored-slide-direction/pause/barrier-arc/beam/shard/collision/restart/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } finally {
   await browser.close();

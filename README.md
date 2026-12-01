@@ -56,10 +56,10 @@ Set `TEST_URL` to test a different deployed URL, or `CHROME_BIN` to use an insta
 
 ## Game systems
 
-- **Three-lane movement** with smooth lateral interpolation and a matching articulated ivory-and-orange stick figure in both editions. The runner is 25% shorter (2.0625 units tall), retains a 0.35-unit spherical head radius, and slides feet first with one knee raised and the head tucked forward.
+- **Three-lane movement** with smooth lateral interpolation and a matching articulated ivory-and-orange stick figure in both editions. The runner is 25% shorter (2.0625 units tall), retains a 0.35-unit spherical head radius, and slides feet first with one knee raised and the head tucked forward. Right slides mirror the left pose; centre slides remember the most recent outer-lane direction.
 - **Three obstacle responses:** jump low data barriers, slide under overhead trace beams, and change lanes around full-height firewalls.
 - **Procedural pattern director** with a deliberately readable opening, nine pattern types, breather rows, and guaranteed safe responses. Speed rises from 18 to 34 m/s.
-- **Data shards** worth 100 points, particle bursts, synthesized sound effects, and chain notifications every ten shards.
+- **Data shards** worth 100 points, with five-shard jump arcs over every low barrier and no trails embedded in non-slidable solids. Includes particle bursts, synthesized sound effects, and chain notifications every ten shards.
 - **Score and progression:** distance earns 10 points per metre; best score and lifetime shard count are saved in `user://matrix_runner.cfg`.
 - **Complete flow:** animated menu, launch prompt, HUD, pause/resume, signal-lost summary, retry, and return to menu.
 - **Matrix-inspired world:** 192 layered streams of Japanese katakana and symbolic 3D glyph rain in both editions, recycled neon road sectors, wireframe architecture, fog, circuit seams, and scanlines.
@@ -95,7 +95,7 @@ Tested with `4.7.2.stable.official.ed1daf0bf`, using the Linux build supplied in
 GODOT_BIN=/path/to/Godot_v4.7.2-stable_linux.x86_64 ./tests/run_tests.sh
 ```
 
-The gameplay smoke test covers start, lane input, jumping over barriers, sliding under beams, shard collection, procedural generation, pause/resume, firewall collision, game over, and restart. It also checks the spherical head, exact height reduction, rain density, raised-knee slide, and forward head tuck. The layout test checks the HUD, dialogs, and touch controls against viewport bounds. Test runs never overwrite player saves.
+The gameplay smoke test covers start, lane input, jumping over barriers, sliding under beams, ground and elevated shard collection, every procedural pattern, pause/resume, firewall collision, game over, and restart. It also checks the spherical head, exact height reduction, rain density, raised-knee slide, forward head tuck, fully mirrored right-slide articulation, left/right-to-centre direction memory, and barrier-arc clearance. Browser tests exercise the same direction sequences and capture both mobile outer-lane slides. The layout test checks the HUD, dialogs, and touch controls against viewport bounds. Test runs never overwrite player saves.
 
 ## Design notes
 

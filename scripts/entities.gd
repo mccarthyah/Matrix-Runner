@@ -33,7 +33,7 @@ func _material(color: Color, emission: Color, energy: float) -> StandardMaterial
 	m.roughness = 0.35
 	return m
 
-func configure(new_kind: Kind, new_lane: int, z: float) -> void:
+func configure(new_kind: Kind, new_lane: int, z: float, height: float = 1.15) -> void:
 	kind = new_kind
 	lane = new_lane
 	position = Vector3([-2.8, 0.0, 2.8][lane], 0, z)
@@ -50,7 +50,7 @@ func configure(new_kind: Kind, new_lane: int, z: float) -> void:
 		Kind.WALL:
 			_build_wall()
 		Kind.SHARD:
-			_build_shard()
+			_build_shard(height)
 
 func _build_barrier() -> void:
 	# Low data firewall: jump it.
@@ -107,8 +107,8 @@ func _build_wall() -> void:
 	label.position = Vector3(0, 1.6, 0.38)
 	visual.add_child(label)
 
-func _build_shard() -> void:
-	position.y = 1.15
+func _build_shard(height: float) -> void:
+	position.y = height
 	var mesh := PrismMesh.new()
 	mesh.size = Vector3(0.42, 0.72, 0.42)
 	var crystal := MeshInstance3D.new()

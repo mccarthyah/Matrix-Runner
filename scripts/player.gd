@@ -18,6 +18,7 @@ const HEAD_OFFSET := HEAD_Y - 2.06 * BODY_SCALE
 var lane := 1
 var vertical_velocity := 0.0
 var slide_time := 0.0
+var slide_direction := -1
 var run_time := 0.0
 var enabled := false
 var invulnerable := false
@@ -224,6 +225,7 @@ func reset() -> void:
 	position = Vector3(0, 0, 4.0)
 	vertical_velocity = 0.0
 	slide_time = 0.0
+	slide_direction = -1
 	run_time = 0.0
 	enabled = false
 	invulnerable = false
@@ -256,6 +258,8 @@ func slide() -> void:
 	if position.y > 0.05:
 		vertical_velocity = minf(vertical_velocity, -15.0)
 	else:
+		if lane != 1:
+			slide_direction = -1 if lane == 0 else 1
 		slide_time = SLIDE_DURATION
 		slid.emit()
 
@@ -280,23 +284,34 @@ func tick(delta: float, speed: float) -> void:
 	var swing := sin(run_time) * 0.85 if running else 0.0
 	var pose_blend := 1.0 - exp(-delta * 20.0)
 
+	var mirror_slide := sliding and slide_direction > 0
+	var raise_left := sliding and mirror_slide
+	var raise_right := sliding and not mirror_slide
+	var left_thigh_target := 1.35 if raise_left else (0.55 if sliding else -swing * 0.72)
+	var right_thigh_target := 1.35 if raise_right else (0.55 if sliding else swing * 0.72)
+	var left_shin_target := -1.65 if raise_left else (0.05 if sliding else (-0.08 - maxf(0.0, swing) * 0.72 if running else -0.08))
+	var right_shin_target := -1.65 if raise_right else (0.05 if sliding else (-0.08 - maxf(0.0, -swing) * 0.72 if running else -0.08))
+	var left_arm_target := (-0.7 if mirror_slide else -0.5) if sliding else swing
+	var right_arm_target := (-0.5 if mirror_slide else -0.7) if sliding else -swing
+	var left_elbow_target := (-0.55 if mirror_slide else -0.45) if sliding else -0.3 - maxf(0.0, -swing) * 0.25
+	var right_elbow_target := (-0.45 if mirror_slide else -0.55) if sliding else -0.3 - maxf(0.0, swing) * 0.25
+
 	# Positive body tilt sends the feet forward and shoulders back.
-	left_arm.rotation.x = lerpf(left_arm.rotation.x, -0.5 if sliding else swing, pose_blend)
-	right_arm.rotation.x = lerpf(right_arm.rotation.x, -0.7 if sliding else -swing, pose_blend)
-	left_leg.rotation.x = lerpf(left_leg.rotation.x, 0.55 if sliding else -swing * 0.72, pose_blend)
-	right_leg.rotation.x = lerpf(right_leg.rotation.x, 1.35 if sliding else swing * 0.72, pose_blend)
-	right_leg.rotation.z = lerpf(right_leg.rotation.z, 0.55 if sliding else 0.0, pose_blend)
-	var left_shin_target := 0.05 if sliding else (-0.08 - maxf(0.0, swing) * 0.72 if running else -0.08)
-	var right_shin_target := -1.65 if sliding else (-0.08 - maxf(0.0, -swing) * 0.72 if running else -0.08)
+	left_arm.rotation.x = lerpf(left_arm.rotation.x, left_arm_target, pose_blend)
+	right_arm.rotation.x = lerpf(right_arm.rotation.x, right_arm_target, pose_blend)
+	left_leg.rotation.x = lerpf(left_leg.rotation.x, left_thigh_target, pose_blend)
+	right_leg.rotation.x = lerpf(right_leg.rotation.x, right_thigh_target, pose_blend)
+	left_leg.rotation.z = lerpf(left_leg.rotation.z, -0.55 if raise_left else 0.0, pose_blend)
+	right_leg.rotation.z = lerpf(right_leg.rotation.z, 0.55 if raise_right else 0.0, pose_blend)
 	left_knee.rotation.x = lerpf(left_knee.rotation.x, left_shin_target, pose_blend)
 	right_knee.rotation.x = lerpf(right_knee.rotation.x, right_shin_target, pose_blend)
-	left_elbow.rotation.x = lerpf(left_elbow.rotation.x, -0.45 if sliding else -0.3 - maxf(0.0, -swing) * 0.25, pose_blend)
-	right_elbow.rotation.x = lerpf(right_elbow.rotation.x, -0.55 if sliding else -0.3 - maxf(0.0, swing) * 0.25, pose_blend)
+	left_elbow.rotation.x = lerpf(left_elbow.rotation.x, left_elbow_target, pose_blend)
+	right_elbow.rotation.x = lerpf(right_elbow.rotation.x, right_elbow_target, pose_blend)
 
 	# The head tucks forward relative to the reclined torso, not head-first.
 	head_pivot.rotation.x = lerpf(head_pivot.rotation.x, -1.4 if sliding else 0.0, pose_blend)
 	visual.rotation.x = lerpf(visual.rotation.x, 1.0 if sliding else (0.10 if enabled else 0.0), pose_blend)
-	visual.rotation.y = lerpf(visual.rotation.y, -1.0 if sliding else 0.0, pose_blend)
+	visual.rotation.y = lerpf(visual.rotation.y, float(slide_direction) if sliding else 0.0, pose_blend)
 	visual.position.y = lerpf(visual.position.y, 0.16 if sliding else 0.0, 1.0 - exp(-delta * 18.0))
 	if not enabled:
 		visual.position.y = sin(run_time * 0.35) * 0.025

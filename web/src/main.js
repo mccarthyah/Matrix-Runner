@@ -148,8 +148,8 @@ function endRun() {
   $('retry-button').focus({ preventScroll: true });
 }
 
-function spawnEntity(kind, lane, z = SPAWN_Z) {
-  const entity = factory.create(kind, lane, z);
+function spawnEntity(kind, lane, z = SPAWN_Z, height = 1.15) {
+  const entity = factory.create(kind, lane, z, height);
   entityRoot.add(entity);
   entities.push(entity);
   return entity;
@@ -159,7 +159,7 @@ function spawnPattern() {
   let pattern = Math.floor(Math.random() * 9);
   if (rowIndex < 2) pattern = [0, 6, 7][rowIndex];
   rowIndex += 1;
-  for (const item of createPattern(pattern)) spawnEntity(item.kind, item.lane, item.z);
+  for (const item of createPattern(pattern)) spawnEntity(item.kind, item.lane, item.z, item.y);
 }
 
 function clearEntities() {
@@ -434,10 +434,15 @@ function installTestHooks() {
         state, distance, shards, score, speed, entityCount: entities.length,
         player: {
           lane: player.lane, x: player.group.position.x, y: player.group.position.y, slideTime: player.slideTime,
-          bodyTilt: player.visual.rotation.x, headTilt: player.headPivot.rotation.x,
+          slideDirection: player.slideDirection,
+          bodyTilt: player.visual.rotation.x, bodyYaw: player.visual.rotation.y, headTilt: player.headPivot.rotation.x,
           leftKnee: player.leftLeg.userData.lowerPivot.rotation.x,
           rightKnee: player.rightLeg.userData.lowerPivot.rotation.x,
-          rightThigh: player.rightLeg.rotation.x,
+          leftThigh: player.leftLeg.rotation.x, rightThigh: player.rightLeg.rotation.x,
+          leftHipRoll: player.leftLeg.rotation.z, rightHipRoll: player.rightLeg.rotation.z,
+          leftArm: player.leftArm.rotation.x, rightArm: player.rightArm.rotation.x,
+          leftElbow: player.leftArm.userData.lowerPivot.rotation.x,
+          rightElbow: player.rightArm.userData.lowerPivot.rotation.x,
         },
         renderer: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
         visual: {
@@ -458,7 +463,11 @@ function installTestHooks() {
     move: moveLane,
     jump,
     slide,
-    spawn: (kind, lane = 1, z = PLAYER_Z) => spawnEntity(kind, lane, z),
+    spawn: (kind, lane = 1, z = PLAYER_Z, height = 1.15) => spawnEntity(kind, lane, z, height),
+    spawnPattern: (pattern) => createPattern(pattern).map((item) => {
+      const entity = spawnEntity(item.kind, item.lane, item.z, item.y);
+      return { kind: item.kind, lane: item.lane, y: entity.position.y, z: entity.position.z };
+    }),
     clearEntities,
     setPlayer: ({ lane, x, y, slideTime, invulnerable }) => {
       if (lane !== undefined) player.lane = lane;
