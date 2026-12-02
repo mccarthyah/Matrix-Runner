@@ -908,6 +908,10 @@ try {
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
   console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/left-turn/right-turn/choice-turn/missed-turn/boosted-turn/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
+} catch (error) {
+  const diagnostic = String(error?.stack || error).replace(/\r/g, '').replace(/\n/g, '%0A');
+  console.error(`::error::${diagnostic}`);
+  throw error;
 } finally {
   await browser.close();
 }
