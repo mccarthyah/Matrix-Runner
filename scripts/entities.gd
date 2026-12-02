@@ -1,24 +1,25 @@
 extends Node3D
 ## Procedural gameplay entities. Patterns always leave a solvable route.
 
-enum Kind { BARRIER, BEAM, WALL, SHARD, MAGNET, BOOST, GAP, PLATFORM }
+enum Kind { BARRIER, BEAM, WALL, SHARD, MAGNET, BOOST, RAMP, PLATFORM }
 
 var kind: Kind = Kind.BARRIER
 var lane := 1
 var section_length := 0.0
 var section_height := 0.0
+var section_start_height := 0.0
 var active := false
 var passed := false
 var spin := 0.0
 var visual: Node3D
 var glow_mat: StandardMaterial3D
+var terrain_glow_mat: StandardMaterial3D
 var danger_mat: StandardMaterial3D
 var dark_mat: StandardMaterial3D
 var shard_mat: StandardMaterial3D
 var shard_ring_mat: StandardMaterial3D
 var magnet_mat: StandardMaterial3D
 var boost_mat: StandardMaterial3D
-var void_mat: StandardMaterial3D
 var platform_mat: StandardMaterial3D
 
 func _ready() -> void:
@@ -26,17 +27,16 @@ func _ready() -> void:
 	visual = Node3D.new()
 	add_child(visual)
 	glow_mat = _material(Color("39ff8e"), Color("13ff70"), 2.5)
+	terrain_glow_mat = _material(Color("4dcc89"), Color("249b5d"), 0.65)
 	danger_mat = _material(Color("b4ff38"), Color("72ff16"), 2.5)
 	dark_mat = _material(Color("03140c"), Color("002d15"), 0.4)
-	# Restrained mint emission adds a halo without white-out on overlapping arcs.
+	# A shaded mint core and bounded white ring avoid white-out on overlapping arcs.
 	shard_mat = _material(Color("70c39b"), Color("2c9b67"), 0.45)
-	shard_ring_mat = _material(Color("4dcc89"), Color("36d88f"), 1.0)
+	shard_ring_mat = _material(Color("e8fff4"), Color("e8fff4"), 0.75)
 	magnet_mat = _material(Color("78e7ff"), Color("32cfff"), 2.8)
 	boost_mat = _material(Color("ffd166"), Color("ff9f38"), 2.8)
-	void_mat = _material(Color.BLACK, Color.BLACK, 0.0)
-	void_mat.metallic = 0.0
-	void_mat.roughness = 1.0
 	platform_mat = _material(Color("071a14"), Color("002714"), 0.35)
+	platform_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 func _material(color: Color, emission: Color, energy: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -48,11 +48,12 @@ func _material(color: Color, emission: Color, energy: float) -> StandardMaterial
 	m.roughness = 0.35
 	return m
 
-func configure(new_kind: Kind, new_lane: int, z: float, height: float = 1.15, length: float = 0.0) -> void:
+func configure(new_kind: Kind, new_lane: int, z: float, height: float = 1.15, length: float = 0.0, start_height: float = 0.0) -> void:
 	kind = new_kind
 	lane = new_lane
 	section_height = height
-	section_length = length if length > 0.0 else (5.4 if kind == Kind.GAP else 4.5)
+	section_start_height = start_height
+	section_length = length if length > 0.0 else (6.0 if kind == Kind.RAMP else 4.5)
 	position = Vector3([-2.8, 0.0, 2.8][lane], 0, z)
 	active = true
 	passed = false
@@ -70,8 +71,8 @@ func configure(new_kind: Kind, new_lane: int, z: float, height: float = 1.15, le
 			_build_shard(height)
 		Kind.MAGNET, Kind.BOOST:
 			_build_powerup(height)
-		Kind.GAP:
-			_build_gap()
+		Kind.RAMP:
+			_build_ramp()
 		Kind.PLATFORM:
 			_build_platform()
 
@@ -130,38 +131,56 @@ func _build_wall() -> void:
 	label.position = Vector3(0, 1.6, 0.38)
 	visual.add_child(label)
 
-func _build_gap() -> void:
-	# Recessed opaque geometry occludes the recycled floor over real no-support zones.
-	_box(Vector3(0, -1.2, 0), Vector3(2.5, 2.5, section_length), void_mat)
-	for x in [-1.19, 1.19]:
-		_box(Vector3(x, -0.65, 0), Vector3(0.035, 1.35, section_length), dark_mat)
-		for z in [-section_length * 0.32, 0.0, section_length * 0.32]:
-			_box(Vector3(x, -0.65, z), Vector3(0.025, 1.25, 0.025), glow_mat)
-	for z in [-section_length * 0.5, section_length * 0.5]:
-		_box(Vector3(0, 0.065, z), Vector3(2.48, 0.055, 0.09), boost_mat)
+func _build_ramp() -> void:
+	var near := section_length * 0.5
+	var far := -near
+	var points := [
+		Vector3(-1.175, section_start_height, near), Vector3(1.175, section_start_height, near),
+		Vector3(-1.175, section_height, far), Vector3(1.175, section_height, far),
+		Vector3(-1.175, -0.08, near), Vector3(1.175, -0.08, near),
+		Vector3(-1.175, -0.08, far), Vector3(1.175, -0.08, far),
+	]
+	var faces := [
+		0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6,
+		0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7,
+		0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5,
+	]
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for index in faces:
+		surface.add_vertex(points[index])
+	surface.generate_normals()
+	var wedge := MeshInstance3D.new()
+	wedge.mesh = surface.commit()
+	wedge.material_override = platform_mat
+	visual.add_child(wedge)
+	var slope := atan2(section_height - section_start_height, section_length)
+	var surface_length := Vector2(section_length, section_height - section_start_height).length()
+	var centre_height := (section_start_height + section_height) * 0.5
+	for x in [-1.15, 1.15, 0.0]:
+		var edge := _box(Vector3(x, centre_height + 0.025, 0), Vector3(0.04, 0.03, surface_length), terrain_glow_mat)
+		edge.rotation.x = slope
 	var label := Label3D.new()
-	label.text = "↑  JUMP"
+	label.text = "↑  UP" if section_height > section_start_height else "↓  DOWN"
 	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
-	label.font_size = 42
+	label.font_size = 38
 	label.pixel_size = 0.009
-	label.modulate = Color("ffbd59")
+	label.modulate = Color("74ffad")
 	label.outline_size = 0
-	label.position = Vector3(0, 0.28, section_length * 0.5 + 0.42)
+	label.position = Vector3(0, section_start_height + 0.22, section_length * 0.5 - 0.35)
 	visual.add_child(label)
 
 func _build_platform() -> void:
 	var height := section_height
-	_box(Vector3(0, height - 0.14, 0), Vector3(2.35, 0.28, section_length), platform_mat)
-	_box(Vector3(0, height - 0.36, 0), Vector3(2.15, 0.16, maxf(0.2, section_length - 0.15)), dark_mat)
-	_box(Vector3(0, height + 0.012, 0), Vector3(0.035, 0.022, section_length), glow_mat)
+	# Solid raised causeway connected by ramps; never a floating island.
+	_box(Vector3(0, (height - 0.08) * 0.5, 0), Vector3(2.35, height + 0.08, section_length), platform_mat)
+	_box(Vector3(0, height + 0.012, 0), Vector3(0.035, 0.022, section_length), terrain_glow_mat)
 	for x in [-1.15, 1.15]:
-		_box(Vector3(x, height + 0.015, 0), Vector3(0.045, 0.035, section_length), boost_mat)
-		for z in [-section_length * 0.43, section_length * 0.43]:
-			_box(Vector3(x, height - 0.35, z), Vector3(0.1, 0.7, 0.1), dark_mat)
+		_box(Vector3(x, height + 0.015, 0), Vector3(0.045, 0.035, section_length), terrain_glow_mat)
 	for z in [-section_length * 0.5, section_length * 0.5]:
-		_box(Vector3(0, height + 0.025, z), Vector3(2.35, 0.045, 0.075), glow_mat)
+		_box(Vector3(0, height + 0.025, z), Vector3(2.35, 0.045, 0.075), terrain_glow_mat)
 	var label := Label3D.new()
-	label.text = "↑  LAND"
+	label.text = "↑  DATA"
 	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
 	label.font_size = 38
 	label.pixel_size = 0.009

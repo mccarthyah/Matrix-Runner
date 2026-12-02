@@ -2,11 +2,11 @@ import './style.css';
 import * as THREE from 'three';
 import {
   BASE_SPEED, MAX_SPEED, PLAYER_Z, SPAWN_Z, STUMBLE_DURATION,
-  BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, BOOST_MULTIPLIER, FALL_DEATH_Y, PATTERN_COUNT,
+  BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, BOOST_MULTIPLIER, PATTERN_COUNT,
   DEATH_DURATION, DEATH_SLOW_SCALE, REDUCED_DEATH_DURATION,
   MAGNET_PULL, MAGNET_RANGE, EntityKind,
   createPattern, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
-  resolveObstacleHit, scoreFor, speedForDistance, collidesWith, laneForX, supportHeightAt,
+  resolveObstacleHit, scoreFor, speedForDistance, collidesWith, laneForX, supportHeightAt, terrainDepth,
 } from './gameLogic.js';
 import { DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer } from './scene.js';
 import { SynthAudio } from './audio.js';
@@ -38,6 +38,7 @@ let shards = 0;
 let score = 0;
 let speed = BASE_SPEED;
 let nextRowAt = 24;
+let rowTerrainExtra = 0;
 let rowIndex = 0;
 let elapsed = 0;
 let menuTime = 0;
@@ -112,6 +113,7 @@ function startRun() {
   score = 0;
   speed = BASE_SPEED;
   nextRowAt = testMode ? Number.POSITIVE_INFINITY : 24;
+  rowTerrainExtra = 0;
   rowIndex = 0;
   elapsed = 0;
   shakeTime = 0;
@@ -160,14 +162,14 @@ function resumeRun() {
   audio.play('click');
 }
 
-function endRun(reason = 'hit') {
+function endRun() {
   if (state !== State.RUNNING) return;
   setState(State.DYING);
   deathTime = 0;
   deathScale = 1;
   deathOldBest = progress.best;
   player.enabled = false;
-  player.shatter(progress.reducedMotion, reason === 'fall' ? -30 : 0);
+  player.shatter(progress.reducedMotion, 0);
   recoveryGlyphs?.reset();
   stumbleTime = 0;
   toastTime = 0;
@@ -199,8 +201,8 @@ function finishEndRun() {
   $('retry-button').focus({ preventScroll: true });
 }
 
-function spawnEntity(kind, lane, z = SPAWN_Z, height, length) {
-  const entity = factory.create(kind, lane, z, height, length);
+function spawnEntity(kind, lane, z = SPAWN_Z, height, length, startHeight = 0) {
+  const entity = factory.create(kind, lane, z, height, length, startHeight);
   entityRoot.add(entity);
   entities.push(entity);
   return entity;
@@ -218,21 +220,25 @@ function spawnPattern() {
   if (rowIndex < 2) pattern = [0, 6, 7][rowIndex];
   const powerup = powerupForRow(rowIndex);
   rowIndex += 1;
-  for (const item of createPattern(pattern, Math.random, powerup)) {
-    spawnEntity(item.kind, item.lane, item.z, item.y, item.length);
+  const rows = createPattern(pattern, Math.random, powerup);
+  rowTerrainExtra = Math.max(0, terrainDepth(rows) - 17);
+  for (const item of rows) {
+    spawnEntity(item.kind, item.lane, item.z, item.y, item.length, item.startY);
   }
 }
 
 function clearEntities() {
   for (const entity of entities) {
     entityRoot?.remove(entity);
-    // Geometry and materials are shared by design; do not dispose them here.
+    entity.userData.ownedGeometry?.dispose();
+    // Shared geometry and materials remain owned by the factory.
   }
   entities = [];
 }
 
 function removeEntity(entity) {
   entityRoot.remove(entity);
+  entity.userData.ownedGeometry?.dispose();
   const index = entities.indexOf(entity);
   if (index >= 0) entities.splice(index, 1);
 }
@@ -468,13 +474,12 @@ function animate(now) {
     );
     player.tick(delta, speed, elapsed, supportHeight);
     player.updatePowerups(delta, magnetTime > 0, boostTime > 0, progress.reducedMotion);
-    if (player.group.position.y <= FALL_DEATH_Y) endRun('fall');
-    else updateEntities(travel, delta);
+    updateEntities(travel, delta);
     recoveryGlyphs.update(delta, stumbleTime > 0, progress.reducedMotion);
     if (state === State.RUNNING && distance >= nextRowAt) {
       spawnPattern();
       const progression = THREE.MathUtils.clamp((speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED), 0, 1);
-      const spacing = THREE.MathUtils.lerp(24, 17, progression);
+      const spacing = THREE.MathUtils.lerp(24, 17, progression) + rowTerrainExtra;
       nextRowAt = distance + spacing;
     }
     particles.trail(delta, player);
@@ -661,6 +666,7 @@ function installTestHooks() {
             crystalType: factory.shard.type,
             emissiveIntensity: factory.shard.emissiveIntensity,
             ringBrightness: Math.max(factory.shardRing.color.r, factory.shardRing.color.g, factory.shardRing.color.b),
+            ringChannels: [factory.shardRing.color.r, factory.shardRing.color.g, factory.shardRing.color.b],
             ringLuminance: factory.shardRing.color.r * 0.2126 + factory.shardRing.color.g * 0.7152 + factory.shardRing.color.b * 0.0722,
             bloomThreshold: bloom.threshold,
           },
@@ -679,12 +685,13 @@ function installTestHooks() {
     move: moveLane,
     jump,
     slide,
-    spawn: (kind, lane = 1, z = PLAYER_Z, height, length) => spawnEntity(kind, lane, z, height, length),
+    spawn: (kind, lane = 1, z = PLAYER_Z, height, length, startHeight = 0) => spawnEntity(kind, lane, z, height, length, startHeight),
     spawnPattern: (pattern, powerup = null) => createPattern(pattern, Math.random, powerup).map((item) => {
-      const entity = spawnEntity(item.kind, item.lane, item.z, item.y, item.length);
+      const entity = spawnEntity(item.kind, item.lane, item.z, item.y, item.length, item.startY);
       return {
         kind: item.kind, lane: item.lane, y: entity.userData.height ?? entity.position.y, z: entity.position.z,
         ...(entity.userData.length === undefined ? {} : { length: entity.userData.length }),
+        ...(entity.userData.startHeight === undefined ? {} : { startY: entity.userData.startHeight }),
       };
     }),
     spawnDirectedRow: (row) => {
@@ -702,6 +709,7 @@ function installTestHooks() {
       kind: entity.userData.kind, lane: entity.userData.lane,
       x: entity.position.x, y: entity.userData.height ?? entity.position.y, z: entity.position.z,
       ...(entity.userData.length === undefined ? {} : { length: entity.userData.length }),
+      ...(entity.userData.startHeight === undefined ? {} : { startY: entity.userData.startHeight }),
     })),
     setPlayer: ({ lane, x, y, slideTime, invulnerable, grounded, verticalVelocity }) => {
       if (lane !== undefined) player.lane = lane;

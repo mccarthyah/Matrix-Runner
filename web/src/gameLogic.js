@@ -19,12 +19,11 @@ export const REDUCED_DEATH_DURATION = 0.75;
 export const DEATH_SLOW_SCALE = 0.18;
 export const JUMP_APEX_TIME = JUMP_VELOCITY / GRAVITY;
 export const PATTERN_COUNT = 13;
-export const GAP_LENGTH = 5.4;
-export const LONG_GAP_LENGTH = 14;
-export const MAX_JUMPABLE_GAP = 8;
+export const RAMP_LENGTH = 6;
 export const PLATFORM_LENGTH = 4.5;
 export const PLATFORM_HEIGHT = 0.85;
-export const FALL_DEATH_Y = -0.9;
+export const GROUND_SNAP_DISTANCE = 0.6;
+export const TERRAIN_POWERUP_Z_OFFSET = 18;
 
 export function deathTimeScale(elapsed, reducedMotion = false) {
   const ramp = reducedMotion ? 0.12 : 0.22;
@@ -52,12 +51,12 @@ export const EntityKind = Object.freeze({
   SHARD: 'shard',
   MAGNET: 'magnet',
   BOOST: 'boost',
-  GAP: 'gap',
+  RAMP: 'ramp',
   PLATFORM: 'platform',
 });
 
 export function isTerrainKind(kind) {
-  return kind === EntityKind.GAP || kind === EntityKind.PLATFORM;
+  return kind === EntityKind.RAMP || kind === EntityKind.PLATFORM;
 }
 
 export function isPowerupKind(kind) {
@@ -100,16 +99,13 @@ export function laneForX(x) {
   return clampLane(Math.round((x - LANES[0]) / (LANES[1] - LANES[0])));
 }
 
-/**
- * Advance only vertical movement. Support is -Infinity over a hole. A grounded
- * runner walks off higher/lower edges instead of snapping to a new height.
- */
+/** Follow gradual terrain slopes while retaining ballistic jumps and edge falls. */
 export function stepVertical(body, delta, supportHeight = 0) {
   let { y, verticalVelocity, grounded } = body;
   const previousY = y;
   const hasSupport = Number.isFinite(supportHeight);
   if (grounded) {
-    if (!hasSupport || Math.abs(supportHeight - y) > 0.08) grounded = false;
+    if (!hasSupport || Math.abs(supportHeight - y) > GROUND_SNAP_DISTANCE) grounded = false;
     else {
       y = supportHeight;
       verticalVelocity = 0;
@@ -143,11 +139,15 @@ function terrainZ(entity) {
 
 function terrainLength(entity) {
   return entity.userData?.length ?? entity.length
-    ?? (terrainKind(entity) === EntityKind.GAP ? GAP_LENGTH : PLATFORM_LENGTH);
+    ?? (terrainKind(entity) === EntityKind.RAMP ? RAMP_LENGTH : PLATFORM_LENGTH);
 }
 
 function terrainHeight(entity) {
   return entity.userData?.height ?? entity.y ?? PLATFORM_HEIGHT;
+}
+
+function terrainStartHeight(entity) {
+  return entity.userData?.startHeight ?? entity.startY ?? 0;
 }
 
 function inTerrainBand(entity, lane, z, travel = 0) {
@@ -155,20 +155,32 @@ function inTerrainBand(entity, lane, z, travel = 0) {
     && Math.abs(terrainZ(entity) + travel - z) <= terrainLength(entity) * 0.5;
 }
 
-/** Return the surface under a lane, ignoring platform tops approached below. */
+export function terrainSurfaceHeightAt(entity, z, travel = 0) {
+  const endHeight = terrainHeight(entity);
+  if (terrainKind(entity) !== EntityKind.RAMP) return endHeight;
+  const length = terrainLength(entity);
+  const nearEdge = terrainZ(entity) + travel + length * 0.5;
+  const progress = Math.max(0, Math.min(1, (nearEdge - z) / length));
+  return terrainStartHeight(entity) + (endHeight - terrainStartHeight(entity)) * progress;
+}
+
+/** Return the continuous causeway or raised surface under a lane. */
 export function supportHeightAt(entities, lane, z, currentY = 0, travel = 0) {
-  let platformHeight = -Infinity;
-  let hasGap = false;
+  let support = 0;
   for (const entity of entities) {
-    if (!inTerrainBand(entity, lane, z, travel)) continue;
-    const kind = terrainKind(entity);
-    if (kind === EntityKind.GAP) hasGap = true;
-    if (kind === EntityKind.PLATFORM && currentY >= terrainHeight(entity) - 0.12) {
-      platformHeight = Math.max(platformHeight, terrainHeight(entity));
-    }
+    if (!isTerrainKind(terrainKind(entity)) || !inTerrainBand(entity, lane, z, travel)) continue;
+    const surface = terrainSurfaceHeightAt(entity, z, travel);
+    if (currentY >= surface - GROUND_SNAP_DISTANCE) support = Math.max(support, surface);
   }
-  if (Number.isFinite(platformHeight)) return platformHeight;
-  return hasGap ? -Infinity : 0;
+  return support;
+}
+
+export function terrainDepth(rows) {
+  const terrain = rows.filter((entity) => isTerrainKind(entity.kind));
+  if (terrain.length === 0) return 0;
+  const near = Math.max(...terrain.map((entity) => entity.z + entity.length * 0.5));
+  const far = Math.min(...terrain.map((entity) => entity.z - entity.length * 0.5));
+  return near - far;
 }
 
 export function collidesWith(kind, player) {
@@ -193,10 +205,11 @@ export function createPattern(pattern, random = Math.random, powerup = null) {
   const b = (a + 1 + Math.floor(random() * 2)) % 3;
   const safe = 3 - a - b;
   const rows = [];
-  const add = (kind, laneIndex, z = SPAWN_Z, y, length) => rows.push({
+  const add = (kind, laneIndex, z = SPAWN_Z, y, length, startY) => rows.push({
     kind, lane: laneIndex, z,
     ...(y === undefined ? {} : { y }),
     ...(length === undefined ? {} : { length }),
+    ...(startY === undefined ? {} : { startY }),
   });
   const shards = (laneIndex, z, count = 4) => {
     for (let i = 0; i < count; i += 1) add(EntityKind.SHARD, laneIndex, z - i * 2.2, SHARD_HEIGHT);
@@ -211,15 +224,30 @@ export function createPattern(pattern, random = Math.random, powerup = null) {
     add(EntityKind.BARRIER, laneIndex, z);
     jumpArc(laneIndex, z);
   };
-  const gap = (laneIndex, z = SPAWN_Z, length = GAP_LENGTH, withShards = true) => {
-    add(EntityKind.GAP, laneIndex, z, undefined, length);
-    if (withShards) jumpArc(laneIndex, z);
+  const ramp = (laneIndex, z, startHeight, endHeight, length = RAMP_LENGTH) => {
+    add(EntityKind.RAMP, laneIndex, z, endHeight, length, startHeight);
   };
-  const platform = (laneIndex, z, height = PLATFORM_HEIGHT, length = PLATFORM_LENGTH) => {
+  const platform = (laneIndex, z, height = PLATFORM_HEIGHT, length = PLATFORM_LENGTH, withShards = true) => {
     add(EntityKind.PLATFORM, laneIndex, z, height, length);
-    for (let i = 0; i < 5; i += 1) {
-      add(EntityKind.SHARD, laneIndex, z + 1.8 - i * 0.9, height + SHARD_HEIGHT);
+    if (withShards) {
+      const count = Math.max(3, Math.floor(length));
+      for (let i = 0; i < count; i += 1) {
+        add(EntityKind.SHARD, laneIndex, z + (count - 1) * 0.45 - i * 0.9, height + SHARD_HEIGHT);
+      }
     }
+  };
+  const hill = (laneIndex, z, height = PLATFORM_HEIGHT, withShards = true) => {
+    const rampOffset = PLATFORM_LENGTH * 0.5 + RAMP_LENGTH * 0.5;
+    ramp(laneIndex, z + rampOffset, 0, height);
+    platform(laneIndex, z, height, PLATFORM_LENGTH, withShards);
+    ramp(laneIndex, z - rampOffset, height, 0);
+  };
+  const terrace = (laneIndex, z, withShards = false) => {
+    ramp(laneIndex, z + 9.75, 0, 0.7);
+    platform(laneIndex, z + 5.25, 0.7, 3, withShards);
+    ramp(laneIndex, z + 0.75, 0.7, 1.4);
+    platform(laneIndex, z - 4.5, 1.4, PLATFORM_LENGTH, withShards);
+    ramp(laneIndex, z - 9.75, 1.4, 0);
   };
 
   switch (pattern) {
@@ -243,30 +271,29 @@ export function createPattern(pattern, random = Math.random, powerup = null) {
       barrier(a); shards((a + 1) % 3, SPAWN_Z + 4); break;
     case 8:
       add(EntityKind.BEAM, a); shards((a + 2) % 3, SPAWN_Z + 4); break;
-    case 9: // One lane drops away; jump it or choose either solid lane.
-      gap(a); shards(b, SPAWN_Z + 4); break;
-    case 10: // A full-width break makes jumping the universal response.
-      for (let i = 0; i < 3; i += 1) gap(i);
-      break;
-    case 11: // Optional elevated data route on an island over a long void.
-      gap(a, SPAWN_Z, LONG_GAP_LENGTH, false);
-      platform(a, SPAWN_Z, PLATFORM_HEIGHT, PLATFORM_LENGTH);
+    case 9: // Optional low hill; the other lanes remain on the base causeway.
+      hill(a, SPAWN_Z, PLATFORM_HEIGHT);
       shards(b, SPAWN_Z + 4);
       break;
-    case 12: // Raised section, short gap, then a higher landing platform.
-      platform(a, SPAWN_Z + 4, 0.75, 6);
-      gap(a, SPAWN_Z - 4, 4, false);
-      platform(a, SPAWN_Z - 10, 1.15, 5);
-      shards(b, SPAWN_Z + 4);
+    case 10: // The whole causeway rises, crests, and descends without a break.
+      for (let i = 0; i < 3; i += 1) hill(i, SPAWN_Z, 1.1, i === a);
+      break;
+    case 11: // Split-height routes introduce two elevations alongside a flat lane.
+      hill(a, SPAWN_Z, PLATFORM_HEIGHT);
+      hill(b, SPAWN_Z, 1.25, false);
+      shards(safe, SPAWN_Z + 4);
+      break;
+    case 12: // A two-level terrace climbs twice before returning to ground level.
+      for (let i = 0; i < 3; i += 1) terrace(i, SPAWN_Z, i === a);
       break;
     default:
       throw new RangeError(`Unknown pattern: ${pattern}`);
   }
 
   if (isPowerupKind(powerup)) {
-    // Vertical rows reserve clean track before their near edge. Other rows use
-    // the established pickup position behind the response row.
-    const z = SPAWN_Z + (rows.some((entity) => isTerrainKind(entity.kind)) ? 12 : POWERUP_Z_OFFSET);
+    // Terrain rows reserve flat track before their first uphill face.
+    const z = SPAWN_Z + (rows.some((entity) => isTerrainKind(entity.kind))
+      ? TERRAIN_POWERUP_Z_OFFSET : POWERUP_Z_OFFSET);
     const firstLane = lane();
     const candidates = Array.from({ length: 3 }, (_, index) => (firstLane + index) % 3);
     const clearLane = (candidate, avoidWalls) => !rows.some((entity) => entity.lane === candidate && (
@@ -296,24 +323,14 @@ export function shardsClearSolids(rows) {
   return shards.every((shard) => solids.every((solid) => !shardIntersectsSolid(shard, solid)));
 }
 
-export function gapCrossable(gap, rows) {
-  if ((gap.length ?? GAP_LENGTH) <= MAX_JUMPABLE_GAP) return true;
-  // A long void needs an intermediate landing island in the same lane.
-  return rows.some((entity) => entity.kind === EntityKind.PLATFORM && entity.lane === gap.lane
-    && Math.abs(entity.z - gap.z) + (entity.length ?? PLATFORM_LENGTH) * 0.5 < (gap.length ?? GAP_LENGTH) * 0.5);
-}
-
 export function rowHasSolution(rows) {
   const hazards = rows.filter((entity) => isObstacleKind(entity.kind) && entity.z === SPAWN_Z);
-  const gaps = rows.filter((entity) => entity.kind === EntityKind.GAP && entity.z === SPAWN_Z);
   for (let lane = 0; lane < 3; lane += 1) {
     const laneHazards = hazards.filter((entity) => entity.lane === lane);
-    const laneGaps = gaps.filter((entity) => entity.lane === lane);
-    const terrainPassable = laneGaps.every((gap) => gapCrossable(gap, rows));
     const obstaclesPassable = laneHazards.length === 0
-      || (laneGaps.length === 0 && laneHazards.every((entity) => entity.kind === EntityKind.BEAM))
+      || laneHazards.every((entity) => entity.kind === EntityKind.BEAM)
       || laneHazards.every((entity) => entity.kind === EntityKind.BARRIER);
-    if (terrainPassable && obstaclesPassable) return true;
+    if (obstaclesPassable) return true;
   }
   return false;
 }

@@ -6,11 +6,11 @@ import {
   DEATH_DURATION, DEATH_SLOW_SCALE, REDUCED_DEATH_DURATION,
   JUMP_APEX_TIME, MAGNET_DURATION, MAGNET_PULL, MAGNET_RANGE,
   PLAYER_COLLECTION_HEIGHT, POWERUP_ROW_INTERVAL, POWERUP_Z_OFFSET,
-  STUMBLE_DURATION, EntityKind, GAP_LENGTH, LONG_GAP_LENGTH, MAX_JUMPABLE_GAP,
-  PATTERN_COUNT, PLATFORM_HEIGHT, clampLane, collidesWith, createPattern, deathTimeScale,
-  gapCrossable, isObstacleKind, isPowerupKind, jumpHeightAt, powerupDuration, powerupForRow,
+  STUMBLE_DURATION, EntityKind, GROUND_SNAP_DISTANCE, RAMP_LENGTH,
+  PATTERN_COUNT, PLATFORM_HEIGHT, TERRAIN_POWERUP_Z_OFFSET, clampLane, collidesWith, createPattern, deathTimeScale,
+  isObstacleKind, isPowerupKind, isTerrainKind, jumpHeightAt, powerupDuration, powerupForRow,
   resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
-  shardsClearSolids, speedForDistance, stepVertical, supportHeightAt,
+  shardsClearSolids, speedForDistance, stepVertical, supportHeightAt, terrainDepth, terrainSurfaceHeightAt,
 } from '../src/gameLogic.js';
 
 test('score combines distance and data shards', () => {
@@ -101,17 +101,17 @@ test('generated power-ups are readable, unobstructed pickups rather than hazards
         const pickup = pickups[0];
         assert.equal(pickup.kind, kind);
         assert.equal(pickup.y, 1.15);
-        const hasTerrain = rows.some((entity) => [EntityKind.GAP, EntityKind.PLATFORM].includes(entity.kind));
-        assert.equal(pickup.z, -112 + (hasTerrain ? 12 : POWERUP_Z_OFFSET));
+        const hasTerrain = rows.some((entity) => isTerrainKind(entity.kind));
+        assert.equal(pickup.z, -112 + (hasTerrain ? TERRAIN_POWERUP_Z_OFFSET : POWERUP_Z_OFFSET));
         assert.equal(isObstacleKind(pickup.kind), false);
         assert.equal(rowHasSolution(rows), true);
         assert.equal(rows.some((entity) => entity !== pickup && entity.lane === pickup.lane
           && Math.abs(entity.z - pickup.z) < 2.5), false, 'pickup overlaps another entity');
         assert.equal(rows.some((entity) => entity.kind === EntityKind.WALL && entity.lane === pickup.lane), false,
           'pickup must not require passing through a firewall');
-        assert.equal(rows.some((entity) => [EntityKind.GAP, EntityKind.PLATFORM].includes(entity.kind)
+        assert.equal(rows.some((entity) => isTerrainKind(entity.kind)
           && entity.lane === pickup.lane && Math.abs(entity.z - pickup.z) <= entity.length * 0.5 + 0.75), false,
-        'pickup stays clear of holes and raised platform geometry');
+        'pickup stays on flat track before terrain geometry');
       }
     }
   }
@@ -160,19 +160,24 @@ test('solid clearance includes shard geometry and permits only the high point ab
   assert.equal(shardIntersectsSolid({ kind: EntityKind.SHARD, lane: 0, z: -20 }, wall), false);
 });
 
-test('support height distinguishes solid track, holes, and platforms approached from below', () => {
-  const terrain = [
-    { kind: EntityKind.GAP, lane: 1, z: 4, length: LONG_GAP_LENGTH },
-    { kind: EntityKind.PLATFORM, lane: 1, z: 4, length: 4.5, y: PLATFORM_HEIGHT },
-  ];
+test('support height follows uphill, downhill, and raised causeway surfaces', () => {
+  const ascent = { kind: EntityKind.RAMP, lane: 1, z: 4, length: RAMP_LENGTH, startY: 0, y: 1.2 };
+  const descent = { ...ascent, startY: 1.2, y: 0 };
   assert.equal(supportHeightAt([], 1, 4, 0), 0);
-  assert.equal(supportHeightAt(terrain, 0, 4, 0), 0, 'other lanes remain solid');
-  assert.equal(supportHeightAt(terrain, 1, 4, 0), -Infinity, 'below the island is open void');
-  assert.equal(supportHeightAt(terrain, 1, 4, 1), PLATFORM_HEIGHT, 'a descending runner can land on top');
-  assert.equal(supportHeightAt(terrain, 1, 12, 1), 0, 'track resumes beyond the far edge');
+  assert.equal(supportHeightAt([ascent], 0, 4, 0), 0, 'other lanes remain on the base causeway');
+  assert.equal(terrainSurfaceHeightAt(ascent, 7), 0);
+  assert.equal(terrainSurfaceHeightAt(ascent, 4), 0.6);
+  assert.equal(terrainSurfaceHeightAt(ascent, 1), 1.2);
+  assert.equal(terrainSurfaceHeightAt(descent, 4), 0.6);
+  assert.equal(supportHeightAt([ascent], 1, 4, 0.6), 0.6);
+  assert.equal(supportHeightAt([ascent], 1, 11, 1.2), 0, 'base track resumes beyond the near edge');
+
+  const platform = { kind: EntityKind.PLATFORM, lane: 1, z: 4, length: 4.5, y: PLATFORM_HEIGHT };
+  assert.equal(supportHeightAt([platform], 1, 4, 0), 0, 'a raised side approached below does not teleport the runner');
+  assert.equal(supportHeightAt([platform], 1, 4, PLATFORM_HEIGHT), PLATFORM_HEIGHT);
 });
 
-test('vertical physics lands on raised surfaces and falls naturally off edges', () => {
+test('vertical physics follows slopes, preserves jumps, and drops safely onto base track', () => {
   const landing = stepVertical({ y: 1, verticalVelocity: -2, grounded: false }, 0.1, PLATFORM_HEIGHT);
   assert.equal(landing.y, PLATFORM_HEIGHT);
   assert.equal(landing.verticalVelocity, 0);
@@ -180,46 +185,71 @@ test('vertical physics lands on raised surfaces and falls naturally off edges', 
   assert.equal(landing.landed, true);
 
   const platformJump = stepVertical({ y: PLATFORM_HEIGHT, verticalVelocity: 11.5, grounded: false }, 1 / 60, PLATFORM_HEIGHT);
-  assert.ok(platformJump.y > PLATFORM_HEIGHT, 'jump velocity is unchanged on a platform');
+  assert.ok(platformJump.y > PLATFORM_HEIGHT, 'jump velocity is unchanged on raised terrain');
   assert.equal(platformJump.grounded, false);
 
-  const edgeFall = stepVertical({ y: PLATFORM_HEIGHT, verticalVelocity: 0, grounded: true }, 1 / 60, -Infinity);
-  assert.ok(edgeFall.y < PLATFORM_HEIGHT, 'walking beyond support starts a fall');
-  assert.equal(edgeFall.grounded, false);
+  const slopeStep = stepVertical({ y: 0.45, verticalVelocity: 0, grounded: true }, 0.05, 0.82);
+  assert.equal(slopeStep.y, 0.82);
+  assert.equal(slopeStep.grounded, true, 'grounded movement follows a gradual downhill');
 
+  const edgeDrop = stepVertical({ y: 1.4, verticalVelocity: 0, grounded: true }, 1 / 60, 0);
+  assert.ok(edgeDrop.y < 1.4, 'a large terrace edge starts an ordinary drop');
+  assert.equal(edgeDrop.grounded, false);
   const groundLanding = stepVertical({ y: 0.1, verticalVelocity: -1, grounded: false }, 0.1, 0);
   assert.equal(groundLanding.y, 0);
   assert.equal(groundLanding.grounded, true);
 });
 
-test('vertical patterns provide readable jump and platform routes', () => {
+test('terrain patterns provide continuous hills, split elevations, and terraces without holes', () => {
   for (let sample = 0; sample < 100; sample += 1) {
-    const singleGap = createPattern(9);
-    assert.equal(singleGap.filter((entity) => entity.kind === EntityKind.GAP).length, 1);
-    assert.ok(singleGap.find((entity) => entity.kind === EntityKind.GAP).length <= MAX_JUMPABLE_GAP);
+    const hill = createPattern(9);
+    assert.equal(hill.filter((entity) => entity.kind === EntityKind.RAMP).length, 2);
+    assert.equal(hill.filter((entity) => entity.kind === EntityKind.PLATFORM).length, 1);
 
-    const fullGap = createPattern(10);
-    assert.equal(fullGap.filter((entity) => entity.kind === EntityKind.GAP).length, 3);
-    assert.equal(fullGap.filter((entity) => entity.kind === EntityKind.GAP).every((gap) => gap.length === GAP_LENGTH), true);
-    assert.equal(rowHasSolution(fullGap), true);
+    const fullHill = createPattern(10);
+    assert.equal(fullHill.filter((entity) => entity.kind === EntityKind.RAMP).length, 6);
+    assert.equal(fullHill.filter((entity) => entity.kind === EntityKind.PLATFORM).length, 3);
+    assert.equal(rowHasSolution(fullHill), true);
 
-    const island = createPattern(11);
-    const longGap = island.find((entity) => entity.kind === EntityKind.GAP);
-    assert.equal(longGap.length, LONG_GAP_LENGTH);
-    assert.equal(gapCrossable(longGap, island), true, 'long gap contains a landing island');
-    assert.ok(island.some((entity) => entity.kind === EntityKind.PLATFORM && entity.y === PLATFORM_HEIGHT));
+    const split = createPattern(11);
+    assert.deepEqual(split.filter((entity) => entity.kind === EntityKind.PLATFORM).map((entity) => entity.y).sort(), [0.85, 1.25]);
 
-    const ascending = createPattern(12);
-    assert.deepEqual(ascending.filter((entity) => entity.kind === EntityKind.PLATFORM).map((entity) => entity.y), [0.75, 1.15]);
-    assert.equal(ascending.find((entity) => entity.kind === EntityKind.GAP).length, 4);
+    const terrace = createPattern(12);
+    assert.equal(terrace.filter((entity) => entity.kind === EntityKind.RAMP).length, 9);
+    assert.equal(terrace.filter((entity) => entity.kind === EntityKind.PLATFORM).length, 6);
+    assert.equal(terrainDepth(terrace), 25.5);
+    for (let lane = 0; lane < 3; lane += 1) {
+      assert.deepEqual(terrace.filter((entity) => entity.kind === EntityKind.PLATFORM && entity.lane === lane)
+        .map((entity) => entity.y).sort(), [0.7, 1.4]);
+    }
+
+    for (const rows of [hill, fullHill, split, terrace]) {
+      assert.equal(rows.some((entity) => entity.kind === 'gap'), false, 'terrain contains no holes');
+      assert.equal(rows.filter((entity) => isTerrainKind(entity.kind)).every((entity) => entity.y >= 0 && (entity.startY ?? 0) >= 0), true);
+    }
   }
 });
 
-test('an unbridged full-width long void is rejected', () => {
-  const rows = [0, 1, 2].map((lane) => ({ kind: EntityKind.GAP, lane, z: -112, length: LONG_GAP_LENGTH }));
-  assert.equal(rowHasSolution(rows), false);
-  const bridged = [...rows, { kind: EntityKind.PLATFORM, lane: 1, z: -112, length: 4.5, y: PLATFORM_HEIGHT }];
-  assert.equal(rowHasSolution(bridged), true, 'one usable island supplies a route');
+test('every terrain route remains grounded at maximum boosted frame travel', () => {
+  const frameTravel = MAX_SPEED * BOOST_MULTIPLIER * 0.05;
+  for (let pattern = 9; pattern < PATTERN_COUNT; pattern += 1) {
+    const rows = createPattern(pattern);
+    for (let lane = 0; lane < 3; lane += 1) {
+      const terrain = rows.filter((entity) => isTerrainKind(entity.kind) && entity.lane === lane);
+      if (terrain.length === 0) continue;
+      const near = Math.max(...terrain.map((entity) => entity.z + entity.length * 0.5));
+      const far = Math.min(...terrain.map((entity) => entity.z - entity.length * 0.5));
+      let y = 0;
+      for (let z = near; z >= far; z -= frameTravel) {
+        const support = supportHeightAt(rows, lane, z, y);
+        assert.ok(Number.isFinite(support) && support >= 0, 'the base causeway is always present');
+        const vertical = stepVertical({ y, verticalVelocity: 0, grounded: true }, 0.05, support);
+        assert.equal(vertical.grounded, true, `pattern ${pattern} lane ${lane} loses grounding on a slope`);
+        y = vertical.y;
+      }
+      assert.equal(supportHeightAt(rows, lane, far - 1, 0), 0);
+    }
+  }
 });
 
 test('a row of full firewalls is correctly rejected', () => {
