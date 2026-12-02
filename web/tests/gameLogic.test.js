@@ -7,8 +7,9 @@ import {
   JUMP_APEX_TIME, MAGNET_DURATION, MAGNET_PULL, MAGNET_RANGE,
   PLAYER_COLLECTION_HEIGHT, POWERUP_ROW_INTERVAL, POWERUP_Z_OFFSET,
   STUMBLE_DURATION, EntityKind, GROUND_SNAP_DISTANCE, RAMP_LENGTH,
-  PATTERN_COUNT, PLATFORM_HEIGHT, TERRAIN_POWERUP_Z_OFFSET, clampLane, collidesWith, createPattern, deathTimeScale,
-  isObstacleKind, isPowerupKind, isTerrainKind, jumpHeightAt, powerupDuration, powerupForRow,
+  PATTERN_COUNT, PLATFORM_HEIGHT, STANDARD_PATTERN_COUNT, TERRAIN_POWERUP_Z_OFFSET, TURN_ROW_INTERVAL,
+  clampLane, collidesWith, createPattern, deathTimeScale, isObstacleKind, isPowerupKind, isTerrainKind, jumpHeightAt,
+  powerupDuration, powerupForRow, resolveTurn, turnAllows, turnPatternForRow,
   resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
   shardsClearSolids, speedForDistance, stepVertical, supportHeightAt, terrainDepth, terrainSurfaceHeightAt,
 } from '../src/gameLogic.js';
@@ -70,7 +71,7 @@ test('fatal shatter eases into slow motion and offers a softer reduced-motion se
   assert.ok(REDUCED_DEATH_DURATION < DEATH_DURATION);
 });
 
-test('all thirteen procedural patterns always have a solution', () => {
+test('all sixteen procedural patterns always have a solution', () => {
   for (let pattern = 0; pattern < PATTERN_COUNT; pattern += 1) {
     for (let sample = 0; sample < 500; sample += 1) {
       const rows = createPattern(pattern);
@@ -79,16 +80,54 @@ test('all thirteen procedural patterns always have a solution', () => {
   }
 });
 
-test('power-ups alternate on every fifth procedural row', () => {
-  assert.equal(POWERUP_ROW_INTERVAL, 5);
+test('power-ups alternate less often and never overlap junction rows', () => {
+  assert.equal(POWERUP_ROW_INTERVAL, 10);
   assert.equal(powerupForRow(0), null);
-  assert.equal(powerupForRow(4), null);
-  assert.equal(powerupForRow(5), EntityKind.MAGNET);
-  assert.equal(powerupForRow(10), EntityKind.BOOST);
-  assert.equal(powerupForRow(15), EntityKind.MAGNET);
+  assert.equal(powerupForRow(5), null);
+  assert.equal(powerupForRow(9), null);
+  assert.equal(powerupForRow(10), EntityKind.MAGNET);
+  assert.equal(powerupForRow(20), EntityKind.BOOST);
+  assert.equal(powerupForRow(30), EntityKind.MAGNET);
+  assert.equal(powerupForRow(60), EntityKind.BOOST);
+  assert.equal(powerupForRow(70), null, 'junction rows reserve the track for turn input');
+  assert.equal(powerupForRow(80), EntityKind.MAGNET, 'a skipped junction does not break the alternation');
+  assert.equal(powerupForRow(90), EntityKind.BOOST);
+  assert.equal(powerupForRow(100), EntityKind.MAGNET);
+  assert.equal(powerupForRow(140), null);
+  assert.equal(powerupForRow(150), EntityKind.MAGNET);
+  assert.equal(powerupForRow(160), EntityKind.BOOST);
   assert.equal(powerupDuration(EntityKind.MAGNET), MAGNET_DURATION);
   assert.equal(powerupDuration(EntityKind.BOOST), BOOST_DURATION);
   assert.equal(powerupDuration(EntityKind.SHARD), 0);
+});
+
+test('director schedules left, right, and two-way 90 degree junctions', () => {
+  assert.equal(TURN_ROW_INTERVAL, 7);
+  assert.equal(turnPatternForRow(0), null);
+  assert.equal(turnPatternForRow(6), null);
+  assert.equal(turnPatternForRow(7), 13);
+  assert.equal(turnPatternForRow(14), 14);
+  assert.equal(turnPatternForRow(21), 15);
+  assert.equal(turnPatternForRow(28), 13);
+  assert.equal(STANDARD_PATTERN_COUNT, 13);
+  for (const [pattern, turn] of [[13, 'left'], [14, 'right'], [15, 'both']]) {
+    const rows = createPattern(pattern, Math.random, EntityKind.MAGNET);
+    assert.deepEqual(rows, [{ kind: EntityKind.TURN, lane: 1, z: -112, turn }]);
+  }
+});
+
+test('turn choices accept only open branches and safely auto-correct misses', () => {
+  assert.equal(turnAllows('left', -1), true);
+  assert.equal(turnAllows('left', 1), false);
+  assert.equal(turnAllows('right', 1), true);
+  assert.equal(turnAllows('right', -1), false);
+  assert.equal(turnAllows('both', -1), true);
+  assert.equal(turnAllows('both', 1), true);
+  assert.equal(turnAllows('both', 0), false);
+  assert.deepEqual(resolveTurn('left', -1), { valid: true, direction: -1 });
+  assert.deepEqual(resolveTurn('right', 0), { valid: false, direction: 1 });
+  assert.deepEqual(resolveTurn('left', 1), { valid: false, direction: -1 });
+  assert.deepEqual(resolveTurn('both', 0), { valid: false, direction: -1 });
 });
 
 test('generated power-ups are readable, unobstructed pickups rather than hazards', () => {
@@ -97,6 +136,10 @@ test('generated power-ups are readable, unobstructed pickups rather than hazards
       for (let sample = 0; sample < 100; sample += 1) {
         const rows = createPattern(pattern, Math.random, kind);
         const pickups = rows.filter((entity) => isPowerupKind(entity.kind));
+        if (rows.some((entity) => entity.kind === EntityKind.TURN)) {
+          assert.equal(pickups.length, 0, 'junctions do not distract with power-ups');
+          continue;
+        }
         assert.equal(pickups.length, 1);
         const pickup = pickups[0];
         assert.equal(pickup.kind, kind);

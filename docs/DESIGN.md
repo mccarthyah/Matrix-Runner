@@ -27,18 +27,27 @@ The opening is authored to teach the visual language without a separate tutorial
 | Data shard | Shaded mint prism with a bright but bounded white halo | Collect for 100 points |
 | Magnet | Cyan horseshoe inside a rotating field | Attract nearby shards for 8 seconds |
 | Boost | Amber core and chevrons | Gain 6 seconds of speed and invulnerability |
+| Junction | Solid crossroads with amber 90° signs and open branch arrows | Queue left/right input; some junctions accept either |
 
 Pattern types include single hazards, mixed hazards, twin firewalls with one opening, all-lane jump rows, all-lane slide rows, and collectible-only breathers. Every low barrier carries a five-shard arc (`2.70 → 3.15 → 3.30 → 3.15 → 2.70` units high, rounded) sampled from the actual ballistic equation `11.5t − 15t²` around the jump apex. The spatial samples use a 24 m/s reference speed; collection tests verify the complete arc remains collectible in one jump from 18 through 34 m/s, including a live maximum-speed browser jump. Full firewalls never contain shard trails; ground-level trails may remain beneath slidable trace beams. Placement tests use conservative shard and obstacle bounds to preserve these clearances. Spacing contracts gradually as speed increases.
 
 ## Power-up pickups
 
-Every fifth procedural row contains one power-up, alternating Magnet then Boost. The pickup sits behind the obstacle-response row in a lane that does not overlap another entity or require passing through a firewall. Pickups are collected automatically on contact and do not count as data shards.
+Every tenth procedural row contains one power-up, alternating Magnet then Boost—half the former frequency. Junction rows contain no power-ups. The pickup sits behind the obstacle-response row in a lane that does not overlap another entity or require passing through a firewall. Pickups are collected automatically on contact and do not count as data shards.
 
 **Magnet** lasts **8 seconds**. Shards within 14 metres ahead of the runner curve toward its collection centre, including shards in other lanes and above ground level. The attraction is strong enough to converge across all three lanes at maximum boosted speed. A cyan runner ring and particle trail reinforce the active HUD timer.
 
 **Boost** lasts **6 seconds**, multiplies normal speed by **1.35×**, and grants temporary invulnerability. Contact with a barrier, trace beam, or firewall destroys that obstacle in an amber burst instead of causing instability or a fatal second hit. Avoiding an obstacle cleanly by jumping or sliding does not count as contact. Boost does not award obstacle-destruction points or compress row spacing beyond the normal maximum-speed spacing. An amber aura, denser trail, speed treatment, and HUD timer communicate the effect.
 
 Magnet and Boost operate independently and can be active together. Collecting the same type again resets its duration rather than adding time or stacking its effect. Pausing freezes both timers and aura animation; expiry restores normal speed and effects. Restarting, returning to the menu, or dying clears both power-ups. Reduced motion keeps a steady aura rather than pulsing it.
+
+## 90-degree junctions
+
+Every seventh director row is a solid junction instead of an obstacle/terrain row. Junction types cycle deterministically through **left-only**, **right-only**, and **two-way** so all three appear regularly without making every run identical. Amber forward barriers close the straight route, while large arrows and open side branches communicate the permitted turns. The three junction patterns bring the total pattern count to sixteen, but ordinary random rows still draw from the original thirteen.
+
+Within **22 metres** of a junction, left/right keyboard, swipe, or touch input queues that turn instead of changing lanes. A two-way junction accepts either direction. At the crossing, the entire continuous course rotates exactly **90° around the runner**; future entities and recycled track continue in the same runner-local frame, and the chase camera swings onto the new heading. Reduced motion uses a faster camera transition. Consecutive turns accumulate correctly, and ordinary lane changes, jumping, sliding, terrain support, scoring, and collisions keep their existing local rules.
+
+Missing input or selecting a blocked branch auto-corrects onto an open route and applies the normal connection-instability response. A second unresolved hit can therefore still be fatal, but a junction itself never creates a void or fall death. Boost protects against the missed-turn penalty while the course still turns. No power-up competes for attention on a junction row.
 
 ## Ramps, raised causeways, and vertical movement
 

@@ -9,7 +9,9 @@ export const BOOST_DURATION = 6;
 export const BOOST_MULTIPLIER = 1.35;
 export const MAGNET_RANGE = 14;
 export const MAGNET_PULL = 12;
-export const POWERUP_ROW_INTERVAL = 5;
+export const POWERUP_ROW_INTERVAL = 10;
+export const TURN_ROW_INTERVAL = 7;
+export const TURN_INPUT_DISTANCE = 22;
 export const POWERUP_Z_OFFSET = -10;
 export const SHARD_HEIGHT = 1.15;
 export const JUMP_VELOCITY = 11.5;
@@ -18,7 +20,8 @@ export const DEATH_DURATION = 1.4;
 export const REDUCED_DEATH_DURATION = 0.75;
 export const DEATH_SLOW_SCALE = 0.18;
 export const JUMP_APEX_TIME = JUMP_VELOCITY / GRAVITY;
-export const PATTERN_COUNT = 13;
+export const STANDARD_PATTERN_COUNT = 13;
+export const PATTERN_COUNT = 16;
 export const RAMP_LENGTH = 6;
 export const PLATFORM_LENGTH = 4.5;
 export const PLATFORM_HEIGHT = 0.85;
@@ -53,6 +56,7 @@ export const EntityKind = Object.freeze({
   BOOST: 'boost',
   RAMP: 'ramp',
   PLATFORM: 'platform',
+  TURN: 'turn',
 });
 
 export function isTerrainKind(kind) {
@@ -71,9 +75,27 @@ export function isObstacleKind(kind) {
   return kind === EntityKind.BARRIER || kind === EntityKind.BEAM || kind === EntityKind.WALL;
 }
 
+export function turnPatternForRow(rowIndex) {
+  if (rowIndex <= 0 || rowIndex % TURN_ROW_INTERVAL !== 0) return null;
+  return 13 + ((rowIndex / TURN_ROW_INTERVAL - 1) % 3);
+}
+
+export function turnAllows(turn, direction) {
+  if (direction !== -1 && direction !== 1) return false;
+  return turn === 'both' || (turn === 'left' && direction === -1) || (turn === 'right' && direction === 1);
+}
+
+/** Invalid or missing input auto-corrects onto a solid route and reports the miss. */
+export function resolveTurn(turn, selectedDirection = 0) {
+  const valid = turnAllows(turn, selectedDirection);
+  return { valid, direction: valid ? selectedDirection : turn === 'right' ? 1 : -1 };
+}
+
 export function powerupForRow(rowIndex) {
-  if (rowIndex <= 0 || rowIndex % POWERUP_ROW_INTERVAL !== 0) return null;
-  return (rowIndex / POWERUP_ROW_INTERVAL) % 2 === 1 ? EntityKind.MAGNET : EntityKind.BOOST;
+  if (rowIndex <= 0 || rowIndex % POWERUP_ROW_INTERVAL !== 0 || turnPatternForRow(rowIndex) !== null) return null;
+  const skippedJunctions = Math.floor(rowIndex / (POWERUP_ROW_INTERVAL * TURN_ROW_INTERVAL));
+  const pickupIndex = rowIndex / POWERUP_ROW_INTERVAL - 1 - skippedJunctions;
+  return pickupIndex % 2 === 0 ? EntityKind.MAGNET : EntityKind.BOOST;
 }
 
 export function powerupDuration(kind) {
@@ -196,7 +218,7 @@ export function resolveObstacleHit(stumbleTime) {
 }
 
 /**
- * Thirteen readable rows. Every row has a lane or a universal action that survives.
+ * Thirteen obstacle/terrain rows plus left, right, and two-way junctions.
  * The returned plain data is shared by the renderer and the rules tests.
  */
 export function createPattern(pattern, random = Math.random, powerup = null) {
@@ -286,11 +308,16 @@ export function createPattern(pattern, random = Math.random, powerup = null) {
     case 12: // A two-level terrace climbs twice before returning to ground level.
       for (let i = 0; i < 3; i += 1) terrace(i, SPAWN_Z, i === a);
       break;
+    case 13:
+    case 14:
+    case 15:
+      rows.push({ kind: EntityKind.TURN, lane: 1, z: SPAWN_Z, turn: ['left', 'right', 'both'][pattern - 13] });
+      break;
     default:
       throw new RangeError(`Unknown pattern: ${pattern}`);
   }
 
-  if (isPowerupKind(powerup)) {
+  if (isPowerupKind(powerup) && !rows.some((entity) => entity.kind === EntityKind.TURN)) {
     // Terrain rows reserve flat track before their first uphill face.
     const z = SPAWN_Z + (rows.some((entity) => isTerrainKind(entity.kind))
       ? TERRAIN_POWERUP_Z_OFFSET : POWERUP_Z_OFFSET);
