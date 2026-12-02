@@ -4,10 +4,10 @@ import {
   BASE_SPEED, MAX_SPEED, PLAYER_Z, SPAWN_Z, STUMBLE_DURATION,
   BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, BOOST_MULTIPLIER, STANDARD_PATTERN_COUNT,
   DEATH_DURATION, DEATH_SLOW_SCALE, REDUCED_DEATH_DURATION, TURN_INPUT_DISTANCE,
-  MAGNET_PULL, MAGNET_RANGE, EntityKind,
+  TURN_START_OFFSET, TURN_DURATION, TURN_TRACK_REVEAL, MAGNET_PULL, MAGNET_RANGE, EntityKind,
   createPattern, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
   resolveObstacleHit, resolveTurn, scoreFor, speedForDistance, collidesWith, laneForX,
-  supportHeightAt, terrainDepth, turnPatternForRow,
+  supportHeightAt, terrainDepth, turnEase, turnPatternForRow,
 } from './gameLogic.js';
 import { DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer } from './scene.js';
 import { SynthAudio } from './audio.js';
@@ -37,6 +37,7 @@ let courseHeading = 0;
 let cameraHeading = 0;
 let turnCount = 0;
 let lastTurnDirection = 0;
+let activeTurn = null;
 const factory = new EntityFactory();
 let entities = [];
 let distance = 0;
@@ -96,23 +97,71 @@ function resetCourse() {
   cameraHeading = 0;
   turnCount = 0;
   lastTurnDirection = 0;
+  activeTurn = null;
+  player.turnYaw = 0;
+  world.setForwardLimit(null);
   camera.position.set(1.2, 4.8, 12.5);
   camera.lookAt(0, 1.35, -7);
 }
 
-function performTurn(direction) {
-  const angle = -direction * Math.PI * 0.5;
-  const pivot = player.group.getWorldPosition(new THREE.Vector3());
-  const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle);
-  const relativeOrigin = courseRoot.position.clone().sub(pivot).applyQuaternion(rotation);
-  courseRoot.position.copy(pivot).add(relativeOrigin);
-  courseRoot.quaternion.premultiply(rotation);
-  courseRoot.updateMatrixWorld(true);
-  courseHeading += angle;
-  turnCount += 1;
+function beginTurn(direction, junction) {
+  const cutoffZ = junction.position.z - 4.65;
+  const index = entities.indexOf(junction);
+  if (index >= 0) entities.splice(index, 1);
+  // The junction stays world-fixed while the new course and chase camera steer into it.
+  scene.attach(junction);
+  junction.userData.worldFixed = true;
+  junction.userData.forwardBarrier.visible = false;
+  activeTurn = {
+    entity: junction, direction, elapsed: 0, progress: 0, cutoffZ,
+    startHeading: courseHeading, angle: -direction * Math.PI * 0.5,
+    startPosition: courseRoot.position.clone(), startQuaternion: courseRoot.quaternion.clone(),
+    pivot: player.group.getWorldPosition(new THREE.Vector3()),
+  };
   lastTurnDirection = direction;
-  showToast(`${direction < 0 ? 'LEFT' : 'RIGHT'} TURN // 90°`, 1.2);
+  world.setForwardLimit(cutoffZ);
+  showToast(`${direction < 0 ? 'LEFT' : 'RIGHT'} PATH // STEERING`, 1.2);
   audio.play('move');
+}
+
+function updateTurn(delta, travel) {
+  if (!activeTurn) {
+    player.turnYaw = 0;
+    return;
+  }
+  const turn = activeTurn;
+  turn.elapsed += delta;
+  const linearProgress = Math.min(1, turn.elapsed / TURN_DURATION);
+  const progress = turnEase(linearProgress);
+  turn.progress = progress;
+  const angle = turn.angle * progress;
+  const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+  const relativeOrigin = turn.startPosition.clone().sub(turn.pivot).applyQuaternion(rotation);
+  courseRoot.position.copy(turn.pivot).add(relativeOrigin);
+  courseRoot.quaternion.copy(turn.startQuaternion).premultiply(rotation);
+  courseRoot.updateMatrixWorld(true);
+  courseHeading = turn.startHeading + angle;
+  turn.cutoffZ += travel;
+  turn.entity.position.add(new THREE.Vector3(0, 0, travel).applyAxisAngle(new THREE.Vector3(0, 1, 0), courseHeading));
+  player.turnYaw = -turn.direction * Math.sin(progress * Math.PI) * 0.48;
+  world.setForwardLimit(progress < TURN_TRACK_REVEAL ? turn.cutoffZ : null);
+
+  if (linearProgress >= 1) {
+    courseHeading = turn.startHeading + turn.angle;
+    turnCount += 1;
+    courseRoot.attach(turn.entity);
+    turn.entity.userData.worldFixed = false;
+    entities.push(turn.entity);
+    activeTurn = null;
+    player.turnYaw = 0;
+    world.setForwardLimit(null);
+  }
+}
+
+function updateJunctionVisibility() {
+  if (activeTurn) return;
+  const junction = entities.find((entity) => entity.userData.kind === EntityKind.TURN && !entity.userData.checked);
+  world.setForwardLimit(junction ? junction.position.z - 4.65 : null);
 }
 
 function showMenu() {
@@ -264,12 +313,19 @@ function spawnPattern() {
 }
 
 function clearEntities() {
+  if (activeTurn) {
+    activeTurn.entity.parent?.remove(activeTurn.entity);
+    activeTurn.entity.userData.ownedGeometry?.dispose();
+    activeTurn = null;
+  }
   for (const entity of entities) {
-    entityRoot?.remove(entity);
+    entity.parent?.remove(entity);
     entity.userData.ownedGeometry?.dispose();
     // Shared geometry and materials remain owned by the factory.
   }
   entities = [];
+  player.turnYaw = 0;
+  world?.setForwardLimit(null);
 }
 
 function removeEntity(entity) {
@@ -349,7 +405,8 @@ function updateEntities(travel, delta) {
     }
     const dx = Math.abs(entity.position.x - player.group.position.x);
     if (kind === EntityKind.TURN) {
-      const crossedTurn = previousZ <= PLAYER_Z && entity.position.z >= PLAYER_Z;
+      const turnStart = PLAYER_Z - TURN_START_OFFSET;
+      const crossedTurn = previousZ <= turnStart && entity.position.z >= turnStart;
       if (crossedTurn && !entity.userData.checked) {
         entity.userData.checked = true;
         const result = resolveTurn(entity.userData.turn, entity.userData.selectedTurn);
@@ -357,9 +414,9 @@ function updateEntities(travel, delta) {
           handleObstacleHit();
           if (state !== State.RUNNING) return;
         }
-        performTurn(result.direction);
+        beginTurn(result.direction, entity);
         if (!result.valid) {
-          showToast(boostTime > 0 ? 'BOOST // TURN AUTO-CORRECT' : 'MISSED TURN // AUTO-CORRECT', 1.8);
+          showToast(boostTime > 0 ? 'BOOST // SAFE AUTO-TURN' : 'MISSED INPUT // AUTO-TURN', 1.8);
         }
       }
       continue;
@@ -497,14 +554,14 @@ function updateTouchVisibility() {
 }
 
 function moveLane(direction) {
-  if (state !== State.RUNNING) return;
+  if (state !== State.RUNNING || activeTurn) return;
   const junction = entities.find((entity) => entity.userData.kind === EntityKind.TURN
     && !entity.userData.checked
     && entity.position.z >= PLAYER_Z - TURN_INPUT_DISTANCE
-    && entity.position.z <= PLAYER_Z + 0.75);
+    && entity.position.z + TURN_START_OFFSET <= PLAYER_Z + 0.75);
   if (junction) {
     junction.userData.selectedTurn = direction;
-    showToast(`${direction < 0 ? 'LEFT' : 'RIGHT'} INPUT // TURN QUEUED`, 0.9);
+    showToast(`${direction < 0 ? 'LEFT' : 'RIGHT'} PATH // SELECTED`, 0.9);
     audio.play('move');
     return;
   }
@@ -538,12 +595,14 @@ function animate(now) {
     distance += travel;
     score = scoreFor(distance, shards);
     world.advance(travel, delta);
+    updateTurn(delta, travel);
     const supportHeight = supportHeightAt(
       entities, laneForX(player.group.position.x), PLAYER_Z, player.group.position.y, travel,
     );
     player.tick(delta, speed, elapsed, supportHeight);
     player.updatePowerups(delta, magnetTime > 0, boostTime > 0, progress.reducedMotion);
     updateEntities(travel, delta);
+    updateJunctionVisibility();
     recoveryGlyphs.update(delta, stumbleTime > 0, progress.reducedMotion);
     if (state === State.RUNNING && distance >= nextRowAt) {
       spawnPattern();
@@ -685,7 +744,14 @@ function installTestHooks() {
       return {
         state, distance, shards, score, speed, stumbleTime, magnetTime, boostTime, smashedObstacles, shakeTime, flashOpacity,
         deathTime, deathScale,
-        course: { heading: courseHeading, cameraHeading, turnCount, lastTurnDirection },
+        course: {
+          heading: courseHeading, cameraHeading, turnCount, lastTurnDirection,
+          turning: Boolean(activeTurn), turnProgress: activeTurn?.progress ?? 0,
+          turnDuration: TURN_DURATION, forwardLimit: world.forwardLimit ?? null,
+          visibleForwardTrackChunks: world.forwardTrackChunkCount(),
+          visibleTrackChunks: world.chunks.filter((chunk) => chunk.userData.track.visible).length,
+          totalTrackChunks: world.chunks.length,
+        },
         screenFlashOpacity: Number($('impact-flash').style.opacity), entityCount: entities.length,
         player: {
           lane: player.lane, x: player.group.position.x, y: player.group.position.y, slideTime: player.slideTime,
@@ -779,12 +845,16 @@ function installTestHooks() {
       }));
     },
     clearEntities,
-    getEntities: () => entities.map((entity) => ({
+    getEntities: () => [...entities, ...(activeTurn ? [activeTurn.entity] : [])].map((entity) => ({
       kind: entity.userData.kind, lane: entity.userData.lane,
       x: entity.position.x, y: entity.userData.height ?? entity.position.y, z: entity.position.z,
       ...(entity.userData.length === undefined ? {} : { length: entity.userData.length }),
       ...(entity.userData.startHeight === undefined ? {} : { startY: entity.userData.startHeight }),
-      ...(entity.userData.turn === undefined ? {} : { turn: entity.userData.turn, selectedTurn: entity.userData.selectedTurn }),
+      ...(entity.userData.turn === undefined ? {} : {
+        turn: entity.userData.turn, selectedTurn: entity.userData.selectedTurn,
+        branchLength: entity.userData.branchLength, branchCount: entity.userData.branchCount,
+        forwardBlocked: entity.userData.forwardBlocked, worldFixed: Boolean(entity.userData.worldFixed),
+      }),
     })),
     setPlayer: ({ lane, x, y, slideTime, invulnerable, grounded, verticalVelocity }) => {
       if (lane !== undefined) player.lane = lane;

@@ -28,6 +28,7 @@ var slide_direction := -1
 var run_time := 0.0
 var enabled := false
 var invulnerable := false
+var turn_yaw := 0.0
 
 var visual: Node3D
 var torso: MeshInstance3D
@@ -581,6 +582,7 @@ func reset() -> void:
 	run_time = 0.0
 	enabled = false
 	invulnerable = false
+	turn_yaw = 0.0
 	visual.rotation = Vector3.ZERO
 	visual.position = Vector3.ZERO
 	visual.scale = Vector3.ONE
@@ -671,14 +673,14 @@ func tick(delta: float, speed: float, support_height: float = 0.0) -> void:
 	# The head tucks forward relative to the reclined torso, not head-first.
 	head_pivot.rotation.x = lerpf(head_pivot.rotation.x, -1.4 if sliding else 0.0, pose_blend)
 	visual.rotation.x = lerpf(visual.rotation.x, 1.0 if sliding else (-0.08 if enabled else 0.0), pose_blend)
-	var target_yaw := float(slide_direction) if sliding else (sin(run_time) * 0.055 if running else 0.0)
+	var target_yaw := (float(slide_direction) if sliding else (sin(run_time) * 0.055 if running else 0.0)) + turn_yaw
 	visual.rotation.y = lerpf(visual.rotation.y, target_yaw, pose_blend)
 	var target_y := 0.16 if sliding else (absf(sin(run_time)) * 0.045 if running else 0.0)
 	visual.position.y = lerpf(visual.position.y, target_y, 1.0 - exp(-delta * 18.0))
 	if not enabled:
 		visual.position.y = sin(run_time * 0.35) * 0.025
 	var lane_lean: float = (LANE_X[lane] - position.x) * -0.07
-	var target_roll: float = lane_lean + (sin(run_time) * 0.018 if running else 0.0)
+	var target_roll: float = lane_lean + turn_yaw * 0.18 + (sin(run_time) * 0.018 if running else 0.0)
 	visual.rotation.z = lerpf(visual.rotation.z, target_roll, 1.0 - exp(-delta * 10.0))
 	var has_floor := support_height > -1000.0
 	shadow.visible = has_floor

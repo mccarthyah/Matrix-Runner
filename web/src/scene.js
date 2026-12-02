@@ -167,21 +167,39 @@ export class DigitalWorld {
   createChunk(index) {
     const chunk = new THREE.Group();
     chunk.name = `Sector${index}`;
-    box(chunk, [0, -0.3, 0], [9.6, 0.55, 24], this.mats.floor);
+    const track = new THREE.Group();
+    track.name = 'StraightTrack';
+    chunk.add(track);
+    chunk.userData.track = track;
+    box(track, [0, -0.3, 0], [9.6, 0.55, 24], this.mats.floor);
     for (const x of [-4.75, -1.4, 1.4, 4.75]) {
-      box(chunk, [x, 0.005, 0], [0.035, 0.025, 24], Math.abs(x) < 4 ? this.mats.dim : this.mats.edge);
+      box(track, [x, 0.005, 0], [0.035, 0.025, 24], Math.abs(x) < 4 ? this.mats.dim : this.mats.edge);
     }
-    for (const z of [-11.8, 0, 11.8]) box(chunk, [0, 0.008, z], [9.6, 0.018, 0.035], this.mats.dim);
+    for (const z of [-11.8, 0, 11.8]) box(track, [0, 0.008, z], [9.6, 0.018, 0.035], this.mats.dim);
     for (const lane of LANES) {
-      for (const z of [-8, 0, 8]) box(chunk, [lane, 0.018, z], [0.2, 0.022, 1.15], this.mats.dim);
+      for (const z of [-8, 0, 8]) box(track, [lane, 0.018, z], [0.2, 0.022, 1.15], this.mats.dim);
     }
     for (const side of [-1, 1]) {
-      box(chunk, [side * 5.05, -0.8, 0], [0.35, 1.25, 24], this.mats.dark);
-      box(chunk, [side * 5.15, 0.18, 0], [0.06, 0.08, 24], this.mats.edge);
-      for (const z of [-10, -5, 0, 5, 10]) box(chunk, [side * 5.15, 0.05, z], [0.12, 0.38, 0.12], this.mats.dim);
+      box(track, [side * 5.05, -0.8, 0], [0.35, 1.25, 24], this.mats.dark);
+      box(track, [side * 5.15, 0.18, 0], [0.06, 0.08, 24], this.mats.edge);
+      for (const z of [-10, -5, 0, 5, 10]) box(track, [side * 5.15, 0.05, z], [0.12, 0.38, 0.12], this.mats.dim);
       this.createCitySide(chunk, side, index);
     }
     return chunk;
+  }
+
+  setForwardLimit(limit = null) {
+    this.forwardLimit = limit;
+    for (const chunk of this.chunks) {
+      // Hide the whole straddling sector; the junction's solid apron covers its near end.
+      chunk.userData.track.visible = limit === null || chunk.position.z - 12 >= limit;
+    }
+    if (this.horizon) this.horizon.visible = limit === null;
+  }
+
+  forwardTrackChunkCount() {
+    if (this.forwardLimit === null || this.forwardLimit === undefined) return 0;
+    return this.chunks.filter((chunk) => chunk.userData.track.visible && chunk.position.z - 12 < this.forwardLimit - 0.001).length;
   }
 
   createCitySide(chunk, side, index) {
@@ -274,6 +292,7 @@ export class DigitalWorld {
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(18, 9), new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     sign.position.set(0, 9, -155);
     this.scene.add(sign);
+    this.horizon = sign;
   }
 
   advance(distance, delta) {
@@ -313,6 +332,7 @@ export class Runner {
     this.runTime = 0;
     this.enabled = false;
     this.invulnerable = false;
+    this.turnYaw = 0;
     this.height = RUNNER_HEIGHT;
     this.headRadius = HEAD_RADIUS;
     // Layered tactical fabrics, visible skin, and restrained cybernetic accents.
@@ -590,6 +610,7 @@ export class Runner {
     this.slideDirection = -1;
     this.enabled = false;
     this.invulnerable = false;
+    this.turnYaw = 0;
     this.visual.rotation.set(0, 0, 0);
     this.visual.position.set(0, 0, 0);
     this.headPivot.rotation.set(0, 0, 0);
@@ -692,12 +713,12 @@ export class Runner {
     this.headPivot.rotation.x = THREE.MathUtils.lerp(this.headPivot.rotation.x, sliding ? -1.4 : 0, poseBlend);
     const targetTilt = sliding ? 1.0 : this.enabled ? -0.08 : 0;
     this.visual.rotation.x = THREE.MathUtils.lerp(this.visual.rotation.x, targetTilt, poseBlend);
-    const targetYaw = sliding ? this.slideDirection : running ? Math.sin(this.runTime) * 0.055 : 0;
+    const targetYaw = (sliding ? this.slideDirection : running ? Math.sin(this.runTime) * 0.055 : 0) + this.turnYaw;
     this.visual.rotation.y = THREE.MathUtils.lerp(this.visual.rotation.y, targetYaw, poseBlend);
     const targetY = sliding ? 0.16 : running ? Math.abs(Math.sin(this.runTime)) * 0.045 : this.enabled ? 0 : Math.sin(time * 1.2) * 0.025;
     this.visual.position.y = THREE.MathUtils.lerp(this.visual.position.y, targetY, 1 - Math.exp(-delta * 15));
     const laneLean = (LANES[this.lane] - this.group.position.x) * -0.07;
-    const targetRoll = laneLean + (running ? Math.sin(this.runTime) * 0.018 : 0);
+    const targetRoll = laneLean + this.turnYaw * 0.18 + (running ? Math.sin(this.runTime) * 0.018 : 0);
     this.visual.rotation.z = THREE.MathUtils.lerp(this.visual.rotation.z, targetRoll, 1 - Math.exp(-delta * 10));
     const hasFloor = Number.isFinite(supportHeight);
     this.shadow.visible = hasFloor;
@@ -917,26 +938,46 @@ export class EntityFactory {
   }
 
   turn(group, direction) {
-    // A solid crossroads replaces the forward lane; open branches turn exactly 90°.
-    box(group, [0, -0.27, 0], [25, 0.5, 10], this.platformTop);
-    box(group, [0, 1.05, -4.65], [9.6, 2.1, 0.35], this.dark);
+    // The straight road ends here. Long, fixed side corridors are the only routes onward.
+    const branchLength = 72;
+    box(group, [0, -0.27, 7], [25, 0.5, 24], this.platformTop);
+    const barrier = new THREE.Group();
+    barrier.name = 'ClosedForwardPath';
+    group.add(barrier);
+    box(barrier, [0, 1.05, -4.65], [9.6, 2.1, 0.35], this.dark);
     for (const x of [-4.65, 0, 4.65]) {
-      box(group, [x, 1.1, -4.42], [0.07, 2.2, 0.07], this.boostGlow);
+      box(barrier, [x, 1.1, -4.42], [0.07, 2.2, 0.07], this.boostGlow);
     }
     for (const y of [0.15, 2.1]) {
-      box(group, [0, y, -4.42], [9.6, 0.07, 0.07], this.boostGlow);
+      box(barrier, [0, y, -4.42], [9.6, 0.07, 0.07], this.boostGlow);
     }
+    let branchCount = 0;
     for (const side of [-1, 1]) {
       const open = direction === 'both' || (direction === 'left' && side < 0) || (direction === 'right' && side > 0);
-      for (const z of [-4.75, 4.75]) {
-        box(group, [side * 8.5, 0.02, z], [17, 0.035, 0.055], open ? this.terrainGlow : this.dark);
+      if (open) {
+        branchCount += 1;
+        const centre = side * (branchLength * 0.5 + 4);
+        box(group, [centre, -0.27, 0], [branchLength, 0.5, 9.6], this.platformTop);
+        for (const z of [-4.75, -1.4, 1.4, 4.75]) {
+          box(group, [centre, 0.02, z], [branchLength, 0.035, 0.055], Math.abs(z) > 4 ? this.glow : this.terrainGlow);
+        }
+        for (let d = 8; d <= branchLength; d += 8) {
+          box(group, [side * d, 0.012, 0], [0.035, 0.02, 9.6], this.terrainGlow);
+          for (const z of [-2.8, 0, 2.8]) box(group, [side * (d - 3), 0.025, z], [1.15, 0.025, 0.2], this.terrainGlow);
+          for (const z of [-5.12, 5.12]) box(group, [side * d, 0.25, z], [0.12, 0.5, 0.12], this.glow);
+        }
+      } else {
+        box(group, [side * 5.2, 0.7, 0], [0.3, 1.4, 9.6], this.dark);
       }
-      if (!open) box(group, [side * 5.2, 0.7, 0], [0.3, 1.4, 9.6], this.dark);
-      const text = open ? (side < 0 ? '←  LEFT' : 'RIGHT  →') : 'BLOCKED';
-      label(group, text, [side * 2.65, 1.25, -4.38], [4.5, 1.05], open ? '#ffd166' : '#47775c');
+      const text = open ? (side < 0 ? '←  LEFT PATH' : 'RIGHT PATH  →') : 'NO PATH';
+      label(barrier, text, [side * 2.65, 1.25, -4.38], [4.5, 1.05], open ? '#ffd166' : '#47775c');
     }
-    label(group, direction === 'both' ? '90°  //  CHOOSE' : '90°  //  TURN',
+    label(barrier, direction === 'both' ? 'TURN LEFT OR RIGHT' : `TURN ${direction.toUpperCase()}  //  90°`,
       [0, 2.75, -4.4], [7.2, 0.8], '#ffd166');
+    group.userData.forwardBarrier = barrier;
+    group.userData.branchLength = branchLength;
+    group.userData.branchCount = branchCount;
+    group.userData.forwardBlocked = true;
   }
 
   dataShard(group, height) {
