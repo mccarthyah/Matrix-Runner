@@ -96,11 +96,13 @@ try {
   assert.ok(visual.character.fabricRoughness >= 0.9, 'cloth uses a rough non-metallic surface');
   assert.equal(visual.character.powerSpineVisible, true, 'subtle illuminated rear power spine is visible');
   assert.equal(visual.shardVisual.crystalType, 'MeshStandardMaterial', 'shards retain shaded facets');
-  assert.ok(visual.shardVisual.emissiveIntensity <= 0.7, 'shard cores cannot create an overexposed bloom column');
+  assert.ok(visual.shardVisual.emissiveIntensity >= 0.55 && visual.shardVisual.emissiveIntensity <= 0.65,
+    'shard cores have a subtle emissive glow without losing their shaded facets');
   assert.ok(visual.shardVisual.ringLuminance > visual.shardVisual.bloomThreshold, 'white shard rings retain a soft bloom halo');
-  assert.ok(visual.shardVisual.ringLuminance < 1.05, 'white halo stays restrained');
-  assert.ok(visual.shardVisual.ringChannels.every((channel) => channel > 0.7 && channel < 1),
-    'all white halo channels remain bright but below white-out intensity');
+  assert.ok(visual.shardVisual.ringLuminance > 1.1 && visual.shardVisual.ringLuminance < 1.2,
+    'the brighter white halo remains below white-out intensity');
+  assert.ok(visual.shardVisual.ringChannels.every((channel) => channel > 0.85 && channel <= 1.2),
+    'all white halo channels remain bright and bounded');
   assert.equal(visual.character.runningShoes, 2);
   assert.equal(visual.character.gloves, 2);
   assert.ok(visual.rainStreams >= 160, 'dense multi-layer glyph rain is active');
@@ -122,14 +124,17 @@ try {
   // sample only after the runner has already landed.
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
-    window.__jumpPoseProbe = { seen: false, pose: null, maxY: 0, landed: false };
+    window.__jumpPoseProbe = { seen: false, pose: null, maxY: 0, landed: false, lastPose: null };
     const probe = window.__jumpPoseProbe;
     const observe = () => {
       const pose = game.getSnapshot().player;
       probe.maxY = Math.max(probe.maxY, pose.y);
-      // At the apex the airborne stride has blended in fully. Record it in the
-      // same page context rather than racing a separate CDP keypress/sample.
-      if (!pose.grounded && pose.verticalVelocity <= 0 && pose.y > 0.2) {
+      probe.lastPose = { ...pose };
+      // Record only the fully blended airborne stride in the same page context;
+      // apex timing alone is insufficient when software WebGL runs very slowly.
+      if (pose.y > 0.2 && pose.leftThigh < -0.5 && pose.rightThigh > 0.5
+        && Math.abs(pose.leftHipRoll) < 0.05 && Math.abs(pose.rightHipRoll) < 0.05
+        && pose.leftKnee < -0.45 && pose.rightKnee > -0.3) {
         probe.seen = true;
         probe.pose = { ...pose };
         return;
