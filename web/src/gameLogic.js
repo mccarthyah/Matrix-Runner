@@ -12,9 +12,8 @@ export const MAGNET_PULL = 12;
 export const POWERUP_ROW_INTERVAL = 10;
 export const TURN_ROW_INTERVAL = 7;
 export const TURN_INPUT_DISTANCE = 22;
-export const TURN_START_OFFSET = 6;
-export const TURN_DURATION = 1.15;
-export const TURN_TRACK_REVEAL = 0.35;
+export const TURN_BARRIER_OFFSET = 4.65;
+export const CAMERA_TURN_DURATION = 0.9;
 export const POWERUP_Z_OFFSET = -10;
 export const SHARD_HEIGHT = 1.15;
 export const JUMP_VELOCITY = 11.5;
@@ -88,16 +87,16 @@ export function turnAllows(turn, direction) {
   return turn === 'both' || (turn === 'left' && direction === -1) || (turn === 'right' && direction === 1);
 }
 
-/** Smooth steering into a branch, with zero angular speed at both ends. */
+/** Smooth camera-only motion, with zero angular speed at both ends. */
 export function turnEase(progress) {
   const t = Math.max(0, Math.min(1, progress));
   return t * t * (3 - 2 * t);
 }
 
-/** Invalid or missing input auto-corrects onto a solid route and reports the miss. */
+/** Only an explicit open-branch selection survives; invalid input has no direction. */
 export function resolveTurn(turn, selectedDirection = 0) {
   const valid = turnAllows(turn, selectedDirection);
-  return { valid, direction: valid ? selectedDirection : turn === 'right' ? 1 : -1 };
+  return { valid, direction: valid ? selectedDirection : 0 };
 }
 
 export function powerupForRow(rowIndex) {

@@ -8,7 +8,7 @@ import {
   PLAYER_COLLECTION_HEIGHT, POWERUP_ROW_INTERVAL, POWERUP_Z_OFFSET,
   STUMBLE_DURATION, EntityKind, GROUND_SNAP_DISTANCE, RAMP_LENGTH,
   PATTERN_COUNT, PLATFORM_HEIGHT, STANDARD_PATTERN_COUNT, TERRAIN_POWERUP_Z_OFFSET, TURN_ROW_INTERVAL,
-  TURN_DURATION, TURN_START_OFFSET, clampLane, collidesWith, createPattern, deathTimeScale,
+  CAMERA_TURN_DURATION, TURN_BARRIER_OFFSET, clampLane, collidesWith, createPattern, deathTimeScale,
   isObstacleKind, isPowerupKind, isTerrainKind, jumpHeightAt,
   powerupDuration, powerupForRow, resolveTurn, turnAllows, turnEase, turnPatternForRow,
   resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
@@ -117,9 +117,9 @@ test('director schedules left, right, and two-way 90 degree junctions', () => {
   }
 });
 
-test('turn steering starts before the crossing and eases gradually to zero angular speed', () => {
-  assert.equal(TURN_START_OFFSET, 6);
-  assert.ok(TURN_DURATION >= 1);
+test('camera-only turn motion eases smoothly after the exact 90-degree course change', () => {
+  assert.equal(TURN_BARRIER_OFFSET, 4.65);
+  assert.ok(CAMERA_TURN_DURATION >= 0.75);
   assert.equal(turnEase(0), 0);
   assert.equal(turnEase(1), 1);
   assert.equal(turnEase(-1), 0);
@@ -136,7 +136,7 @@ test('turn steering starts before the crossing and eases gradually to zero angul
   assert.ok(largestStep < 0.02, 'no single frame performs a dramatic snap');
 });
 
-test('turn choices accept only open branches and safely auto-correct misses', () => {
+test('turn choices accept only explicit open branches and reject every other input', () => {
   assert.equal(turnAllows('left', -1), true);
   assert.equal(turnAllows('left', 1), false);
   assert.equal(turnAllows('right', 1), true);
@@ -145,9 +145,9 @@ test('turn choices accept only open branches and safely auto-correct misses', ()
   assert.equal(turnAllows('both', 1), true);
   assert.equal(turnAllows('both', 0), false);
   assert.deepEqual(resolveTurn('left', -1), { valid: true, direction: -1 });
-  assert.deepEqual(resolveTurn('right', 0), { valid: false, direction: 1 });
-  assert.deepEqual(resolveTurn('left', 1), { valid: false, direction: -1 });
-  assert.deepEqual(resolveTurn('both', 0), { valid: false, direction: -1 });
+  assert.deepEqual(resolveTurn('right', 0), { valid: false, direction: 0 });
+  assert.deepEqual(resolveTurn('left', 1), { valid: false, direction: 0 });
+  assert.deepEqual(resolveTurn('both', 0), { valid: false, direction: 0 });
 });
 
 test('generated power-ups are readable, unobstructed pickups rather than hazards', () => {
