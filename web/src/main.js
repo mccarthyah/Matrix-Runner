@@ -661,6 +661,8 @@ function installTestHooks() {
             crystalType: factory.shard.type,
             emissiveIntensity: factory.shard.emissiveIntensity,
             ringBrightness: Math.max(factory.shardRing.color.r, factory.shardRing.color.g, factory.shardRing.color.b),
+            ringLuminance: factory.shardRing.color.r * 0.2126 + factory.shardRing.color.g * 0.7152 + factory.shardRing.color.b * 0.0722,
+            bloomThreshold: bloom.threshold,
           },
           runnerScreen: {
             headX: headScreen.x, headY: headScreen.y,

@@ -28,9 +28,9 @@ func _ready() -> void:
 	glow_mat = _material(Color("39ff8e"), Color("13ff70"), 2.5)
 	danger_mat = _material(Color("b4ff38"), Color("72ff16"), 2.5)
 	dark_mat = _material(Color("03140c"), Color("002d15"), 0.4)
-	# Low-emission collectibles preserve the track behind overlapping arcs.
-	shard_mat = _material(Color("70c39b"), Color("2c9b67"), 0.35)
-	shard_ring_mat = _material(Color("4dcc89"), Color("249b5d"), 0.45)
+	# Restrained mint emission adds a halo without white-out on overlapping arcs.
+	shard_mat = _material(Color("70c39b"), Color("2c9b67"), 0.45)
+	shard_ring_mat = _material(Color("4dcc89"), Color("36d88f"), 1.0)
 	magnet_mat = _material(Color("78e7ff"), Color("32cfff"), 2.8)
 	boost_mat = _material(Color("ffd166"), Color("ff9f38"), 2.8)
 	void_mat = _material(Color.BLACK, Color.BLACK, 0.0)
