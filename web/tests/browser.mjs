@@ -124,14 +124,17 @@ try {
   // sample only after the runner has already landed.
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
-    window.__jumpPoseProbe = { seen: false, pose: null, maxY: 0, landed: false };
+    window.__jumpPoseProbe = { seen: false, pose: null, maxY: 0, landed: false, lastPose: null };
     const probe = window.__jumpPoseProbe;
     const observe = () => {
       const pose = game.getSnapshot().player;
       probe.maxY = Math.max(probe.maxY, pose.y);
-      // At the apex the airborne stride has blended in fully. Record it in the
-      // same page context rather than racing a separate CDP keypress/sample.
-      if (!pose.grounded && pose.verticalVelocity <= 0 && pose.y > 0.2) {
+      probe.lastPose = { ...pose };
+      // Record only the fully blended airborne stride in the same page context;
+      // apex timing alone is insufficient when software WebGL runs very slowly.
+      if (pose.y > 0.2 && pose.leftThigh < -0.5 && pose.rightThigh > 0.5
+        && Math.abs(pose.leftHipRoll) < 0.05 && Math.abs(pose.rightHipRoll) < 0.05
+        && pose.leftKnee < -0.45 && pose.rightKnee > -0.3) {
         probe.seen = true;
         probe.pose = { ...pose };
         return;
