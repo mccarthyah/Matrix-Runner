@@ -906,9 +906,10 @@ func _run_smoke_test() -> void:
 	player.position = Vector3(0, 0, PLAYER_Z)
 	var old_shards := shards
 	var readable_shard := _spawn_entity(EntityScript.Kind.SHARD, 1, PLAYER_Z)
-	assert(readable_shard.shard_mat.emission_energy_multiplier <= 0.7)
-	assert(readable_shard.shard_ring_mat.emission_energy_multiplier >= 0.7)
-	assert(readable_shard.shard_ring_mat.emission_energy_multiplier <= 0.8)
+	assert(readable_shard.shard_mat.emission_energy_multiplier >= 0.55)
+	assert(readable_shard.shard_mat.emission_energy_multiplier <= 0.65)
+	assert(readable_shard.shard_ring_mat.emission_energy_multiplier >= 0.9)
+	assert(readable_shard.shard_ring_mat.emission_energy_multiplier <= 1.0)
 	assert(minf(readable_shard.shard_ring_mat.albedo_color.r, minf(readable_shard.shard_ring_mat.albedo_color.g, readable_shard.shard_ring_mat.albedo_color.b)) > 0.8)
 	await get_tree().physics_frame
 	await get_tree().physics_frame

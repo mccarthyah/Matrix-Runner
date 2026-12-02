@@ -31,8 +31,8 @@ func _ready() -> void:
 	danger_mat = _material(Color("b4ff38"), Color("72ff16"), 2.5)
 	dark_mat = _material(Color("03140c"), Color("002d15"), 0.4)
 	# A shaded mint core and bounded white ring avoid white-out on overlapping arcs.
-	shard_mat = _material(Color("70c39b"), Color("2c9b67"), 0.45)
-	shard_ring_mat = _material(Color("e8fff4"), Color("e8fff4"), 0.75)
+	shard_mat = _material(Color("70c39b"), Color("2c9b67"), 0.6)
+	shard_ring_mat = _material(Color("e8fff4"), Color("e8fff4"), 0.95)
 	magnet_mat = _material(Color("78e7ff"), Color("32cfff"), 2.8)
 	boost_mat = _material(Color("ffd166"), Color("ff9f38"), 2.8)
 	platform_mat = _material(Color("071a14"), Color("002714"), 0.35)

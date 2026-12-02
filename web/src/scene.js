@@ -830,8 +830,8 @@ export class EntityFactory {
     this.danger = neon(0xb4ff38, 1.7);
     // A shaded core and bounded white ring halo keep overlapping arcs
     // luminous without turning the whole column into a white flare.
-    this.shard = material(0x70c39b, 0x2c9b67, 0.45, 0.58);
-    this.shardRing = neon(0xe8fff4, 0.95);
+    this.shard = material(0x70c39b, 0x2c9b67, 0.6, 0.58);
+    this.shardRing = neon(0xe8fff4, 1.2);
     this.shardGeometry = new THREE.OctahedronGeometry(0.43, 0);
     this.ringGeometry = new THREE.TorusGeometry(0.38, 0.025, 8, 32);
     this.powerupRingGeometry = new THREE.TorusGeometry(0.52, 0.035, 8, 40);
