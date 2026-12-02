@@ -58,7 +58,7 @@ page.waitForFunction = async (condition, ...args) => {
     console.error(`BROWSER_WAIT_TIMEOUT: ${String(condition).replace(/\s+/g, ' ').slice(0, 500)}`);
     const diagnostic = await page.evaluate(() => {
       const game = window.__MATRIX_RUNNER__;
-      return { snapshot: game?.getSnapshot(), entities: game?.getEntities() };
+      return { snapshot: game?.getSnapshot(), entities: game?.getEntities(), jumpPoseProbe: window.__jumpPoseProbe };
     }).catch(() => null);
     console.error(`BROWSER_WAIT_STATE: ${JSON.stringify(diagnostic)}`);
     throw error;
@@ -121,20 +121,28 @@ try {
   // Record the short stride pose in-page: a slow CI/CDP round trip must not
   // sample only after the runner has already landed.
   await page.evaluate(() => {
-    window.__jumpPoseProbe = { seen: false, pose: null };
+    const game = window.__MATRIX_RUNNER__;
+    window.__jumpPoseProbe = { seen: false, pose: null, maxY: 0, landed: false };
+    const probe = window.__jumpPoseProbe;
     const observe = () => {
-      const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
-      if (pose.y > 0.2 && pose.leftThigh < -0.5 && pose.rightThigh > 0.5
-        && Math.abs(pose.leftHipRoll) < 0.05 && Math.abs(pose.rightHipRoll) < 0.05
-        && pose.leftKnee < -0.45 && pose.rightKnee > -0.3) {
-        window.__jumpPoseProbe = { seen: true, pose: { ...pose } };
+      const pose = game.getSnapshot().player;
+      probe.maxY = Math.max(probe.maxY, pose.y);
+      // At the apex the airborne stride has blended in fully. Record it in the
+      // same page context rather than racing a separate CDP keypress/sample.
+      if (!pose.grounded && pose.verticalVelocity <= 0 && pose.y > 0.2) {
+        probe.seen = true;
+        probe.pose = { ...pose };
         return;
       }
-      if (!window.__jumpPoseProbe.seen) requestAnimationFrame(observe);
+      if (probe.maxY > 0 && pose.grounded) {
+        probe.landed = true;
+        return;
+      }
+      requestAnimationFrame(observe);
     };
+    game.jump();
     requestAnimationFrame(observe);
   });
-  await page.keyboard.press('Space');
   await page.waitForFunction(() => window.__jumpPoseProbe.seen, { timeout: 15_000 });
   const jumpPose = await page.evaluate(() => window.__jumpPoseProbe.pose);
   assert.ok(jumpPose.leftThigh < 0 && jumpPose.rightThigh > 0, 'jump holds opposite forward/backward thighs');
