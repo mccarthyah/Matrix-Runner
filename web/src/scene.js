@@ -300,6 +300,7 @@ export class DigitalWorld {
       chunk.position.z += distance;
       if (chunk.position.z > 36) chunk.position.z -= 24 * this.chunks.length;
     }
+    this.setForwardLimit(this.forwardLimit ?? null);
     for (const stream of this.streams) {
       stream.mesh.position.z += distance * 0.35;
       if (stream.mesh.position.z > 14) stream.mesh.position.z -= 164;

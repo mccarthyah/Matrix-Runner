@@ -24,9 +24,8 @@ const MAGNET_PULL := 12.0
 const POWERUP_ROW_INTERVAL := 10
 const TURN_ROW_INTERVAL := 7
 const TURN_INPUT_DISTANCE := 22.0
-const TURN_START_OFFSET := 6.0
-const TURN_DURATION := 1.15
-const TURN_TRACK_REVEAL := 0.35
+const TURN_BARRIER_OFFSET := 4.65
+const CAMERA_TURN_DURATION := 0.9
 const POWERUP_Z_OFFSET := -10.0
 const SHARD_HEIGHT := 1.15
 const STANDARD_PATTERN_COUNT := 13
@@ -168,20 +167,26 @@ func _reset_course() -> void:
 	camera.look_at(Vector3(0, 1.35, -7), Vector3.UP)
 
 func _begin_turn(direction: int, junction: Node3D) -> void:
-	var cutoff_z := junction.position.z - 4.65
 	entities.erase(junction)
-	# Keep the junction world-fixed while the new course and chase camera steer into it.
+	# The route turns exactly 90 degrees now; only the camera eases afterward.
 	junction.reparent(self, true)
 	junction.turn_barrier.hide()
+	var angle := -float(direction) * PI * 0.5
+	var pivot := player.global_position
+	var rotated := course_root.global_transform
+	rotated.origin -= pivot
+	rotated = Transform3D(Basis(Vector3.UP, angle), Vector3.ZERO) * rotated
+	rotated.origin += pivot
+	course_root.global_transform = rotated
+	course_heading += angle
+	turn_count += 1
+	last_turn_direction = direction
 	active_turn = {
 		"entity": junction, "direction": direction, "elapsed": 0.0, "progress": 0.0,
-		"cutoff_z": cutoff_z, "start_heading": course_heading,
-		"angle": -float(direction) * PI * 0.5, "start_transform": course_root.global_transform,
-		"pivot": player.global_position,
+		"camera_start": camera_heading, "camera_target": course_heading,
 	}
-	last_turn_direction = direction
-	world.set_forward_limit(cutoff_z)
-	hud.show_toast(("LEFT" if direction < 0 else "RIGHT") + " PATH // STEERING", 1.2)
+	world.set_forward_limit(null)
+	hud.show_toast(("LEFT" if direction < 0 else "RIGHT") + " TURN // 90°", 1.2)
 	audio.play("move")
 
 func _update_turn(delta: float, travel: float) -> void:
@@ -189,38 +194,27 @@ func _update_turn(delta: float, travel: float) -> void:
 		player.turn_yaw = 0.0
 		return
 	active_turn.elapsed += delta
-	var linear_progress := minf(1.0, float(active_turn.elapsed) / TURN_DURATION)
+	var linear_progress := minf(1.0, float(active_turn.elapsed) / CAMERA_TURN_DURATION)
 	var t := linear_progress
 	var progress := t * t * (3.0 - 2.0 * t)
 	active_turn.progress = progress
-	var angle := float(active_turn.angle) * progress
-	var pivot: Vector3 = active_turn.pivot
-	var rotated: Transform3D = active_turn.start_transform
-	rotated.origin -= pivot
-	rotated = Transform3D(Basis(Vector3.UP, angle), Vector3.ZERO) * rotated
-	rotated.origin += pivot
-	course_root.global_transform = rotated
-	course_heading = float(active_turn.start_heading) + angle
-	active_turn.cutoff_z += travel
+	camera_heading = lerpf(float(active_turn.camera_start), float(active_turn.camera_target), progress)
 	var junction: Node3D = active_turn.entity
 	junction.global_position += Vector3(0, 0, travel).rotated(Vector3.UP, course_heading)
-	player.turn_yaw = -float(active_turn.direction) * sin(progress * PI) * 0.48
-	world.set_forward_limit(active_turn.cutoff_z if progress < TURN_TRACK_REVEAL else null)
+	player.turn_yaw = -float(active_turn.direction) * sin(progress * PI) * 0.24
 	if linear_progress >= 1.0:
-		course_heading = float(active_turn.start_heading) + float(active_turn.angle)
-		turn_count += 1
-		junction.reparent(course_root, true)
+		camera_heading = active_turn.camera_target
+		junction.reparent(entity_root, true)
 		entities.append(junction)
 		active_turn = {}
 		player.turn_yaw = 0.0
-		world.set_forward_limit(null)
 
 func _update_junction_visibility() -> void:
 	if not active_turn.is_empty():
 		return
 	for entity in entities:
 		if is_instance_valid(entity) and entity.kind == EntityScript.Kind.TURN and not entity.passed:
-			world.set_forward_limit(entity.position.z - 4.65)
+			world.set_forward_limit(entity.position.z - TURN_BARRIER_OFFSET)
 			return
 	world.set_forward_limit(null)
 
@@ -378,6 +372,7 @@ func _physics_process(delta: float) -> void:
 			for entity in entities:
 				if is_instance_valid(entity):
 					entity.advance(travel, slowed_delta)
+			_update_junction_visibility()
 			player.tick_shatter(slowed_delta)
 			_update_camera(delta)
 			var duration := REDUCED_DEATH_DURATION if reduced_motion else DEATH_DURATION
@@ -402,7 +397,6 @@ func _update_camera(delta: float) -> void:
 	var centre := course_root.to_global(Vector3(0, 0, PLAYER_Z))
 	var runner_position := player.global_position
 	var base := centre.lerp(runner_position, lane_follow)
-	camera_heading = lerpf(camera_heading, course_heading, 1.0 - exp(-delta * (12.0 if reduced_motion else 4.5)))
 	var camera_offset := Vector3(0, 5.1 + runner_position.y * 0.14 - base.y, 8.5).rotated(Vector3.UP, camera_heading)
 	camera.position = camera.position.lerp(base + camera_offset, 1.0 - exp(-delta * 4.0))
 	camera.fov = lerpf(camera.fov, 62.0 + inverse_lerp(BASE_SPEED, MAX_SPEED, speed) * 5.0, 1.0 - exp(-delta * 2.0))
@@ -547,7 +541,7 @@ func _turn_allows(turn: String, direction: int) -> bool:
 
 func _resolve_turn(turn: String, selected_direction: int = 0) -> Dictionary:
 	var valid := _turn_allows(turn, selected_direction)
-	return {"valid": valid, "direction": selected_direction if valid else (1 if turn == "right" else -1)}
+	return {"valid": valid, "direction": selected_direction if valid else 0}
 
 func _powerup_for_row(row: int) -> int:
 	if row <= 0 or row % POWERUP_ROW_INTERVAL != 0 or _turn_pattern_for_row(row) >= 0:
@@ -632,18 +626,17 @@ func _update_entities(travel: float, delta: float) -> void:
 					if state != State.RUNNING:
 						return
 		if entity.kind == EntityScript.Kind.TURN:
-			var turn_start := PLAYER_Z - TURN_START_OFFSET
-			var crossed_turn: bool = previous_z <= turn_start and entity.position.z >= turn_start
-			if crossed_turn and not entity.passed:
-				entity.passed = true
+			var previous_barrier_z := previous_z - TURN_BARRIER_OFFSET
+			var barrier_z: float = entity.position.z - TURN_BARRIER_OFFSET
+			var crossed_barrier: bool = previous_barrier_z <= PLAYER_Z and barrier_z >= PLAYER_Z
+			if crossed_barrier and not entity.passed:
 				var result := _resolve_turn(entity.turn_direction, entity.selected_turn)
-				if not result.valid and boost_time <= 0.0 and not player.invulnerable:
-					_handle_obstacle_hit()
-					if state != State.RUNNING:
-						return
-				_begin_turn(result.direction, entity)
 				if not result.valid:
-					hud.show_toast("BOOST // SAFE AUTO-TURN" if boost_time > 0.0 else "MISSED INPUT // AUTO-TURN", 1.8)
+					end_run()
+					hud.show_toast("BARRIER IMPACT // SIGNAL LOST", 1.8)
+					return
+				entity.passed = true
+				_begin_turn(result.direction, entity)
 			continue
 		var collectible: bool = entity.kind == EntityScript.Kind.SHARD or entity.kind == EntityScript.Kind.MAGNET or entity.kind == EntityScript.Kind.BOOST
 		if collectible:
@@ -761,7 +754,7 @@ func _move_lane(direction: int) -> void:
 	for entity in entities:
 		if not is_instance_valid(entity) or entity.kind != EntityScript.Kind.TURN or entity.passed:
 			continue
-		if entity.position.z >= PLAYER_Z - TURN_INPUT_DISTANCE and entity.position.z + TURN_START_OFFSET <= PLAYER_Z + 0.75:
+		if entity.position.z - TURN_BARRIER_OFFSET >= PLAYER_Z - TURN_INPUT_DISTANCE and entity.position.z - TURN_BARRIER_OFFSET <= PLAYER_Z + 0.75:
 			entity.selected_turn = direction
 			hud.show_toast(("LEFT" if direction < 0 else "RIGHT") + " PATH // SELECTED", 0.9)
 			audio.play("move")
@@ -1129,7 +1122,7 @@ func _run_smoke_test() -> void:
 	assert(player.grounded and absf(player.position.y) < 0.001)
 	assert(stumble_time == 0.0 and not player.shatter_active)
 
-	# Left, right, and two-way junctions steer gradually through world-fixed side corridors.
+	# Valid choices rotate exactly 90 degrees; only the chase camera eases afterward.
 	for fixture in [["left", -1, PI * 0.5, Vector3.LEFT], ["right", 1, -PI * 0.5, Vector3.RIGHT], ["both", 1, -PI * 0.5, Vector3.RIGHT]]:
 		start_run()
 		_clear_entities()
@@ -1143,22 +1136,27 @@ func _run_smoke_test() -> void:
 		assert(junction.branch_length >= 60.0 and junction.forward_blocked)
 		_update_junction_visibility()
 		assert(world.forward_track_chunk_count() == 0)
-		var previous_heading := course_heading
-		var largest_heading_step := 0.0
-		var saw_partial_turn := false
+		var previous_course_heading := course_heading
+		var previous_camera_heading := camera_heading
+		var largest_course_step := 0.0
+		var largest_camera_step := 0.0
+		var saw_camera_transition := false
 		var saw_world_fixed_branch := false
 		var saw_barrier_retracted := false
 		for i in 130:
 			await get_tree().physics_frame
-			largest_heading_step = maxf(largest_heading_step, absf(course_heading - previous_heading))
-			previous_heading = course_heading
+			largest_course_step = maxf(largest_course_step, absf(course_heading - previous_course_heading))
+			largest_camera_step = maxf(largest_camera_step, absf(camera_heading - previous_camera_heading))
+			previous_course_heading = course_heading
+			previous_camera_heading = camera_heading
 			if not active_turn.is_empty():
 				var active_entity: Node3D = active_turn.entity
 				saw_world_fixed_branch = saw_world_fixed_branch or active_entity.get_parent() == self
 				saw_barrier_retracted = saw_barrier_retracted or not active_entity.turn_barrier.visible
-				saw_partial_turn = saw_partial_turn or (active_turn.progress > 0.05 and active_turn.progress < 0.95)
-		assert(saw_world_fixed_branch and saw_partial_turn and saw_barrier_retracted)
-		assert(largest_heading_step < 0.2, "Native turns never snap through 90 degrees")
+				saw_camera_transition = saw_camera_transition or (active_turn.progress > 0.05 and active_turn.progress < 0.95)
+		assert(saw_world_fixed_branch and saw_camera_transition and saw_barrier_retracted)
+		assert(largest_course_step > 1.5, "The course rotates exactly 90 degrees at once")
+		assert(largest_camera_step < 0.2, "Only the camera eases through smaller angles")
 		assert(state == State.RUNNING and stumble_time == 0.0)
 		assert(turn_count == 1 and last_turn_direction == fixture[1])
 		assert(is_equal_approx(course_heading, fixture[2]))
@@ -1167,32 +1165,36 @@ func _run_smoke_test() -> void:
 		assert(forward.dot(fixture[3]) > 0.999)
 		assert(player.grounded and absf(player.position.y) < 0.001)
 
-	# A missed turn auto-corrects without a fall and uses normal instability.
-	start_run()
-	_clear_entities()
-	next_row_at = 100000.0
-	player.invulnerable = false
-	_spawn_turn("left", PLAYER_Z - 8.0)
-	for i in 150:
-		await get_tree().physics_frame
-		if turn_count == 1:
-			break
-	assert(state == State.RUNNING and turn_count == 1 and last_turn_direction == -1, str([state, turn_count, last_turn_direction, active_turn]))
-	assert(stumble_time > 8.0 and not player.shatter_active)
-
-	# Boost protects against the missed-turn penalty but not the course change.
-	start_run()
-	_clear_entities()
-	next_row_at = 100000.0
-	player.invulnerable = false
-	boost_time = BOOST_DURATION
-	_spawn_turn("right", PLAYER_Z - 8.0)
-	for i in 150:
-		await get_tree().physics_frame
-		if turn_count == 1:
-			break
-	assert(state == State.RUNNING and turn_count == 1 and last_turn_direction == 1, str([state, turn_count, last_turn_direction, active_turn]))
-	assert(stumble_time == 0.0 and boost_time > 0.0)
+	# Missing, wrong, and boosted input all hit the barrier fatally without auto-turning.
+	for fixture in [["missed", "left", 0, false], ["wrong", "left", 1, false], ["boosted", "right", 0, true]]:
+		start_run()
+		_clear_entities()
+		next_row_at = 100000.0
+		player.invulnerable = false
+		if fixture[3]:
+			boost_time = BOOST_DURATION
+		var fatal_junction := _spawn_turn(fixture[1], PLAYER_Z - 8.0)
+		if fixture[2] != 0:
+			_move_lane(fixture[2])
+		var saw_boost := false
+		var saw_death_mask := false
+		for i in 150:
+			await get_tree().physics_frame
+			saw_boost = saw_boost or boost_time > 0.0
+			if state == State.DYING:
+				var expected_limit: float = fatal_junction.position.z - TURN_BARRIER_OFFSET
+				assert(world.has_forward_limit and is_equal_approx(world.forward_limit, expected_limit), fixture[0])
+				assert(world.forward_track_chunk_count() == 0, fixture[0])
+				saw_death_mask = true
+			if state == State.GAME_OVER:
+				break
+		assert(saw_death_mask, fixture[0])
+		assert(state == State.GAME_OVER and player.shatter_active, fixture[0])
+		assert(turn_count == 0 and last_turn_direction == 0 and is_zero_approx(course_heading), fixture[0])
+		assert(active_turn.is_empty() and is_zero_approx(stumble_time), fixture[0])
+		assert(world.has_forward_limit and world.forward_track_chunk_count() == 0, fixture[0])
+		if fixture[3]:
+			assert(saw_boost and is_zero_approx(boost_time), "Boost cannot rescue a junction barrier")
 
 	# Procedural power-ups alternate less often and use the real native spawn path.
 	assert(_powerup_for_row(0) == -1)
@@ -1386,5 +1388,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/left-turn/right-turn/choice-turn/missed-turn/boosted-turn/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
+	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/left-turn/right-turn/choice-turn/missed-barrier-death/wrong-barrier-death/boosted-barrier-death/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
 	get_tree().quit(0)
