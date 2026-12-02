@@ -24,7 +24,7 @@ The opening is authored to teach the visual language without a separate tutorial
 | Data barrier | Waist-high horizontal grid with upward arrows | Jump, or avoid its lane |
 | Trace beam | Two posts and a bright overhead bar | Slide, or avoid its lane |
 | Firewall | Full-height grid marked `ACCESS DENIED` | Change lane |
-| Data shard | Floating pale prism and rotating ring | Collect for 100 points |
+| Data shard | Shaded mint prism and dim rotating ring, kept below bloom thresholds | Collect for 100 points |
 | Magnet | Cyan horseshoe inside a rotating field | Attract nearby shards for 8 seconds |
 | Boost | Amber core and chevrons | Gain 6 seconds of speed and invulnerability |
 

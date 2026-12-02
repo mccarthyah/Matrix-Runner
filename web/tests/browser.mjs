@@ -95,6 +95,9 @@ try {
   assert.equal(visual.character.faceVisible, true, 'human face is visible inside the hood');
   assert.ok(visual.character.fabricRoughness >= 0.9, 'cloth uses a rough non-metallic surface');
   assert.equal(visual.character.powerSpineVisible, true, 'subtle illuminated rear power spine is visible');
+  assert.equal(visual.shardVisual.crystalType, 'MeshStandardMaterial', 'shards retain shaded facets');
+  assert.ok(visual.shardVisual.emissiveIntensity <= 0.4, 'shard cores cannot create an overexposed bloom column');
+  assert.ok(visual.shardVisual.ringBrightness < 0.7, 'shard rings stay below the bloom threshold');
   assert.equal(visual.character.runningShoes, 2);
   assert.equal(visual.character.gloves, 2);
   assert.ok(visual.rainStreams >= 160, 'dense multi-layer glyph rain is active');
