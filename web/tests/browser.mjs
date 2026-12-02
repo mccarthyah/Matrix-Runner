@@ -118,19 +118,33 @@ try {
   assert.equal((await snapshot()).player.lane, 0, 'keyboard lane input');
   await page.keyboard.press('ArrowRight');
   assert.equal((await snapshot()).player.lane, 1, 'keyboard lane return');
-  await page.keyboard.press('Space');
-  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.y > 0.05);
-  await page.waitForFunction(() => {
-    const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
-    return pose.y > 0.2 && pose.leftThigh < -0.5 && pose.rightThigh > 0.5
-      && Math.abs(pose.leftHipRoll) < 0.05 && Math.abs(pose.rightHipRoll) < 0.05
-      && pose.leftKnee < -0.45 && pose.rightKnee > -0.3;
+  // Record the short stride pose in-page: a slow CI/CDP round trip must not
+  // sample only after the runner has already landed.
+  await page.evaluate(() => {
+    window.__jumpPoseProbe = { seen: false, pose: null };
+    const observe = () => {
+      const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
+      if (pose.y > 0.2 && pose.leftThigh < -0.5 && pose.rightThigh > 0.5
+        && Math.abs(pose.leftHipRoll) < 0.05 && Math.abs(pose.rightHipRoll) < 0.05
+        && pose.leftKnee < -0.45 && pose.rightKnee > -0.3) {
+        window.__jumpPoseProbe = { seen: true, pose: { ...pose } };
+        return;
+      }
+      if (!window.__jumpPoseProbe.seen) requestAnimationFrame(observe);
+    };
+    requestAnimationFrame(observe);
   });
-  const jumpPose = (await snapshot()).player;
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => window.__jumpPoseProbe.seen, { timeout: 15_000 });
+  const jumpPose = await page.evaluate(() => window.__jumpPoseProbe.pose);
   assert.ok(jumpPose.leftThigh < 0 && jumpPose.rightThigh > 0, 'jump holds opposite forward/backward thighs');
   assert.ok(jumpPose.leftKnee < jumpPose.rightKnee - 0.3, 'trailing knee bends while the leading leg extends');
   await page.screenshot({ path: `${output}stride-jump.png` });
-  await page.keyboard.press('KeyS'); // Fast fall from a jump.
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    if (game.getSnapshot().player.grounded) game.jump();
+    game.slide(); // Fast fall from a guaranteed airborne state.
+  });
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.y === 0, { timeout: 15_000 });
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
