@@ -4,7 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
-  EntityKind, GAP_LENGTH, JUMP_VELOCITY, LANES, PLATFORM_HEIGHT, PLATFORM_LENGTH, SPAWN_Z,
+  EntityKind, RAMP_LENGTH, JUMP_VELOCITY, LANES, PLATFORM_HEIGHT, PLATFORM_LENGTH, SPAWN_Z,
   isPowerupKind, isTerrainKind, stepVertical,
 } from './gameLogic.js';
 
@@ -39,6 +39,28 @@ function box(parent, position, size, mat) {
   const mesh = new THREE.Mesh(UNIT_BOX, mat);
   mesh.position.set(...position);
   mesh.scale.set(...size);
+  parent.add(mesh);
+  return mesh;
+}
+
+function terrainWedge(parent, width, length, startHeight, endHeight, mat) {
+  const half = width * 0.5;
+  const near = length * 0.5;
+  const far = -near;
+  const positions = [
+    -half, startHeight, near, half, startHeight, near, -half, endHeight, far, half, endHeight, far,
+    -half, -0.08, near, half, -0.08, near, -half, -0.08, far, half, -0.08, far,
+  ];
+  const indices = [
+    0, 1, 2, 1, 3, 2, 4, 6, 5, 5, 6, 7,
+    0, 4, 1, 1, 4, 5, 2, 3, 6, 3, 7, 6,
+    0, 2, 4, 2, 6, 4, 1, 5, 3, 3, 5, 7,
+  ];
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, mat);
   parent.add(mesh);
   return mesh;
 }
@@ -804,36 +826,36 @@ export class EntityFactory {
   constructor() {
     this.dark = material(0x03140c, 0x002d15, 0.5);
     this.glow = neon(0x35ff8b, 1.8);
+    this.terrainGlow = neon(0x4dcc89, 0.9);
     this.danger = neon(0xb4ff38, 1.7);
-    // A shaded core and a restrained green ring halo keep overlapping arcs
+    // A shaded core and bounded white ring halo keep overlapping arcs
     // luminous without turning the whole column into a white flare.
     this.shard = material(0x70c39b, 0x2c9b67, 0.45, 0.58);
-    this.shardRing = neon(0x4dcc89, 1.55);
+    this.shardRing = neon(0xe8fff4, 0.95);
     this.shardGeometry = new THREE.OctahedronGeometry(0.43, 0);
     this.ringGeometry = new THREE.TorusGeometry(0.38, 0.025, 8, 32);
     this.powerupRingGeometry = new THREE.TorusGeometry(0.52, 0.035, 8, 40);
     this.powerupCoreGeometry = new THREE.OctahedronGeometry(0.32, 0);
     this.magnetGlow = neon(0x59ddff, 2.1);
     this.boostGlow = neon(0xffbd59, 2.1);
-    this.void = new THREE.MeshBasicMaterial({ color: 0x000000 });
     this.platformTop = material(0x071a14, 0x002714, 0.35, 0.82);
   }
 
-  create(kind, lane, z = SPAWN_Z, height, length) {
+  create(kind, lane, z = SPAWN_Z, height, length, startHeight = 0) {
     const group = new THREE.Group();
-    const sectionHeight = height ?? (kind === EntityKind.PLATFORM ? PLATFORM_HEIGHT : 1.15);
-    const sectionLength = length ?? (kind === EntityKind.GAP ? GAP_LENGTH : PLATFORM_LENGTH);
+    const sectionHeight = height ?? (isTerrainKind(kind) ? PLATFORM_HEIGHT : 1.15);
+    const sectionLength = length ?? (kind === EntityKind.RAMP ? RAMP_LENGTH : PLATFORM_LENGTH);
     group.position.set(LANES[lane], 0, z);
     group.userData = {
       kind, lane, spin: Math.random() * 4,
-      ...(isTerrainKind(kind) ? { height: sectionHeight, length: sectionLength } : {}),
+      ...(isTerrainKind(kind) ? { height: sectionHeight, length: sectionLength, startHeight } : {}),
     };
     if (kind === EntityKind.BARRIER) this.barrier(group);
     if (kind === EntityKind.BEAM) this.beam(group);
     if (kind === EntityKind.WALL) this.wall(group);
     if (kind === EntityKind.SHARD) this.dataShard(group, sectionHeight);
     if (isPowerupKind(kind)) this.powerup(group, kind, sectionHeight);
-    if (kind === EntityKind.GAP) this.gap(group, sectionLength);
+    if (kind === EntityKind.RAMP) this.ramp(group, startHeight, sectionHeight, sectionLength);
     if (kind === EntityKind.PLATFORM) this.platform(group, sectionHeight, sectionLength);
     return group;
   }
@@ -863,36 +885,33 @@ export class EntityFactory {
     label(group, 'ACCESS\nDENIED', [0, 1.6, 0.39], [1.65, 0.9]);
   }
 
-  gap(group, length) {
-    // An opaque recessed volume occludes the recycled causeway and reads as a
-    // true opening while gameplay support is removed independently.
-    box(group, [0, -1.2, 0], [2.5, 2.5, length], this.void);
-    for (const x of [-1.19, 1.19]) {
-      box(group, [x, -0.65, 0], [0.035, 1.35, length], this.dark);
-      for (const z of [-length * 0.32, 0, length * 0.32]) {
-        box(group, [x, -0.65, z], [0.025, 1.25, 0.025], this.glow);
-      }
+  ramp(group, startHeight, endHeight, length) {
+    const wedge = terrainWedge(group, 2.35, length, startHeight, endHeight, this.platformTop);
+    group.userData.ownedGeometry = wedge.geometry;
+    const slope = Math.atan2(endHeight - startHeight, length);
+    const surfaceLength = Math.hypot(length, endHeight - startHeight);
+    const centreHeight = (startHeight + endHeight) * 0.5;
+    for (const x of [-1.15, 1.15]) {
+      const edge = box(group, [x, centreHeight + 0.025, 0], [0.045, 0.035, surfaceLength], this.terrainGlow);
+      edge.rotation.x = slope;
     }
-    for (const z of [-length * 0.5, length * 0.5]) {
-      box(group, [0, 0.065, z], [2.48, 0.055, 0.09], this.boostGlow);
-    }
-    label(group, '↑  JUMP', [0, 0.28, length * 0.5 + 0.42], [1.65, 0.5], '#ffbd59');
+    const centre = box(group, [0, centreHeight + 0.018, 0], [0.035, 0.022, surfaceLength], this.terrainGlow);
+    centre.rotation.x = slope;
+    label(group, endHeight > startHeight ? '↑  UP' : '↓  DOWN',
+      [0, startHeight + 0.22, length * 0.5 - 0.35], [1.65, 0.45]);
   }
 
   platform(group, height, length) {
-    box(group, [0, height - 0.14, 0], [2.35, 0.28, length], this.platformTop);
-    box(group, [0, height - 0.36, 0], [2.15, 0.16, Math.max(0.2, length - 0.15)], this.dark);
-    box(group, [0, height + 0.012, 0], [0.035, 0.022, length], this.glow);
+    // Raised causeway sections are solid to the base track, not floating islands.
+    box(group, [0, (height - 0.08) * 0.5, 0], [2.35, height + 0.08, length], this.platformTop);
+    box(group, [0, height + 0.012, 0], [0.035, 0.022, length], this.terrainGlow);
     for (const x of [-1.15, 1.15]) {
-      box(group, [x, height + 0.015, 0], [0.045, 0.035, length], this.boostGlow);
-      for (const z of [-length * 0.43, length * 0.43]) {
-        box(group, [x, height - 0.35, z], [0.1, 0.7, 0.1], this.dark);
-      }
+      box(group, [x, height + 0.015, 0], [0.045, 0.035, length], this.terrainGlow);
     }
     for (const z of [-length * 0.5, length * 0.5]) {
-      box(group, [0, height + 0.025, z], [2.35, 0.045, 0.075], this.glow);
+      box(group, [0, height + 0.025, z], [2.35, 0.045, 0.075], this.terrainGlow);
     }
-    label(group, '↑  LAND', [0, height + 0.22, length * 0.5 - 0.35], [1.55, 0.45]);
+    label(group, '↑  DATA', [0, height + 0.22, length * 0.5 - 0.35], [1.55, 0.45]);
   }
 
   dataShard(group, height) {

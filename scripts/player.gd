@@ -286,7 +286,7 @@ static func step_vertical(y: float, velocity: float, is_grounded: bool, delta: f
 	var previous_y := y
 	var has_support := support_height > -1000.0
 	if is_grounded:
-		if not has_support or absf(support_height - y) > 0.08:
+		if not has_support or absf(support_height - y) > 0.6:
 			is_grounded = false
 		else:
 			y = support_height
