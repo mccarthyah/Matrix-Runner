@@ -15,6 +15,7 @@ var glow_mat: StandardMaterial3D
 var danger_mat: StandardMaterial3D
 var dark_mat: StandardMaterial3D
 var shard_mat: StandardMaterial3D
+var shard_ring_mat: StandardMaterial3D
 var magnet_mat: StandardMaterial3D
 var boost_mat: StandardMaterial3D
 var void_mat: StandardMaterial3D
@@ -27,7 +28,9 @@ func _ready() -> void:
 	glow_mat = _material(Color("39ff8e"), Color("13ff70"), 2.5)
 	danger_mat = _material(Color("b4ff38"), Color("72ff16"), 2.5)
 	dark_mat = _material(Color("03140c"), Color("002d15"), 0.4)
-	shard_mat = _material(Color("d4fff0"), Color("36ffac"), 3.0)
+	# Low-emission collectibles preserve the track behind overlapping arcs.
+	shard_mat = _material(Color("70c39b"), Color("2c9b67"), 0.35)
+	shard_ring_mat = _material(Color("4dcc89"), Color("249b5d"), 0.45)
 	magnet_mat = _material(Color("78e7ff"), Color("32cfff"), 2.8)
 	boost_mat = _material(Color("ffd166"), Color("ff9f38"), 2.8)
 	void_mat = _material(Color.BLACK, Color.BLACK, 0.0)
@@ -183,7 +186,7 @@ func _build_shard(height: float) -> void:
 	ring.ring_segments = 8
 	var ring_instance := MeshInstance3D.new()
 	ring_instance.mesh = ring
-	ring_instance.material_override = glow_mat
+	ring_instance.material_override = shard_ring_mat
 	ring_instance.rotation.x = PI * 0.5
 	visual.add_child(ring_instance)
 

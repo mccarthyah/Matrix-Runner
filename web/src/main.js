@@ -657,6 +657,11 @@ function installTestHooks() {
             color: player.powerupRingMaterial.color.getHex(),
             scale: player.powerupRing.scale.x,
           },
+          shardVisual: {
+            crystalType: factory.shard.type,
+            emissiveIntensity: factory.shard.emissiveIntensity,
+            ringBrightness: Math.max(factory.shardRing.color.r, factory.shardRing.color.g, factory.shardRing.color.b),
+          },
           runnerScreen: {
             headX: headScreen.x, headY: headScreen.y,
             centerX: centerScreen.x, centerY: centerScreen.y,

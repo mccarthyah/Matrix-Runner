@@ -805,7 +805,10 @@ export class EntityFactory {
     this.dark = material(0x03140c, 0x002d15, 0.5);
     this.glow = neon(0x35ff8b, 1.8);
     this.danger = neon(0xb4ff38, 1.7);
-    this.shard = neon(0xc4ffe6, 2.2);
+    // Keep collectibles below the bloom threshold: overlapping arc shards
+    // should retain their silhouettes instead of becoming one white flare.
+    this.shard = material(0x70c39b, 0x2c9b67, 0.35, 0.58);
+    this.shardRing = neon(0x4dcc89, 0.9);
     this.shardGeometry = new THREE.OctahedronGeometry(0.43, 0);
     this.ringGeometry = new THREE.TorusGeometry(0.38, 0.025, 8, 32);
     this.powerupRingGeometry = new THREE.TorusGeometry(0.52, 0.035, 8, 40);
@@ -897,7 +900,7 @@ export class EntityFactory {
     const crystal = new THREE.Mesh(this.shardGeometry, this.shard);
     crystal.scale.y = 1.35;
     group.add(crystal);
-    const ring = new THREE.Mesh(this.ringGeometry, this.glow);
+    const ring = new THREE.Mesh(this.ringGeometry, this.shardRing);
     ring.rotation.x = Math.PI / 2;
     group.add(ring);
   }
