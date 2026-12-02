@@ -12,6 +12,8 @@ var rain_maps: Array[Dictionary] = []
 var rng := RandomNumberGenerator.new()
 var elapsed := 0.0
 var reduced_motion := false
+var has_forward_limit := false
+var forward_limit := 0.0
 
 var mat_floor: StandardMaterial3D
 var mat_edge: StandardMaterial3D
@@ -83,24 +85,50 @@ func _build_environment() -> void:
 func _make_chunk(index: int) -> Node3D:
 	var chunk := Node3D.new()
 	chunk.name = "Sector%02d" % index
-	_box(chunk, Vector3(0, -0.3, 0), Vector3(TRACK_WIDTH, 0.55, CHUNK_LENGTH), mat_floor)
+	var track := Node3D.new()
+	track.name = "StraightTrack"
+	chunk.add_child(track)
+	chunk.set_meta("track", track)
+	_box(track, Vector3(0, -0.3, 0), Vector3(TRACK_WIDTH, 0.55, CHUNK_LENGTH), mat_floor)
 	# Deep illuminated seams make forward motion readable.
 	for x in [-4.75, -1.4, 1.4, 4.75]:
-		_box(chunk, Vector3(x, 0.005, 0), Vector3(0.035, 0.025, CHUNK_LENGTH), mat_dim if absf(x) < 4.0 else mat_edge)
+		_box(track, Vector3(x, 0.005, 0), Vector3(0.035, 0.025, CHUNK_LENGTH), mat_dim if absf(x) < 4.0 else mat_edge)
 	for z in [-11.8, 0.0, 11.8]:
-		_box(chunk, Vector3(0, 0.008, z), Vector3(TRACK_WIDTH, 0.018, 0.035), mat_dim)
+		_box(track, Vector3(0, 0.008, z), Vector3(TRACK_WIDTH, 0.018, 0.035), mat_dim)
 	# Broken lane dashes and chevrons.
 	for lane_x in LANES:
 		for z in [-8.0, 0.0, 8.0]:
-			_box(chunk, Vector3(lane_x, 0.018, z), Vector3(0.22, 0.022, 1.15), mat_dim)
+			_box(track, Vector3(lane_x, 0.018, z), Vector3(0.22, 0.022, 1.15), mat_dim)
 	# Understructure and side rails.
 	for side in [-1.0, 1.0]:
-		_box(chunk, Vector3(side * 5.05, -0.8, 0), Vector3(0.35, 1.25, CHUNK_LENGTH), mat_dark)
-		_box(chunk, Vector3(side * 5.15, 0.18, 0), Vector3(0.06, 0.08, CHUNK_LENGTH), mat_edge)
+		_box(track, Vector3(side * 5.05, -0.8, 0), Vector3(0.35, 1.25, CHUNK_LENGTH), mat_dark)
+		_box(track, Vector3(side * 5.15, 0.18, 0), Vector3(0.06, 0.08, CHUNK_LENGTH), mat_edge)
 		for z in [-10.0, -5.0, 0.0, 5.0, 10.0]:
-			_box(chunk, Vector3(side * 5.15, 0.05, z), Vector3(0.12, 0.38, 0.12), mat_dim)
+			_box(track, Vector3(side * 5.15, 0.05, z), Vector3(0.12, 0.38, 0.12), mat_dim)
 		_build_city_side(chunk, side, index)
 	return chunk
+
+func set_forward_limit(limit = null) -> void:
+	has_forward_limit = limit != null
+	if has_forward_limit:
+		forward_limit = float(limit)
+	_apply_forward_limit()
+
+func _apply_forward_limit() -> void:
+	for chunk in chunks:
+		var track: Node3D = chunk.get_meta("track")
+		# The junction's solid apron covers the near end of a hidden straddling sector.
+		track.visible = not has_forward_limit or chunk.position.z - CHUNK_LENGTH * 0.5 >= forward_limit
+
+func forward_track_chunk_count() -> int:
+	if not has_forward_limit:
+		return 0
+	var count := 0
+	for chunk in chunks:
+		var track: Node3D = chunk.get_meta("track")
+		if track.visible and chunk.position.z - CHUNK_LENGTH * 0.5 < forward_limit - 0.001:
+			count += 1
+	return count
 
 func _build_city_side(chunk: Node3D, side: float, index: int) -> void:
 	for j in 3:
@@ -166,6 +194,7 @@ func advance(distance: float, delta: float) -> void:
 		chunk.position.z += distance
 		if chunk.position.z > CHUNK_LENGTH + 12.0:
 			chunk.position.z -= CHUNK_LENGTH * CHUNK_COUNT
+	_apply_forward_limit()
 	for stream_data in glyph_streams:
 		var stream: Node3D = stream_data.node
 		stream.position.z += distance * 0.35

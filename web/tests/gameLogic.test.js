@@ -8,8 +8,9 @@ import {
   PLAYER_COLLECTION_HEIGHT, POWERUP_ROW_INTERVAL, POWERUP_Z_OFFSET,
   STUMBLE_DURATION, EntityKind, GROUND_SNAP_DISTANCE, RAMP_LENGTH,
   PATTERN_COUNT, PLATFORM_HEIGHT, STANDARD_PATTERN_COUNT, TERRAIN_POWERUP_Z_OFFSET, TURN_ROW_INTERVAL,
-  clampLane, collidesWith, createPattern, deathTimeScale, isObstacleKind, isPowerupKind, isTerrainKind, jumpHeightAt,
-  powerupDuration, powerupForRow, resolveTurn, turnAllows, turnPatternForRow,
+  TURN_DURATION, TURN_START_OFFSET, clampLane, collidesWith, createPattern, deathTimeScale,
+  isObstacleKind, isPowerupKind, isTerrainKind, jumpHeightAt,
+  powerupDuration, powerupForRow, resolveTurn, turnAllows, turnEase, turnPatternForRow,
   resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
   shardsClearSolids, speedForDistance, stepVertical, supportHeightAt, terrainDepth, terrainSurfaceHeightAt,
 } from '../src/gameLogic.js';
@@ -114,6 +115,25 @@ test('director schedules left, right, and two-way 90 degree junctions', () => {
     const rows = createPattern(pattern, Math.random, EntityKind.MAGNET);
     assert.deepEqual(rows, [{ kind: EntityKind.TURN, lane: 1, z: -112, turn }]);
   }
+});
+
+test('turn steering starts before the crossing and eases gradually to zero angular speed', () => {
+  assert.equal(TURN_START_OFFSET, 6);
+  assert.ok(TURN_DURATION >= 1);
+  assert.equal(turnEase(0), 0);
+  assert.equal(turnEase(1), 1);
+  assert.equal(turnEase(-1), 0);
+  assert.equal(turnEase(2), 1);
+  assert.ok(Math.abs(turnEase(0.5) - 0.5) < 0.0001);
+  let previous = 0;
+  let largestStep = 0;
+  for (let frame = 1; frame <= 120; frame += 1) {
+    const current = turnEase(frame / 120);
+    assert.ok(current >= previous);
+    largestStep = Math.max(largestStep, current - previous);
+    previous = current;
+  }
+  assert.ok(largestStep < 0.02, 'no single frame performs a dramatic snap');
 });
 
 test('turn choices accept only open branches and safely auto-correct misses', () => {

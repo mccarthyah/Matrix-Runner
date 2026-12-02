@@ -10,6 +10,10 @@ var section_height := 0.0
 var section_start_height := 0.0
 var turn_direction := ""
 var selected_turn := 0
+var turn_barrier: Node3D
+var branch_length := 0.0
+var branch_count := 0
+var forward_blocked := false
 var active := false
 var passed := false
 var spin := 0.0
@@ -196,24 +200,48 @@ func _build_platform() -> void:
 	visual.add_child(label)
 
 func _build_turn() -> void:
-	# A solid crossroads replaces the forward lane; open branches turn exactly 90°.
-	_box(Vector3(0, -0.27, 0), Vector3(25, 0.5, 10), platform_mat)
-	_box(Vector3(0, 1.05, -4.65), Vector3(9.6, 2.1, 0.35), dark_mat)
+	# The straight road ends here; fixed side corridors are the only routes onward.
+	branch_length = 72.0
+	forward_blocked = true
+	_box(Vector3(0, -0.27, 7), Vector3(25, 0.5, 24), platform_mat)
+	turn_barrier = Node3D.new()
+	turn_barrier.name = "ClosedForwardPath"
+	visual.add_child(turn_barrier)
+	_turn_box(turn_barrier, Vector3(0, 1.05, -4.65), Vector3(9.6, 2.1, 0.35), dark_mat)
 	for x in [-4.65, 0.0, 4.65]:
-		_box(Vector3(x, 1.1, -4.42), Vector3(0.07, 2.2, 0.07), boost_mat)
+		_turn_box(turn_barrier, Vector3(x, 1.1, -4.42), Vector3(0.07, 2.2, 0.07), boost_mat)
 	for y in [0.15, 2.1]:
-		_box(Vector3(0, y, -4.42), Vector3(9.6, 0.07, 0.07), boost_mat)
+		_turn_box(turn_barrier, Vector3(0, y, -4.42), Vector3(9.6, 0.07, 0.07), boost_mat)
 	for side in [-1, 1]:
 		var open: bool = turn_direction == "both" or (turn_direction == "left" and side < 0) or (turn_direction == "right" and side > 0)
-		for z in [-4.75, 4.75]:
-			_box(Vector3(side * 8.5, 0.02, z), Vector3(17, 0.035, 0.055), terrain_glow_mat if open else dark_mat)
-		if not open:
+		if open:
+			branch_count += 1
+			var centre: float = side * (branch_length * 0.5 + 4.0)
+			_box(Vector3(centre, -0.27, 0), Vector3(branch_length, 0.5, 9.6), platform_mat)
+			for z in [-4.75, -1.4, 1.4, 4.75]:
+				_box(Vector3(centre, 0.02, z), Vector3(branch_length, 0.035, 0.055), glow_mat if absf(z) > 4.0 else terrain_glow_mat)
+			for d in range(8, int(branch_length) + 1, 8):
+				_box(Vector3(side * d, 0.012, 0), Vector3(0.035, 0.02, 9.6), terrain_glow_mat)
+				for z in [-2.8, 0.0, 2.8]:
+					_box(Vector3(side * (d - 3), 0.025, z), Vector3(1.15, 0.025, 0.2), terrain_glow_mat)
+				for z in [-5.12, 5.12]:
+					_box(Vector3(side * d, 0.25, z), Vector3(0.12, 0.5, 0.12), glow_mat)
+		else:
 			_box(Vector3(side * 5.2, 0.7, 0), Vector3(0.3, 1.4, 9.6), dark_mat)
-		var text: String = ("←  LEFT" if side < 0 else "RIGHT  →") if open else "BLOCKED"
-		_turn_label(text, Vector3(side * 2.65, 1.25, -4.38), Color("ffd166") if open else Color("47775c"))
-	_turn_label("90°  //  CHOOSE" if turn_direction == "both" else "90°  //  TURN", Vector3(0, 2.75, -4.4), Color("ffd166"))
+		var text: String = ("←  LEFT PATH" if side < 0 else "RIGHT PATH  →") if open else "NO PATH"
+		_turn_label(text, Vector3(side * 2.65, 1.25, -4.38), Color("ffd166") if open else Color("47775c"), turn_barrier)
+	_turn_label("TURN LEFT OR RIGHT" if turn_direction == "both" else "TURN %s  //  90°" % turn_direction.to_upper(), Vector3(0, 2.75, -4.4), Color("ffd166"), turn_barrier)
 
-func _turn_label(text: String, pos: Vector3, color: Color) -> void:
+func _turn_box(parent: Node3D, pos: Vector3, size: Vector3, material: Material) -> void:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.material_override = material
+	instance.position = pos
+	parent.add_child(instance)
+
+func _turn_label(text: String, pos: Vector3, color: Color, parent: Node3D = null) -> void:
 	var label := Label3D.new()
 	label.text = text
 	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
@@ -222,7 +250,7 @@ func _turn_label(text: String, pos: Vector3, color: Color) -> void:
 	label.modulate = color
 	label.outline_size = 0
 	label.position = pos
-	visual.add_child(label)
+	(parent if parent != null else visual).add_child(label)
 
 func _build_shard(height: float) -> void:
 	position.y = height

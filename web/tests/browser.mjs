@@ -86,7 +86,11 @@ async function exerciseTurn(turn, choice, capture, boosted = false) {
     game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false, grounded: true, verticalVelocity: 0 });
     if (boosted) game.setPowerupTimes({ boost: 6 });
     game.spawnTurn(turn, -32);
-    window.__turnProbe = { queued: false, selectedTurn: 0, done: false };
+    window.__turnProbe = {
+      queued: false, selectedTurn: 0, done: false, approachHidden: false,
+      sawPartialTurn: false, sawWorldFixedBranch: false, previousHeading: 0,
+      maxHeadingStep: 0, maxBodyYaw: 0, branchLength: 0, forwardBlocked: false,
+    };
     const probe = window.__turnProbe;
     const observe = () => {
       const junction = game.getEntities().find((entity) => entity.kind === 'turn');
@@ -96,6 +100,21 @@ async function exerciseTurn(turn, choice, capture, boosted = false) {
         probe.selectedTurn = game.getEntities().find((entity) => entity.kind === 'turn')?.selectedTurn ?? 0;
       }
       const snap = game.getSnapshot();
+      if (junction) {
+        probe.branchLength = Math.max(probe.branchLength, junction.branchLength || 0);
+        probe.forwardBlocked = probe.forwardBlocked || junction.forwardBlocked;
+        probe.sawWorldFixedBranch = probe.sawWorldFixedBranch || junction.worldFixed;
+      }
+      if (junction?.z > -12 && !snap.course.turning && snap.course.forwardLimit !== null
+        && snap.course.visibleForwardTrackChunks === 0 && snap.course.visibleTrackChunks < snap.course.totalTrackChunks) {
+        probe.approachHidden = true;
+      }
+      if (snap.course.turning && snap.course.turnProgress > 0.05 && snap.course.turnProgress < 0.95) {
+        probe.sawPartialTurn = true;
+      }
+      probe.maxHeadingStep = Math.max(probe.maxHeadingStep, Math.abs(snap.course.heading - probe.previousHeading));
+      probe.previousHeading = snap.course.heading;
+      probe.maxBodyYaw = Math.max(probe.maxBodyYaw, Math.abs(snap.player.bodyYaw));
       if ((snap.course.turnCount === 1 && Math.abs(snap.course.cameraHeading - snap.course.heading) < 0.08)
         || snap.state === 'gameover') {
         probe.done = true;
@@ -108,6 +127,11 @@ async function exerciseTurn(turn, choice, capture, boosted = false) {
   if (capture) {
     await page.waitForFunction(() => window.__MATRIX_RUNNER__.getEntities().some((entity) => entity.kind === 'turn' && entity.z > -12));
     await page.screenshot({ path: `${output}${capture}.png` });
+    await page.waitForFunction(() => {
+      const course = window.__MATRIX_RUNNER__.getSnapshot().course;
+      return course.turning && course.turnProgress > 0.2 && course.turnProgress < 0.85;
+    });
+    await page.screenshot({ path: `${output}${capture}-steering.png` });
   }
   await page.waitForFunction(() => window.__turnProbe.done, { timeout: 90_000 });
   if (capture) await page.screenshot({ path: `${output}${capture}-complete.png` });
@@ -493,6 +517,13 @@ try {
   const leftTurn = await exerciseTurn('left', -1, 'turn-left');
   assert.equal(leftTurn.probe.queued, true);
   assert.equal(leftTurn.probe.selectedTurn, -1, 'left input selects the junction instead of changing lanes');
+  assert.equal(leftTurn.probe.approachHidden, true, 'no straight track is visible beyond the junction');
+  assert.ok(leftTurn.probe.branchLength >= 60, 'the junction opens into a real long side corridor');
+  assert.equal(leftTurn.probe.forwardBlocked, true);
+  assert.equal(leftTurn.probe.sawWorldFixedBranch, true, 'the side corridor stays fixed while the runner steers');
+  assert.equal(leftTurn.probe.sawPartialTurn, true, 'heading passes through intermediate angles');
+  assert.ok(leftTurn.probe.maxHeadingStep < 0.2, `turn is gradual, max step ${leftTurn.probe.maxHeadingStep}`);
+  assert.ok(leftTurn.probe.maxBodyYaw > 0.15, 'the runner visibly steers into the branch');
   assert.ok(Math.abs(leftTurn.snapshot.course.heading - Math.PI * 0.5) < 0.001);
   assert.equal(leftTurn.snapshot.course.lastTurnDirection, -1);
   assert.equal(leftTurn.snapshot.player.lane, 1);
@@ -877,6 +908,10 @@ try {
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
   console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/left-turn/right-turn/choice-turn/missed-turn/boosted-turn/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
+} catch (error) {
+  const diagnostic = String(error?.stack || error).replace(/\r/g, '').replace(/\n/g, '%0A');
+  console.error(`::error::${diagnostic}`);
+  throw error;
 } finally {
   await browser.close();
 }
