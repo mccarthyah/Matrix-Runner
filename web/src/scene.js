@@ -841,7 +841,7 @@ export class EntityFactory {
     this.platformTop = material(0x071a14, 0x002714, 0.35, 0.82);
   }
 
-  create(kind, lane, z = SPAWN_Z, height, length, startHeight = 0) {
+  create(kind, lane, z = SPAWN_Z, height, length, startHeight = 0, turn = '') {
     const group = new THREE.Group();
     const sectionHeight = height ?? (isTerrainKind(kind) ? PLATFORM_HEIGHT : 1.15);
     const sectionLength = length ?? (kind === EntityKind.RAMP ? RAMP_LENGTH : PLATFORM_LENGTH);
@@ -849,6 +849,7 @@ export class EntityFactory {
     group.userData = {
       kind, lane, spin: Math.random() * 4,
       ...(isTerrainKind(kind) ? { height: sectionHeight, length: sectionLength, startHeight } : {}),
+      ...(kind === EntityKind.TURN ? { turn, selectedTurn: 0 } : {}),
     };
     if (kind === EntityKind.BARRIER) this.barrier(group);
     if (kind === EntityKind.BEAM) this.beam(group);
@@ -857,6 +858,7 @@ export class EntityFactory {
     if (isPowerupKind(kind)) this.powerup(group, kind, sectionHeight);
     if (kind === EntityKind.RAMP) this.ramp(group, startHeight, sectionHeight, sectionLength);
     if (kind === EntityKind.PLATFORM) this.platform(group, sectionHeight, sectionLength);
+    if (kind === EntityKind.TURN) this.turn(group, turn);
     return group;
   }
 
@@ -912,6 +914,29 @@ export class EntityFactory {
       box(group, [0, height + 0.025, z], [2.35, 0.045, 0.075], this.terrainGlow);
     }
     label(group, '↑  DATA', [0, height + 0.22, length * 0.5 - 0.35], [1.55, 0.45]);
+  }
+
+  turn(group, direction) {
+    // A solid crossroads replaces the forward lane; open branches turn exactly 90°.
+    box(group, [0, -0.27, 0], [25, 0.5, 10], this.platformTop);
+    box(group, [0, 1.05, -4.65], [9.6, 2.1, 0.35], this.dark);
+    for (const x of [-4.65, 0, 4.65]) {
+      box(group, [x, 1.1, -4.42], [0.07, 2.2, 0.07], this.boostGlow);
+    }
+    for (const y of [0.15, 2.1]) {
+      box(group, [0, y, -4.42], [9.6, 0.07, 0.07], this.boostGlow);
+    }
+    for (const side of [-1, 1]) {
+      const open = direction === 'both' || (direction === 'left' && side < 0) || (direction === 'right' && side > 0);
+      for (const z of [-4.75, 4.75]) {
+        box(group, [side * 8.5, 0.02, z], [17, 0.035, 0.055], open ? this.terrainGlow : this.dark);
+      }
+      if (!open) box(group, [side * 5.2, 0.7, 0], [0.3, 1.4, 9.6], this.dark);
+      const text = open ? (side < 0 ? '←  LEFT' : 'RIGHT  →') : 'BLOCKED';
+      label(group, text, [side * 2.65, 1.25, -4.38], [4.5, 1.05], open ? '#ffd166' : '#47775c');
+    }
+    label(group, direction === 'both' ? '90°  //  CHOOSE' : '90°  //  TURN',
+      [0, 2.75, -4.4], [7.2, 0.8], '#ffd166');
   }
 
   dataShard(group, height) {

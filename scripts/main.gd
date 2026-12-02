@@ -21,10 +21,13 @@ const REDUCED_DEATH_DURATION := 0.75
 const DEATH_SLOW_SCALE := 0.18
 const MAGNET_RANGE := 14.0
 const MAGNET_PULL := 12.0
-const POWERUP_ROW_INTERVAL := 5
+const POWERUP_ROW_INTERVAL := 10
+const TURN_ROW_INTERVAL := 7
+const TURN_INPUT_DISTANCE := 22.0
 const POWERUP_Z_OFFSET := -10.0
 const SHARD_HEIGHT := 1.15
-const PATTERN_COUNT := 13
+const STANDARD_PATTERN_COUNT := 13
+const PATTERN_COUNT := 16
 const RAMP_LENGTH := 6.0
 const PLATFORM_LENGTH := 4.5
 const PLATFORM_HEIGHT := 0.85
@@ -39,6 +42,11 @@ enum State { MENU, RUNNING, DYING, PAUSED, GAME_OVER }
 var state := State.MENU
 var world: Node3D
 var player: Node3D
+var course_root: Node3D
+var course_heading := 0.0
+var camera_heading := 0.0
+var turn_count := 0
+var last_turn_direction := 0
 var camera: Camera3D
 var entity_root: Node3D
 var hud: CanvasLayer
@@ -75,15 +83,18 @@ func _ready() -> void:
 	rng.randomize()
 	_load_save()
 	_build_input_map()
+	course_root = Node3D.new()
+	course_root.name = "ContinuousCourse"
+	add_child(course_root)
 	entity_root = Node3D.new()
 	entity_root.name = "Entities"
-	add_child(entity_root)
+	course_root.add_child(entity_root)
 	world = WorldScript.new()
 	world.name = "DigitalWorld"
-	add_child(world)
+	course_root.add_child(world)
 	player = PlayerScript.new()
 	player.name = "Runner"
-	add_child(player)
+	course_root.add_child(player)
 	_build_camera()
 	audio = AudioScript.new()
 	add_child(audio)
@@ -140,8 +151,32 @@ func _connect_ui() -> void:
 	hud.sound_toggled.connect(_toggle_sound)
 	hud.motion_toggled.connect(_toggle_motion)
 
+func _reset_course() -> void:
+	course_root.transform = Transform3D.IDENTITY
+	course_heading = 0.0
+	camera_heading = 0.0
+	turn_count = 0
+	last_turn_direction = 0
+	camera.position = Vector3(1.2, 4.8, 12.5)
+	camera.look_at(Vector3(0, 1.35, -7), Vector3.UP)
+
+func _perform_turn(direction: int) -> void:
+	var angle := -float(direction) * PI * 0.5
+	var pivot := player.global_position
+	var rotated := course_root.global_transform
+	rotated.origin -= pivot
+	rotated = Transform3D(Basis(Vector3.UP, angle), Vector3.ZERO) * rotated
+	rotated.origin += pivot
+	course_root.global_transform = rotated
+	course_heading += angle
+	turn_count += 1
+	last_turn_direction = direction
+	hud.show_toast(("LEFT" if direction < 0 else "RIGHT") + " TURN // 90°", 1.2)
+	audio.play("move")
+
 func start_run() -> void:
 	_clear_entities()
+	_reset_course()
 	distance = 0.0
 	shards = 0
 	score = 0
@@ -187,6 +222,7 @@ func resume_run() -> void:
 
 func return_to_menu() -> void:
 	_clear_entities()
+	_reset_course()
 	state = State.MENU
 	shake_time = 0.0
 	stumble_time = 0.0
@@ -311,8 +347,12 @@ func _update_menu_camera(delta: float) -> void:
 func _update_camera(delta: float) -> void:
 	var viewport_size := get_viewport().get_visible_rect().size
 	var lane_follow := 0.85 if viewport_size.x / maxf(viewport_size.y, 1.0) < 0.8 else 0.17
-	camera.position.x = lerpf(camera.position.x, player.position.x * lane_follow, 1.0 - exp(-delta * 4.0))
-	camera.position.y = lerpf(camera.position.y, 5.1 + player.position.y * 0.14, 1.0 - exp(-delta * 5.0))
+	var centre := course_root.to_global(Vector3(0, 0, PLAYER_Z))
+	var runner_position := player.global_position
+	var base := centre.lerp(runner_position, lane_follow)
+	camera_heading = lerpf(camera_heading, course_heading, 1.0 - exp(-delta * (12.0 if reduced_motion else 4.5)))
+	var camera_offset := Vector3(0, 5.1 + runner_position.y * 0.14 - base.y, 8.5).rotated(Vector3.UP, camera_heading)
+	camera.position = camera.position.lerp(base + camera_offset, 1.0 - exp(-delta * 4.0))
 	camera.fov = lerpf(camera.fov, 62.0 + inverse_lerp(BASE_SPEED, MAX_SPEED, speed) * 5.0, 1.0 - exp(-delta * 2.0))
 	var offset_x := 0.0
 	var offset_y := 0.0
@@ -331,12 +371,13 @@ func _update_camera(delta: float) -> void:
 	else:
 		camera.h_offset = lerpf(camera.h_offset, 0.0, 1.0 - exp(-delta * 12.0))
 		camera.v_offset = lerpf(camera.v_offset, 0.0, 1.0 - exp(-delta * 12.0))
-	camera.look_at(Vector3(player.position.x * lane_follow, 1.25 + player.position.y * 0.1, -7.0), Vector3.UP)
+	var look_offset := Vector3(0, 1.25 + runner_position.y * 0.1 - base.y, -11.0).rotated(Vector3.UP, camera_heading)
+	camera.look_at(base + look_offset, Vector3.UP)
 
-func _spawn_entity(kind: EntityScript.Kind, lane: int, z: float, height: float = SHARD_HEIGHT, length: float = 0.0, start_height: float = 0.0) -> Node3D:
+func _spawn_entity(kind: EntityScript.Kind, lane: int, z: float, height: float = SHARD_HEIGHT, length: float = 0.0, start_height: float = 0.0, turn_direction: String = "") -> Node3D:
 	var entity := EntityScript.new()
 	entity_root.add_child(entity)
-	entity.configure(kind, lane, z, height, length, start_height)
+	entity.configure(kind, lane, z, height, length, start_height, turn_direction)
 	entities.append(entity)
 	return entity
 
@@ -379,8 +420,12 @@ func _spawn_terrace(lane: int, z: float, with_shards: bool = false) -> void:
 	_spawn_platform(lane, z - 4.5, 1.4, PLATFORM_LENGTH, with_shards)
 	_spawn_ramp(lane, z - 9.75, 1.4, 0.0)
 
+func _spawn_turn(direction: String, z: float = SPAWN_Z) -> Node3D:
+	return _spawn_entity(EntityScript.Kind.TURN, 1, z, 0.0, 0.0, 0.0, direction)
+
 func _spawn_pattern(pattern_override: int = -1) -> void:
-	var pattern := pattern_override if pattern_override >= 0 else rng.randi_range(0, PATTERN_COUNT - 1)
+	var scheduled_turn := _turn_pattern_for_row(row_index) if pattern_override < 0 else -1
+	var pattern := pattern_override if pattern_override >= 0 else (scheduled_turn if scheduled_turn >= 0 else rng.randi_range(0, STANDARD_PATTERN_COUNT - 1))
 	if pattern_override < 0 and row_index < 2:
 		pattern = [0, 6, 7][row_index]
 	var powerup := _powerup_for_row(row_index)
@@ -433,13 +478,31 @@ func _spawn_pattern(pattern_override: int = -1) -> void:
 		12: # A two-level terrace climbs twice before returning to ground level.
 			for lane in 3:
 				_spawn_terrace(lane, SPAWN_Z, lane == a)
-	if powerup >= 0:
+		13, 14, 15:
+			_spawn_turn(["left", "right", "both"][pattern - 13])
+	if powerup >= 0 and pattern < 13:
 		_spawn_powerup(powerup)
 
-func _powerup_for_row(row: int) -> int:
-	if row <= 0 or row % POWERUP_ROW_INTERVAL != 0:
+func _turn_pattern_for_row(row: int) -> int:
+	if row <= 0 or row % TURN_ROW_INTERVAL != 0:
 		return -1
-	return EntityScript.Kind.MAGNET if (row / POWERUP_ROW_INTERVAL) % 2 == 1 else EntityScript.Kind.BOOST
+	return 13 + (int(row / TURN_ROW_INTERVAL) - 1) % 3
+
+func _turn_allows(turn: String, direction: int) -> bool:
+	if direction != -1 and direction != 1:
+		return false
+	return turn == "both" or (turn == "left" and direction == -1) or (turn == "right" and direction == 1)
+
+func _resolve_turn(turn: String, selected_direction: int = 0) -> Dictionary:
+	var valid := _turn_allows(turn, selected_direction)
+	return {"valid": valid, "direction": selected_direction if valid else (1 if turn == "right" else -1)}
+
+func _powerup_for_row(row: int) -> int:
+	if row <= 0 or row % POWERUP_ROW_INTERVAL != 0 or _turn_pattern_for_row(row) >= 0:
+		return -1
+	var skipped_junctions := int(row / (POWERUP_ROW_INTERVAL * TURN_ROW_INTERVAL))
+	var pickup_index := int(row / POWERUP_ROW_INTERVAL) - 1 - skipped_junctions
+	return EntityScript.Kind.MAGNET if pickup_index % 2 == 0 else EntityScript.Kind.BOOST
 
 func _spawn_powerup(powerup: int) -> void:
 	var has_terrain := entities.any(func(entity): return is_instance_valid(entity) and (entity.kind == EntityScript.Kind.RAMP or entity.kind == EntityScript.Kind.PLATFORM))
@@ -516,6 +579,19 @@ func _update_entities(travel: float, delta: float) -> void:
 					_handle_obstacle_hit()
 					if state != State.RUNNING:
 						return
+		if entity.kind == EntityScript.Kind.TURN:
+			var crossed_turn: bool = previous_z <= PLAYER_Z and entity.position.z >= PLAYER_Z
+			if crossed_turn and not entity.passed:
+				entity.passed = true
+				var result := _resolve_turn(entity.turn_direction, entity.selected_turn)
+				if not result.valid and boost_time <= 0.0 and not player.invulnerable:
+					_handle_obstacle_hit()
+					if state != State.RUNNING:
+						return
+				_perform_turn(result.direction)
+				if not result.valid:
+					hud.show_toast("BOOST // TURN AUTO-CORRECT" if boost_time > 0.0 else "MISSED TURN // AUTO-CORRECT", 1.8)
+			continue
 		var collectible: bool = entity.kind == EntityScript.Kind.SHARD or entity.kind == EntityScript.Kind.MAGNET or entity.kind == EntityScript.Kind.BOOST
 		if collectible:
 			if dz < 0.95 and dx < 0.9 and absf((player.position.y + 1.1) - entity.position.y) < 1.5:
@@ -622,6 +698,14 @@ func _clear_entities() -> void:
 func _move_lane(direction: int) -> void:
 	if state != State.RUNNING:
 		return
+	for entity in entities:
+		if not is_instance_valid(entity) or entity.kind != EntityScript.Kind.TURN or entity.passed:
+			continue
+		if entity.position.z >= PLAYER_Z - TURN_INPUT_DISTANCE and entity.position.z <= PLAYER_Z + 0.75:
+			entity.selected_turn = direction
+			hud.show_toast(("LEFT" if direction < 0 else "RIGHT") + " INPUT // TURN QUEUED", 0.9)
+			audio.play("move")
+			return
 	var previous: int = player.lane
 	player.move(direction)
 	if previous != player.lane:
@@ -814,9 +898,12 @@ func _run_smoke_test() -> void:
 		_clear_entities()
 		_spawn_pattern(pattern)
 		_assert_shard_placement()
-		if pattern >= 9:
+		if pattern >= 9 and pattern <= 12:
 			assert(entities.any(func(entity): return entity.kind == EntityScript.Kind.RAMP))
 			assert(entities.all(func(entity): return entity.kind != EntityScript.Kind.RAMP or (entity.section_start_height >= 0.0 and entity.section_height >= 0.0)))
+		if pattern >= 13:
+			assert(entities.size() == 1 and entities[0].kind == EntityScript.Kind.TURN)
+			assert(entities[0].turn_direction == ["left", "right", "both"][pattern - 13])
 	# A barrier must be survivable at jump height.
 	_clear_entities()
 	player.invulnerable = false
@@ -982,13 +1069,67 @@ func _run_smoke_test() -> void:
 	assert(player.grounded and absf(player.position.y) < 0.001)
 	assert(stumble_time == 0.0 and not player.shatter_active)
 
-	# Procedural power-ups alternate and use the real native spawn path.
-	assert(_powerup_for_row(0) == -1)
-	assert(_powerup_for_row(4) == -1)
-	assert(_powerup_for_row(5) == EntityScript.Kind.MAGNET)
-	assert(_powerup_for_row(10) == EntityScript.Kind.BOOST)
+	# Left, right, and two-way junctions perform real 90-degree course rotations.
+	for fixture in [["left", -1, PI * 0.5, Vector3.LEFT], ["right", 1, -PI * 0.5, Vector3.RIGHT], ["both", 1, -PI * 0.5, Vector3.RIGHT]]:
+		start_run()
+		_clear_entities()
+		next_row_at = 100000.0
+		player.position = Vector3(0, 0, PLAYER_Z)
+		player.lane = 1
+		player.invulnerable = false
+		var junction := _spawn_turn(fixture[0], PLAYER_Z - 3.0)
+		_move_lane(fixture[1])
+		assert(junction.selected_turn == fixture[1] and player.lane == 1)
+		for i in 50:
+			await get_tree().physics_frame
+		assert(state == State.RUNNING and stumble_time == 0.0)
+		assert(turn_count == 1 and last_turn_direction == fixture[1])
+		assert(is_equal_approx(course_heading, fixture[2]))
+		assert(absf(camera_heading - course_heading) < 0.1)
+		var forward: Vector3 = course_root.global_transform.basis * Vector3.FORWARD
+		assert(forward.dot(fixture[3]) > 0.999)
+		assert(player.grounded and absf(player.position.y) < 0.001)
+
+	# A missed turn auto-corrects without a fall and uses normal instability.
+	start_run()
 	_clear_entities()
-	row_index = 5
+	next_row_at = 100000.0
+	player.invulnerable = false
+	_spawn_turn("left", PLAYER_Z - 2.0)
+	for i in 30:
+		await get_tree().physics_frame
+	assert(state == State.RUNNING and turn_count == 1 and last_turn_direction == -1)
+	assert(stumble_time > 9.0 and not player.shatter_active)
+
+	# Boost protects against the missed-turn penalty but not the course change.
+	start_run()
+	_clear_entities()
+	next_row_at = 100000.0
+	player.invulnerable = false
+	boost_time = BOOST_DURATION
+	_spawn_turn("right", PLAYER_Z - 2.0)
+	for i in 30:
+		await get_tree().physics_frame
+	assert(state == State.RUNNING and turn_count == 1 and last_turn_direction == 1)
+	assert(stumble_time == 0.0 and boost_time > 0.0)
+
+	# Procedural power-ups alternate less often and use the real native spawn path.
+	assert(_powerup_for_row(0) == -1)
+	assert(_powerup_for_row(5) == -1)
+	assert(_powerup_for_row(10) == EntityScript.Kind.MAGNET)
+	assert(_powerup_for_row(20) == EntityScript.Kind.BOOST)
+	assert(_powerup_for_row(70) == -1)
+	assert(_powerup_for_row(80) == EntityScript.Kind.MAGNET)
+	assert(_powerup_for_row(90) == EntityScript.Kind.BOOST)
+	assert(_powerup_for_row(140) == -1)
+	assert(_powerup_for_row(150) == EntityScript.Kind.MAGNET)
+	assert(_powerup_for_row(160) == EntityScript.Kind.BOOST)
+	assert(_turn_pattern_for_row(7) == 13)
+	assert(_turn_pattern_for_row(14) == 14)
+	assert(_turn_pattern_for_row(21) == 15)
+	assert(_resolve_turn("both", 0).valid == false)
+	_clear_entities()
+	row_index = 10
 	_spawn_pattern(6)
 	var magnet_count := 0
 	for entity in entities:
@@ -996,7 +1137,7 @@ func _run_smoke_test() -> void:
 			magnet_count += 1
 	assert(magnet_count == 1)
 	_clear_entities()
-	row_index = 10
+	row_index = 20
 	_spawn_pattern(6)
 	var boost_count := 0
 	for entity in entities:
@@ -1164,5 +1305,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
+	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/left-turn/right-turn/choice-turn/missed-turn/boosted-turn/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
 	get_tree().quit(0)

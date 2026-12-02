@@ -7,7 +7,7 @@ import Chromium, { inflate, setupLambdaEnvironment } from '@sparticuz/chromium';
 import {
   BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, RAMP_LENGTH,
   JUMP_APEX_TIME, MAX_SPEED, PLATFORM_HEIGHT, PLATFORM_LENGTH,
-  speedForDistance,
+  isPowerupKind, speedForDistance,
 } from '../src/gameLogic.js';
 
 const baseURL = process.env.TEST_URL || 'http://127.0.0.1:4173/?test=1';
@@ -76,6 +76,42 @@ async function snapshot() {
 
 async function waitForState(state) {
   await page.waitForFunction((expected) => window.__MATRIX_RUNNER__?.getSnapshot().state === expected, { timeout: 90_000 }, state);
+}
+
+async function exerciseTurn(turn, choice, capture, boosted = false) {
+  await page.evaluate(({ turn, choice, boosted }) => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false, grounded: true, verticalVelocity: 0 });
+    if (boosted) game.setPowerupTimes({ boost: 6 });
+    game.spawnTurn(turn, -32);
+    window.__turnProbe = { queued: false, selectedTurn: 0, done: false };
+    const probe = window.__turnProbe;
+    const observe = () => {
+      const junction = game.getEntities().find((entity) => entity.kind === 'turn');
+      if (choice && !probe.queued && junction && junction.z >= -14) {
+        game.move(choice);
+        probe.queued = true;
+        probe.selectedTurn = game.getEntities().find((entity) => entity.kind === 'turn')?.selectedTurn ?? 0;
+      }
+      const snap = game.getSnapshot();
+      if ((snap.course.turnCount === 1 && Math.abs(snap.course.cameraHeading - snap.course.heading) < 0.08)
+        || snap.state === 'gameover') {
+        probe.done = true;
+        return;
+      }
+      requestAnimationFrame(observe);
+    };
+    requestAnimationFrame(observe);
+  }, { turn, choice, boosted });
+  if (capture) {
+    await page.waitForFunction(() => window.__MATRIX_RUNNER__.getEntities().some((entity) => entity.kind === 'turn' && entity.z > -12));
+    await page.screenshot({ path: `${output}${capture}.png` });
+  }
+  await page.waitForFunction(() => window.__turnProbe.done, { timeout: 90_000 });
+  if (capture) await page.screenshot({ path: `${output}${capture}-complete.png` });
+  return page.evaluate(() => ({ snapshot: window.__MATRIX_RUNNER__.getSnapshot(), probe: window.__turnProbe }));
 }
 
 try {
@@ -453,18 +489,84 @@ try {
   assert.equal((await snapshot()).visual.shatter.active, false, 'terrace jumps land safely without a fatal fall');
   console.log('BROWSER_STAGE: ramps-terraces-and-crest-jump');
 
-  // The actual director alternates power-ups on its scheduled rows.
+  // Real crossroads rotate the course by 90 degrees without changing local controls.
+  const leftTurn = await exerciseTurn('left', -1, 'turn-left');
+  assert.equal(leftTurn.probe.queued, true);
+  assert.equal(leftTurn.probe.selectedTurn, -1, 'left input selects the junction instead of changing lanes');
+  assert.ok(Math.abs(leftTurn.snapshot.course.heading - Math.PI * 0.5) < 0.001);
+  assert.equal(leftTurn.snapshot.course.lastTurnDirection, -1);
+  assert.equal(leftTurn.snapshot.player.lane, 1);
+  assert.equal(leftTurn.snapshot.stumbleTime, 0);
+  assert.equal(leftTurn.snapshot.player.grounded, true);
+
+  const rightTurn = await exerciseTurn('right', 1, 'turn-right');
+  assert.ok(Math.abs(rightTurn.snapshot.course.heading + Math.PI * 0.5) < 0.001);
+  assert.equal(rightTurn.snapshot.course.lastTurnDirection, 1);
+  assert.equal(rightTurn.snapshot.stumbleTime, 0);
+
+  const choiceTurn = await exerciseTurn('both', -1, 'turn-choice');
+  assert.ok(Math.abs(choiceTurn.snapshot.course.heading - Math.PI * 0.5) < 0.001);
+  assert.equal(choiceTurn.snapshot.course.lastTurnDirection, -1);
+  assert.equal(choiceTurn.snapshot.stumbleTime, 0);
+
+  const missedTurn = await exerciseTurn('left', 0, null);
+  assert.equal(missedTurn.probe.queued, false);
+  assert.equal(missedTurn.snapshot.state, 'running', 'a missed turn never causes a fall or immediate loss');
+  assert.equal(missedTurn.snapshot.course.lastTurnDirection, -1, 'missed input auto-corrects onto the open branch');
+  assert.ok(missedTurn.snapshot.stumbleTime > 8, 'missed input uses normal connection instability');
+  assert.equal(missedTurn.snapshot.player.grounded, true);
+
+  const boostedTurn = await exerciseTurn('right', 0, null, true);
+  assert.equal(boostedTurn.snapshot.course.lastTurnDirection, 1);
+  assert.equal(boostedTurn.snapshot.stumbleTime, 0, 'Boost protects against a missed-turn penalty');
+  assert.ok(boostedTurn.snapshot.boostTime > 0);
+
+  // Consecutive turns reuse the rotated local frame and accumulate correctly.
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setPlayer({ lane: 1, x: 0, y: 0, invulnerable: false, grounded: true });
+    game.spawnTurn('left', -3);
+    game.move(-1);
+  });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().course.turnCount === 1);
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.clearEntities();
+    game.spawnTurn('right', -3);
+    game.move(1);
+  });
+  await page.waitForFunction(() => {
+    const course = window.__MATRIX_RUNNER__.getSnapshot().course;
+    return course.turnCount === 2 && Math.abs(course.cameraHeading) < 0.08;
+  });
+  const chainedTurns = await snapshot();
+  assert.equal(chainedTurns.state, 'running');
+  assert.ok(Math.abs(chainedTurns.course.heading) < 0.001, 'left then right returns to the original world heading');
+  assert.equal(chainedTurns.stumbleTime, 0);
+  assert.equal(chainedTurns.player.grounded, true);
+  await page.screenshot({ path: `${output}turn-chain-complete.png` });
+  console.log('BROWSER_STAGE: left-right-choice-turns');
+
+  // The actual director schedules turns and less frequent alternating power-ups.
   const directedPowerups = await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
     game.start();
     game.clearEntities();
     const fifth = game.spawnDirectedRow(5);
     game.clearEntities();
+    const seventh = game.spawnDirectedRow(7);
+    game.clearEntities();
     const tenth = game.spawnDirectedRow(10);
-    return { fifth, tenth };
+    game.clearEntities();
+    const twentieth = game.spawnDirectedRow(20);
+    return { fifth, seventh, tenth, twentieth };
   });
-  assert.equal(directedPowerups.fifth.filter((entity) => entity.kind === 'magnet').length, 1);
-  assert.equal(directedPowerups.tenth.filter((entity) => entity.kind === 'boost').length, 1);
+  assert.equal(directedPowerups.fifth.filter((entity) => isPowerupKind(entity.kind)).length, 0);
+  assert.deepEqual(directedPowerups.seventh.map((entity) => [entity.kind, entity.turn]), [['turn', 'left']]);
+  assert.equal(directedPowerups.tenth.filter((entity) => entity.kind === 'magnet').length, 1);
+  assert.equal(directedPowerups.twentieth.filter((entity) => entity.kind === 'boost').length, 1);
 
   // Distinct procedural pickup entities are visible before collection.
   await page.evaluate(() => {
@@ -773,7 +875,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/left-turn/right-turn/choice-turn/missed-turn/boosted-turn/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } finally {
   await browser.close();

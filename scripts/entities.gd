@@ -1,13 +1,15 @@
 extends Node3D
 ## Procedural gameplay entities. Patterns always leave a solvable route.
 
-enum Kind { BARRIER, BEAM, WALL, SHARD, MAGNET, BOOST, RAMP, PLATFORM }
+enum Kind { BARRIER, BEAM, WALL, SHARD, MAGNET, BOOST, RAMP, PLATFORM, TURN }
 
 var kind: Kind = Kind.BARRIER
 var lane := 1
 var section_length := 0.0
 var section_height := 0.0
 var section_start_height := 0.0
+var turn_direction := ""
+var selected_turn := 0
 var active := false
 var passed := false
 var spin := 0.0
@@ -48,11 +50,13 @@ func _material(color: Color, emission: Color, energy: float) -> StandardMaterial
 	m.roughness = 0.35
 	return m
 
-func configure(new_kind: Kind, new_lane: int, z: float, height: float = 1.15, length: float = 0.0, start_height: float = 0.0) -> void:
+func configure(new_kind: Kind, new_lane: int, z: float, height: float = 1.15, length: float = 0.0, start_height: float = 0.0, new_turn_direction: String = "") -> void:
 	kind = new_kind
 	lane = new_lane
 	section_height = height
 	section_start_height = start_height
+	turn_direction = new_turn_direction
+	selected_turn = 0
 	section_length = length if length > 0.0 else (6.0 if kind == Kind.RAMP else 4.5)
 	position = Vector3([-2.8, 0.0, 2.8][lane], 0, z)
 	active = true
@@ -75,6 +79,8 @@ func configure(new_kind: Kind, new_lane: int, z: float, height: float = 1.15, le
 			_build_ramp()
 		Kind.PLATFORM:
 			_build_platform()
+		Kind.TURN:
+			_build_turn()
 
 func _build_barrier() -> void:
 	# Low data firewall: jump it.
@@ -187,6 +193,35 @@ func _build_platform() -> void:
 	label.modulate = Color("74ffad")
 	label.outline_size = 0
 	label.position = Vector3(0, height + 0.22, section_length * 0.5 - 0.35)
+	visual.add_child(label)
+
+func _build_turn() -> void:
+	# A solid crossroads replaces the forward lane; open branches turn exactly 90°.
+	_box(Vector3(0, -0.27, 0), Vector3(25, 0.5, 10), platform_mat)
+	_box(Vector3(0, 1.05, -4.65), Vector3(9.6, 2.1, 0.35), dark_mat)
+	for x in [-4.65, 0.0, 4.65]:
+		_box(Vector3(x, 1.1, -4.42), Vector3(0.07, 2.2, 0.07), boost_mat)
+	for y in [0.15, 2.1]:
+		_box(Vector3(0, y, -4.42), Vector3(9.6, 0.07, 0.07), boost_mat)
+	for side in [-1, 1]:
+		var open: bool = turn_direction == "both" or (turn_direction == "left" and side < 0) or (turn_direction == "right" and side > 0)
+		for z in [-4.75, 4.75]:
+			_box(Vector3(side * 8.5, 0.02, z), Vector3(17, 0.035, 0.055), terrain_glow_mat if open else dark_mat)
+		if not open:
+			_box(Vector3(side * 5.2, 0.7, 0), Vector3(0.3, 1.4, 9.6), dark_mat)
+		var text: String = ("←  LEFT" if side < 0 else "RIGHT  →") if open else "BLOCKED"
+		_turn_label(text, Vector3(side * 2.65, 1.25, -4.38), Color("ffd166") if open else Color("47775c"))
+	_turn_label("90°  //  CHOOSE" if turn_direction == "both" else "90°  //  TURN", Vector3(0, 2.75, -4.4), Color("ffd166"))
+
+func _turn_label(text: String, pos: Vector3, color: Color) -> void:
+	var label := Label3D.new()
+	label.text = text
+	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
+	label.font_size = 38
+	label.pixel_size = 0.009
+	label.modulate = color
+	label.outline_size = 0
+	label.position = pos
 	visual.add_child(label)
 
 func _build_shard(height: float) -> void:
