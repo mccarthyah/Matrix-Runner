@@ -181,8 +181,11 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       probe.maxBodyYaw = Math.max(probe.maxBodyYaw, Math.abs(snap.player.bodyYaw));
       probe.previousTurnCount = snap.course.turnCount;
       const turnSettled = snap.course.turnCount === 1 && !snap.course.turning;
-      const directorReleased = !forceDirector || gameplayRows.length > 0;
+      // Every successful turn must release its first harmless row. Waiting for
+      // it also makes the following second-safe/third-hazard fixture deterministic.
+      const directorReleased = gameplayRows.length > 0;
       if ((turnSettled && directorReleased) || snap.state === 'gameover') {
+        if (turnSettled) game.setNextRowAt(1e9);
         probe.residentTurnsAtDone = game.getResidentTurnCount();
         probe.done = true;
         return;
