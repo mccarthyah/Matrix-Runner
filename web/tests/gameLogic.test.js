@@ -13,7 +13,7 @@ import {
   isObstacleKind, isPowerupKind, isTerrainKind, jumpHeightAt,
   powerupDuration, powerupForRow, resolveTurn, turnAllows, turnEase, turnPatternForRow,
   resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
-  shardsClearSolids, speedForDistance, stepVertical, supportHeightAt, terrainDepth, terrainSurfaceHeightAt,
+  shardsClearSolids, speedForDistance, stepVertical, hitsRaisedPlatformSide, supportHeightAt, terrainDepth, terrainSurfaceHeightAt,
 } from '../src/gameLogic.js';
 
 test('score combines distance and data shards', () => {
@@ -269,6 +269,18 @@ test('support height follows uphill, downhill, and raised causeway surfaces', ()
   const platform = { kind: EntityKind.PLATFORM, lane: 1, z: 4, length: 4.5, y: PLATFORM_HEIGHT };
   assert.equal(supportHeightAt([platform], 1, 4, 0), 0, 'a raised side approached below does not teleport the runner');
   assert.equal(supportHeightAt([platform], 1, 4, PLATFORM_HEIGHT), PLATFORM_HEIGHT);
+});
+
+test('low lane changes into raised platform sides collide without blocking jumps or other lanes', () => {
+  const platform = { kind: EntityKind.PLATFORM, lane: 1, z: 4, length: 4.5, y: PLATFORM_HEIGHT };
+  assert.equal(hitsRaisedPlatformSide([platform], 1, 4, 0), true);
+  assert.equal(hitsRaisedPlatformSide([platform], 1, 6.25, 0), true, 'the near edge is included');
+  assert.equal(hitsRaisedPlatformSide([platform], 1, 6.26, 0), false, 'past the near edge is not beside the platform');
+  assert.equal(hitsRaisedPlatformSide([platform], 0, 4, 0), false, 'moving within another lane is safe');
+  assert.equal(hitsRaisedPlatformSide([platform], 1, 4, PLATFORM_HEIGHT), false, 'same-height traversal is safe');
+  assert.equal(hitsRaisedPlatformSide([platform], 1, 4, PLATFORM_HEIGHT + 0.5), false, 'jumping over the side is safe');
+  const ramp = { ...platform, kind: EntityKind.RAMP, startY: 0 };
+  assert.equal(hitsRaisedPlatformSide([ramp], 1, 4, 0), false, 'sloped approaches remain traversable');
 });
 
 test('vertical physics follows slopes, preserves jumps, and drops safely onto base track', () => {

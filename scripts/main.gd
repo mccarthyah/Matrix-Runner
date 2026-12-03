@@ -639,6 +639,16 @@ func _support_height_at(current_y: float, travel: float = 0.0) -> float:
 			support = maxf(support, surface)
 	return support
 
+func _hits_raised_platform_side(lane: int) -> bool:
+	for entity in entities:
+		if not is_instance_valid(entity) or entity.kind != EntityScript.Kind.PLATFORM or entity.lane != lane:
+			continue
+		if absf(entity.position.z - PLAYER_Z) > entity.section_length * 0.5:
+			continue
+		if player.position.y < entity.section_height - 0.12:
+			return true
+	return false
+
 func _update_entities(travel: float, delta: float) -> void:
 	for i in range(entities.size() - 1, -1, -1):
 		var entity := entities[i]
@@ -809,8 +819,12 @@ func _move_lane(direction: int) -> void:
 			return
 	var previous: int = player.lane
 	player.move(direction)
-	if previous != player.lane:
-		audio.play("move")
+	if previous == player.lane:
+		return
+	if boost_time <= 0.0 and not player.invulnerable and _hits_raised_platform_side(player.lane):
+		_handle_obstacle_hit()
+		return
+	audio.play("move")
 
 func _jump() -> void:
 	if state == State.RUNNING:
@@ -1234,6 +1248,37 @@ func _run_smoke_test() -> void:
 	assert(player.grounded and absf(player.position.y) < 0.001)
 	assert(stumble_time == 0.0 and not player.shatter_active)
 
+	# A low lane change into a raised side causes ordinary damage, not a free pass.
+	start_run()
+	_clear_entities()
+	next_row_at = 100000.0
+	player.position = Vector3(-2.8, 0, PLAYER_Z)
+	player.lane = 0
+	player.invulnerable = false
+	_spawn_platform(1, PLAYER_Z, PLATFORM_HEIGHT, PLATFORM_LENGTH, false)
+	_move_lane(1)
+	assert(player.lane == 1 and state == State.RUNNING)
+	assert(stumble_time > 0.0 and not player.shatter_active)
+	player.position = Vector3(2.8, 0, PLAYER_Z)
+	player.lane = 2
+	_move_lane(-1)
+	assert(state == State.DYING and player.shatter_active, "A second platform-side lane impact is fatal")
+
+	# Equal-height movement between neighbouring raised sections remains safe.
+	start_run()
+	_clear_entities()
+	next_row_at = 100000.0
+	player.position = Vector3(-2.8, PLATFORM_HEIGHT, PLAYER_Z)
+	player.lane = 0
+	player.invulnerable = false
+	_spawn_platform(0, PLAYER_Z, PLATFORM_HEIGHT, PLATFORM_LENGTH, false)
+	_spawn_platform(1, PLAYER_Z, PLATFORM_HEIGHT, PLATFORM_LENGTH, false)
+	_move_lane(1)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	assert(state == State.RUNNING and stumble_time == 0.0 and not player.shatter_active)
+	assert(player.grounded and is_equal_approx(player.position.y, PLATFORM_HEIGHT))
+
 	# Valid choices rotate exactly 90 degrees; only the chase camera eases afterward.
 	for fixture in [["left", -1, PI * 0.5, Vector3.LEFT], ["right", 1, -PI * 0.5, Vector3.RIGHT], ["both", 1, -PI * 0.5, Vector3.RIGHT]]:
 		start_run()
@@ -1629,5 +1674,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
+	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/platform-lane-side-impact/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
 	get_tree().quit(0)
