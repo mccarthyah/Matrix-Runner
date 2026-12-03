@@ -67,7 +67,10 @@ page.waitForFunction = async (condition, ...args) => {
     console.error(`BROWSER_WAIT_TIMEOUT: ${String(condition).replace(/\s+/g, ' ').slice(0, 500)}`);
     const diagnostic = await page.evaluate(() => {
       const game = window.__MATRIX_RUNNER__;
-      return { snapshot: game?.getSnapshot(), entities: game?.getEntities(), jumpPoseProbe: window.__jumpPoseProbe };
+      return {
+        snapshot: game?.getSnapshot(), entities: game?.getEntities(),
+        jumpPoseProbe: window.__jumpPoseProbe, turnProbe: window.__turnProbe,
+      };
     }).catch(() => null);
     console.error(`BROWSER_WAIT_STATE: ${JSON.stringify(diagnostic)}`);
     throw error;
@@ -88,7 +91,7 @@ async function waitForState(state) {
 }
 
 async function exerciseTurn(turn, choice, capture, boosted = false, fatal = false, forceDirector = false) {
-  await page.evaluate(({ turn, choice, boosted, forceDirector, playerZ }) => {
+    await page.evaluate(({ turn, choice, boosted, forceDirector, capture, playerZ }) => {
     const game = window.__MATRIX_RUNNER__;
     game.start();
     game.clearEntities();
@@ -114,6 +117,7 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       maxPostTurnEntities: 0, maxTransitionEntities: 0, maxApproachForwardEntities: 0,
       reactionDistance: null, postTurnRowCount: 0,
       decisionError: null, decisionBarrierGap: null, decisionLane: null, decisionX: null,
+      secondSafeRow: null, thirdHazardRow: null,
       postTurnUnsafe: false, postTurnHasSafeContent: false, previousTurnCount: 0,
       sawCameraTransition: false, sawWorldFixedBranch: false, sawBoost: false,
       sawShatter: false, sawDeathMask: false, deathMaskAlwaysHeld: true,
@@ -181,8 +185,17 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       probe.maxBodyYaw = Math.max(probe.maxBodyYaw, Math.abs(snap.player.bodyYaw));
       probe.previousTurnCount = snap.course.turnCount;
       const turnSettled = snap.course.turnCount === 1 && !snap.course.turning;
-      const directorReleased = !forceDirector || gameplayRows.length > 0;
+      // Every successful turn must release its first harmless row. Waiting for
+      // it also makes the following second-safe/third-hazard fixture deterministic.
+      const directorReleased = gameplayRows.length > 0;
       if ((turnSettled && directorReleased) || snap.state === 'gameover') {
+        if (turnSettled) game.setNextRowAt(1e9);
+        if (turnSettled && capture === 'turn-left') {
+          // Capture all three rows atomically. A slow CDP round trip must not
+          // let the live director advance between the grace-row assertions.
+          probe.secondSafeRow = game.spawnDirectedRow(4);
+          probe.thirdHazardRow = game.spawnDirectedRow(4);
+        }
         probe.residentTurnsAtDone = game.getResidentTurnCount();
         probe.done = true;
         return;
@@ -190,7 +203,7 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       requestAnimationFrame(observe);
     };
     requestAnimationFrame(observe);
-  }, { turn, choice, boosted, forceDirector, playerZ: PLAYER_Z });
+  }, { turn, choice, boosted, forceDirector, capture, playerZ: PLAYER_Z });
   if (capture) {
     await page.waitForFunction(() => window.__MATRIX_RUNNER__.getEntities().some((entity) => entity.kind === 'turn' && entity.z > -12));
     await page.screenshot({ path: `${output}${capture}.png` });
@@ -655,7 +668,7 @@ try {
   assert.equal(leftTurn.probe.postTurnUnsafe, false, 'the immediate exit contains no damaging obstacles');
   assert.equal(leftTurn.probe.postTurnHasSafeContent, true, 'coins or terrain arrive in the immediate exit row');
 
-  const firstPostTurnRow = await page.evaluate(() => window.__MATRIX_RUNNER__.spawnDirectedRow(4));
+  const firstPostTurnRow = leftTurn.probe.secondSafeRow;
   assert.ok(firstPostTurnRow.length > 0);
   assert.equal(firstPostTurnRow.some((entity) => ['barrier', 'beam', 'wall'].includes(entity.kind)), false,
     'the second grace row filters every damaging obstacle');
@@ -663,7 +676,7 @@ try {
   const reactionDistance = Math.min(...firstPostTurnRow.map((entity) => PLAYER_Z - entity.z));
   assert.ok(reactionDistance >= 28 && reactionDistance < 70,
     `harmless content uses the closer exit spawn, got ${reactionDistance}`);
-  const firstHazardRow = await page.evaluate(() => window.__MATRIX_RUNNER__.spawnDirectedRow(4));
+  const firstHazardRow = leftTurn.probe.thirdHazardRow;
   const firstHazard = firstHazardRow.find((entity) => ['barrier', 'beam', 'wall'].includes(entity.kind));
   assert.ok(firstHazard, 'damaging obstacles return after the two harmless rows');
   const hazardDistance = PLAYER_Z - firstHazard.z;
