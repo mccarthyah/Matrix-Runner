@@ -8,7 +8,8 @@ import {
   PLAYER_COLLECTION_HEIGHT, POWERUP_ROW_INTERVAL, POWERUP_Z_OFFSET,
   STUMBLE_DURATION, EntityKind, GROUND_SNAP_DISTANCE, RAMP_LENGTH,
   PATTERN_COUNT, PLATFORM_HEIGHT, STANDARD_PATTERN_COUNT, TERRAIN_POWERUP_Z_OFFSET, TURN_ROW_INTERVAL,
-  CAMERA_TURN_DURATION, TURN_BARRIER_OFFSET, clampLane, collidesWith, createPattern, deathTimeScale,
+  SPAWN_Z, POST_TURN_SAFE_SPAWN_Z, CAMERA_TURN_DURATION, TURN_BARRIER_OFFSET,
+  clampLane, collidesWith, createPattern, createPostTurnSafeRows, deathTimeScale,
   isObstacleKind, isPowerupKind, isTerrainKind, jumpHeightAt,
   powerupDuration, powerupForRow, resolveTurn, turnAllows, turnEase, turnPatternForRow,
   resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
@@ -78,6 +79,26 @@ test('all sixteen procedural patterns always have a solution', () => {
       const rows = createPattern(pattern);
       assert.equal(rowHasSolution(rows), true, `pattern ${pattern} generated an impossible row`);
     }
+  }
+});
+
+test('post-turn rows bring coins and terrain closer without damaging obstacles', () => {
+  assert.ok(POST_TURN_SAFE_SPAWN_Z > SPAWN_Z, 'harmless exit content uses the closer spawn point');
+  for (let pattern = 0; pattern < STANDARD_PATTERN_COUNT; pattern += 1) {
+    const original = createPattern(pattern, () => 0.42, EntityKind.MAGNET);
+    const snapshot = structuredClone(original);
+    const expected = original.filter((entity) => !isObstacleKind(entity.kind));
+    const safe = createPostTurnSafeRows(original);
+    assert.deepEqual(original, snapshot, 'filtering does not mutate the source pattern');
+    assert.equal(safe.length, expected.length, `pattern ${pattern} preserves collectible and terrain counts`);
+    safe.forEach((entity, index) => {
+      assert.deepEqual({ ...entity, z: 0 }, { ...expected[index], z: 0 });
+      assert.ok(Math.abs(entity.z - (expected[index].z + POST_TURN_SAFE_SPAWN_Z - SPAWN_Z)) < 1e-9);
+    });
+    assert.ok(safe.length > 0, `pattern ${pattern} leaves useful exit content`);
+    assert.equal(safe.some((entity) => isObstacleKind(entity.kind)), false);
+    assert.equal(safe.some((entity) => entity.kind === EntityKind.TURN), false);
+    assert.ok(safe.some((entity) => entity.kind === EntityKind.SHARD || isTerrainKind(entity.kind)));
   }
 });
 

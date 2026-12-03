@@ -6,7 +6,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   EntityKind, RAMP_LENGTH, JUMP_VELOCITY, LANES, PLATFORM_HEIGHT, PLATFORM_LENGTH, SPAWN_Z,
-  isPowerupKind, isTerrainKind, stepVertical,
+  TURN_CENTER_OFFSET, isPowerupKind, isTerrainKind, stepVertical,
 } from './gameLogic.js';
 
 const GREEN = 0x42ff91;
@@ -1112,6 +1112,8 @@ export class EntityFactory {
     // The straight road ends here. Long, fixed side corridors are the only routes onward.
     const branchLength = 72;
     box(group, [0, -0.27, 7], [25, 0.5, 24], this.platformTop);
+    // Preselected turns commit at this amber centre-lane strip, not at impact.
+    box(group, [0, 0.035, TURN_CENTER_OFFSET], [2.35, 0.04, 0.16], this.boostGlow);
     const barrier = new THREE.Group();
     barrier.name = 'ClosedForwardPath';
     group.add(barrier);
