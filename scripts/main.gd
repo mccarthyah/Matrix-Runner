@@ -52,6 +52,7 @@ var course_heading := 0.0
 var camera_heading := 0.0
 var turn_count := 0
 var last_turn_direction := 0
+var last_turn_automatic := false
 var active_turn: Dictionary = {}
 var camera: Camera3D
 var entity_root: Node3D
@@ -164,6 +165,7 @@ func _reset_course() -> void:
 	camera_heading = 0.0
 	turn_count = 0
 	last_turn_direction = 0
+	last_turn_automatic = false
 	active_turn = {}
 	post_turn_grace_rows = 0
 	player.turn_yaw = 0.0
@@ -171,7 +173,7 @@ func _reset_course() -> void:
 	camera.position = Vector3(1.2, 4.8, 12.5)
 	camera.look_at(Vector3(0, 1.35, -7), Vector3.UP)
 
-func _begin_turn(direction: int, junction: Node3D) -> void:
+func _begin_turn(direction: int, junction: Node3D, automatic: bool = false) -> void:
 	entities.erase(junction)
 	# Never carry pre-spawned rows onto the new heading. Two nearby harmless
 	# rows follow immediately; damaging obstacles retain their distant origin.
@@ -193,12 +195,14 @@ func _begin_turn(direction: int, junction: Node3D) -> void:
 	course_heading += angle
 	turn_count += 1
 	last_turn_direction = direction
+	last_turn_automatic = automatic
 	active_turn = {
 		"entity": junction, "direction": direction, "elapsed": 0.0, "progress": 0.0,
 		"camera_start": camera_heading, "camera_target": course_heading,
 	}
 	world.set_forward_limit(null)
-	hud.show_toast(("LEFT" if direction < 0 else "RIGHT") + " TURN // 90°", 1.2)
+	var turn_label := "BOOST // " + ("LEFT" if direction < 0 else "RIGHT") + " AUTO-TURN" if automatic else ("LEFT" if direction < 0 else "RIGHT") + " TURN // 90°"
+	hud.show_toast(turn_label, 1.2)
 	audio.play("move")
 
 func _update_turn(delta: float, travel: float) -> void:
@@ -573,9 +577,15 @@ func _turn_allows(turn: String, direction: int) -> bool:
 		return false
 	return turn == "both" or (turn == "left" and direction == -1) or (turn == "right" and direction == 1)
 
-func _resolve_turn(turn: String, selected_direction: int = 0) -> Dictionary:
-	var valid := _turn_allows(turn, selected_direction)
-	return {"valid": valid, "direction": selected_direction if valid else 0}
+func _resolve_turn(turn: String, selected_direction: int = 0, boost_active: bool = false) -> Dictionary:
+	var selected := _turn_allows(turn, selected_direction)
+	var fallback := -1 if turn == "left" else 1 if turn == "right" or turn == "both" else 0
+	var automatic := not selected and boost_active and fallback != 0
+	return {
+		"valid": selected or automatic,
+		"direction": selected_direction if selected else fallback if automatic else 0,
+		"automatic": automatic,
+	}
 
 func _powerup_for_row(row: int) -> int:
 	if row <= 0 or row % POWERUP_ROW_INTERVAL != 0 or _turn_pattern_for_row(row) >= 0:
@@ -664,13 +674,13 @@ func _update_entities(travel: float, delta: float) -> void:
 			var barrier_z: float = entity.position.z - TURN_BARRIER_OFFSET
 			var crossed_barrier: bool = previous_barrier_z <= PLAYER_Z and barrier_z >= PLAYER_Z
 			var reached_center: bool = entity.position.z + TURN_CENTER_OFFSET >= PLAYER_Z
-			var result := _resolve_turn(entity.turn_direction, entity.selected_turn)
+			var result := _resolve_turn(entity.turn_direction, entity.selected_turn, boost_time > 0.0)
 			if reached_center and result.valid and not entity.passed:
 				entity.passed = true
-				_begin_turn(result.direction, entity)
+				_begin_turn(result.direction, entity, result.automatic)
 				return
-			# Invalid or missing input still meets the real barrier. A late valid
-			# selection before impact turns immediately instead of being ignored.
+			# Without Boost, invalid or missing input still meets the real barrier.
+			# A late valid selection before impact turns instead of being ignored.
 			if crossed_barrier and not entity.passed:
 				end_run()
 				hud.show_toast("BARRIER IMPACT // SIGNAL LOST", 1.8)
@@ -1371,8 +1381,8 @@ func _run_smoke_test() -> void:
 	assert(released_reaction >= 28.0 and released_reaction < 70.0,
 		"The first harmless row uses the closer exit spawn")
 
-	# Missing, wrong, and boosted input all hit the barrier fatally without auto-turning.
-	for fixture in [["missed", "left", 0, false], ["wrong", "left", 1, false], ["boosted", "right", 0, true]]:
+	# Missing and wrong input remain fatal without Boost.
+	for fixture in [["missed", "left", 0, false], ["wrong", "left", 1, false]]:
 		start_run()
 		_clear_entities()
 		next_row_at = 100000.0
@@ -1382,11 +1392,9 @@ func _run_smoke_test() -> void:
 		var fatal_junction := _spawn_turn(fixture[1], PLAYER_Z - 8.0)
 		if fixture[2] != 0:
 			_move_lane(fixture[2])
-		var saw_boost := false
 		var saw_death_mask := false
 		for i in 150:
 			await get_tree().physics_frame
-			saw_boost = saw_boost or boost_time > 0.0
 			if state == State.DYING:
 				var expected_limit: float = fatal_junction.position.z - TURN_BARRIER_OFFSET
 				assert(world.has_forward_limit and is_equal_approx(world.forward_limit, expected_limit), fixture[0])
@@ -1399,8 +1407,31 @@ func _run_smoke_test() -> void:
 		assert(turn_count == 0 and last_turn_direction == 0 and is_zero_approx(course_heading), fixture[0])
 		assert(active_turn.is_empty() and is_zero_approx(stumble_time), fixture[0])
 		assert(world.has_forward_limit and world.forward_track_chunk_count() == 0, fixture[0])
-		if fixture[3]:
-			assert(saw_boost and is_zero_approx(boost_time), "Boost cannot rescue a junction barrier")
+
+	# Boost selects an open branch automatically; valid input still has priority.
+	for fixture in [["right", 0, 1, -PI * 0.5], ["left", 1, -1, PI * 0.5], ["both", 0, 1, -PI * 0.5], ["both", -1, -1, PI * 0.5]]:
+		start_run()
+		_clear_entities()
+		next_row_at = 100000.0
+		player.invulnerable = false
+		boost_time = BOOST_DURATION
+		_spawn_turn(fixture[0], PLAYER_Z - 8.0)
+		if fixture[1] != 0:
+			_move_lane(fixture[1])
+		var saw_boost := false
+		for i in 150:
+			await get_tree().physics_frame
+			saw_boost = saw_boost or boost_time > 0.0
+			if turn_count == 1 and active_turn.is_empty() and not entities.is_empty():
+				break
+		assert(saw_boost, "Boost was active at the junction")
+		assert(state == State.RUNNING and not player.shatter_active)
+		assert(turn_count == 1 and last_turn_direction == fixture[2])
+		assert(absf(course_heading - float(fixture[3])) < 0.001)
+		var expected_automatic: bool = fixture[0] != "both" or fixture[1] == 0
+		assert(last_turn_automatic == expected_automatic)
+		assert(player.lane == 1 and absf(player.position.x) < 0.001)
+		assert(entities.all(func(entity): return entity.kind != EntityScript.Kind.BARRIER and entity.kind != EntityScript.Kind.BEAM and entity.kind != EntityScript.Kind.WALL))
 
 	# Procedural power-ups alternate less often and use the real native spawn path.
 	assert(_powerup_for_row(0) == -1)
@@ -1417,6 +1448,10 @@ func _run_smoke_test() -> void:
 	assert(_turn_pattern_for_row(14) == 14)
 	assert(_turn_pattern_for_row(21) == 15)
 	assert(_resolve_turn("both", 0).valid == false)
+	assert(_resolve_turn("left", 1, true).valid and _resolve_turn("left", 1, true).direction == -1)
+	assert(_resolve_turn("right", 0, true).automatic and _resolve_turn("right", 0, true).direction == 1)
+	assert(_resolve_turn("both", 0, true).direction == 1)
+	assert(not _resolve_turn("both", -1, true).automatic and _resolve_turn("both", -1, true).direction == -1)
 	_clear_entities()
 	row_index = 10
 	_spawn_pattern(6)
@@ -1594,5 +1629,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boosted-barrier-death/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
+	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
 	get_tree().quit(0)

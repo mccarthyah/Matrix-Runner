@@ -165,10 +165,20 @@ test('turn choices accept only explicit open branches and reject every other inp
   assert.equal(turnAllows('both', -1), true);
   assert.equal(turnAllows('both', 1), true);
   assert.equal(turnAllows('both', 0), false);
-  assert.deepEqual(resolveTurn('left', -1), { valid: true, direction: -1 });
-  assert.deepEqual(resolveTurn('right', 0), { valid: false, direction: 0 });
-  assert.deepEqual(resolveTurn('left', 1), { valid: false, direction: 0 });
-  assert.deepEqual(resolveTurn('both', 0), { valid: false, direction: 0 });
+  assert.deepEqual(resolveTurn('left', -1), { valid: true, direction: -1, automatic: false });
+  assert.deepEqual(resolveTurn('right', 0), { valid: false, direction: 0, automatic: false });
+  assert.deepEqual(resolveTurn('left', 1), { valid: false, direction: 0, automatic: false });
+  assert.deepEqual(resolveTurn('both', 0), { valid: false, direction: 0, automatic: false });
+});
+
+test('Boost automatically resolves missing and wrong turn input', () => {
+  assert.deepEqual(resolveTurn('left', 0, true), { valid: true, direction: -1, automatic: true });
+  assert.deepEqual(resolveTurn('right', 0, true), { valid: true, direction: 1, automatic: true });
+  assert.deepEqual(resolveTurn('left', 1, true), { valid: true, direction: -1, automatic: true });
+  assert.deepEqual(resolveTurn('right', -1, true), { valid: true, direction: 1, automatic: true });
+  assert.deepEqual(resolveTurn('both', 0, true), { valid: true, direction: 1, automatic: true });
+  assert.deepEqual(resolveTurn('both', -1, true), { valid: true, direction: -1, automatic: false },
+    'a valid player selection takes priority over the two-way fallback');
 });
 
 test('generated power-ups are readable, unobstructed pickups rather than hazards', () => {
