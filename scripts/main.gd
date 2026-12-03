@@ -168,6 +168,9 @@ func _reset_course() -> void:
 
 func _begin_turn(direction: int, junction: Node3D) -> void:
 	entities.erase(junction)
+	# Never carry pre-spawned rows onto the new heading. The next director row
+	# starts far ahead, leaving a clear reaction zone instead of exit hazards.
+	_clear_entities()
 	# The route turns exactly 90 degrees now; only the camera eases afterward.
 	junction.reparent(self, true)
 	junction.turn_barrier.hide()
@@ -208,6 +211,14 @@ func _update_turn(delta: float, travel: float) -> void:
 		entities.append(junction)
 		active_turn = {}
 		player.turn_yaw = 0.0
+
+func _has_pending_turn() -> bool:
+	if not active_turn.is_empty():
+		return true
+	for entity in entities:
+		if is_instance_valid(entity) and entity.kind == EntityScript.Kind.TURN and not entity.passed:
+			return true
+	return false
 
 func _update_junction_visibility() -> void:
 	if not active_turn.is_empty():
@@ -357,7 +368,7 @@ func _physics_process(delta: float) -> void:
 			if state != State.RUNNING:
 				return
 			player.update_recovery_glyphs(delta, stumble_time > 0.0, reduced_motion)
-			if distance >= next_row_at:
+			if distance >= next_row_at and not _has_pending_turn():
 				_spawn_pattern()
 				var progression := clampf(inverse_lerp(BASE_SPEED, MAX_SPEED, speed), 0.0, 1.0)
 				var spacing := lerpf(24.0, 17.0, progression) + row_terrain_extra
@@ -637,6 +648,7 @@ func _update_entities(travel: float, delta: float) -> void:
 					return
 				entity.passed = true
 				_begin_turn(result.direction, entity)
+				return
 			continue
 		var collectible: bool = entity.kind == EntityScript.Kind.SHARD or entity.kind == EntityScript.Kind.MAGNET or entity.kind == EntityScript.Kind.BOOST
 		if collectible:
@@ -1131,6 +1143,12 @@ func _run_smoke_test() -> void:
 		player.lane = 1
 		player.invulnerable = false
 		var junction := _spawn_turn(fixture[0], PLAYER_Z - 12.0)
+		# Rows beyond the closure must not rotate onto the new straightaway.
+		_spawn_entity(EntityScript.Kind.WALL, 1, junction.position.z - 12.0)
+		_spawn_entity(EntityScript.Kind.BARRIER, 0, junction.position.z - 26.0)
+		_spawn_entity(EntityScript.Kind.SHARD, 2, junction.position.z - 36.0)
+		_spawn_entity(EntityScript.Kind.MAGNET, 1, junction.position.z - 46.0)
+		_spawn_ramp(1, junction.position.z - 56.0, 0.0, 0.85, 6.0)
 		_move_lane(fixture[1])
 		assert(junction.selected_turn == fixture[1] and player.lane == 1)
 		assert(junction.branch_length >= 60.0 and junction.forward_blocked)
@@ -1164,6 +1182,59 @@ func _run_smoke_test() -> void:
 		var forward: Vector3 = course_root.global_transform.basis * Vector3.FORWARD
 		assert(forward.dot(fixture[3]) > 0.999)
 		assert(player.grounded and absf(player.position.y) < 0.001)
+		assert(entities.is_empty(), "No pre-spawned gameplay element survives the turn")
+		if fixture[0] == "left":
+			_spawn_pattern(1)
+			assert(not entities.is_empty())
+			var nearest_reaction := INF
+			for entity in entities:
+				nearest_reaction = minf(nearest_reaction, PLAYER_Z - entity.position.z)
+			assert(nearest_reaction >= 96.0, "The first new element leaves a clear reaction zone")
+			assert(nearest_reaction / (MAX_SPEED * BOOST_MULTIPLIER) > 2.0)
+
+	# An overdue director must not add rows beyond a pending junction or during
+	# its camera transition. The first released row retains the reaction zone.
+	start_run()
+	_clear_entities()
+	next_row_at = 0.0
+	player.position = Vector3(0, 0, PLAYER_Z)
+	player.lane = 1
+	player.invulnerable = false
+	var pending_junction := _spawn_turn("both", PLAYER_Z - 32.0)
+	var queued_turn := false
+	var approach_forward_rows := 0
+	var transition_rows := 0
+	var released_rows := 0
+	var released_reaction := INF
+	for i in 240:
+		await get_tree().physics_frame
+		if not queued_turn and is_instance_valid(pending_junction) and pending_junction.position.z >= -10.5:
+			_move_lane(1)
+			queued_turn = true
+		if turn_count == 0 and is_instance_valid(pending_junction) and pending_junction.position.z > -32.0:
+			for entity in entities:
+				if is_instance_valid(entity) and entity.kind != EntityScript.Kind.TURN and entity.position.z < pending_junction.position.z - TURN_BARRIER_OFFSET:
+					approach_forward_rows += 1
+		if not active_turn.is_empty():
+			for entity in entities:
+				if is_instance_valid(entity) and entity.kind != EntityScript.Kind.TURN:
+					transition_rows += 1
+		if turn_count == 1 and active_turn.is_empty():
+			var current_rows := 0
+			for entity in entities:
+				if is_instance_valid(entity) and entity.kind != EntityScript.Kind.TURN:
+					current_rows += 1
+					released_reaction = minf(released_reaction, PLAYER_Z - entity.position.z)
+			if current_rows > 0:
+				released_rows = current_rows
+				break
+	assert(queued_turn, "The forced-director fixture really selects the junction")
+	assert(approach_forward_rows == 0, "No director row appears beyond an unresolved junction")
+	assert(transition_rows == 0, "No gameplay row appears during the camera transition")
+	assert(state == State.RUNNING and turn_count == 1 and last_turn_direction == 1)
+	assert(released_rows > 0, "The director resumes after the turn transition")
+	assert(released_reaction >= 96.0, "The first released row leaves a clear reaction zone")
+	assert(released_reaction / (MAX_SPEED * BOOST_MULTIPLIER) > 2.0)
 
 	# Missing, wrong, and boosted input all hit the barrier fatally without auto-turning.
 	for fixture in [["missed", "left", 0, false], ["wrong", "left", 1, false], ["boosted", "right", 0, true]]:
@@ -1388,5 +1459,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/left-turn/right-turn/choice-turn/missed-barrier-death/wrong-barrier-death/boosted-barrier-death/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
+	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/left-turn/right-turn/choice-turn/clear-reaction-zone/missed-barrier-death/wrong-barrier-death/boosted-barrier-death/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
 	get_tree().quit(0)

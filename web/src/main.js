@@ -107,6 +107,9 @@ function resetCourse() {
 function beginTurn(direction, junction) {
   const index = entities.indexOf(junction);
   if (index >= 0) entities.splice(index, 1);
+  // Never carry pre-spawned rows onto the new heading. The next director row
+  // starts far ahead, leaving a clear reaction zone instead of exit hazards.
+  clearEntities();
   // The route turns exactly 90 degrees now; only the camera eases afterward.
   scene.attach(junction);
   junction.userData.worldFixed = true;
@@ -152,6 +155,10 @@ function updateTurn(delta, travel) {
     activeTurn = null;
     player.turnYaw = 0;
   }
+}
+
+function hasPendingTurn() {
+  return Boolean(activeTurn) || entities.some((entity) => entity.userData.kind === EntityKind.TURN && !entity.userData.checked);
 }
 
 function updateJunctionVisibility() {
@@ -413,6 +420,7 @@ function updateEntities(travel, delta) {
         }
         entity.userData.checked = true;
         beginTurn(result.direction, entity);
+        return;
       }
       continue;
     }
@@ -598,7 +606,7 @@ function animate(now) {
     updateEntities(travel, delta);
     updateJunctionVisibility();
     recoveryGlyphs.update(delta, stumbleTime > 0, progress.reducedMotion);
-    if (state === State.RUNNING && distance >= nextRowAt) {
+    if (state === State.RUNNING && distance >= nextRowAt && !hasPendingTurn()) {
       spawnPattern();
       const progression = THREE.MathUtils.clamp((speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED), 0, 1);
       const spacing = THREE.MathUtils.lerp(24, 17, progression) + rowTerrainExtra;
@@ -870,6 +878,9 @@ function installTestHooks() {
     setDistance: (value) => {
       distance = Math.max(0, Number(value) || 0);
       nextRowAt = distance + 24;
+    },
+    setNextRowAt: (value) => {
+      nextRowAt = Math.max(0, Number(value) || 0);
     },
     setStumbleTime: (value) => {
       stumbleTime = Math.max(0, Number(value) || 0);
