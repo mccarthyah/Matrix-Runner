@@ -101,7 +101,7 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
     game.setPlayer({ lane: initialLane, x: (initialLane - 1) * 2.8, y: 0, slideTime: 0, invulnerable: false, grounded: true, verticalVelocity: 0 });
     if (boosted) game.setPowerupTimes({ boost: 6 });
     game.spawnTurn(turn, -32);
-    const successfulChoice = choice !== 0 && (turn === 'both' || (turn === 'left' && choice === -1) || (turn === 'right' && choice === 1));
+    const successfulChoice = boosted || (choice !== 0 && (turn === 'both' || (turn === 'left' && choice === -1) || (turn === 'right' && choice === 1)));
     if (successfulChoice && !forceDirector) {
       // These rows would rotate onto the exit if the turn did not clear them.
       game.spawn('wall', 1, -44);
@@ -117,7 +117,7 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       maxPostTurnEntities: 0, maxTransitionEntities: 0, maxApproachForwardEntities: 0,
       reactionDistance: null, postTurnRowCount: 0,
       decisionError: null, decisionBarrierGap: null, decisionLane: null, decisionX: null,
-      secondSafeRow: null, thirdHazardRow: null,
+      secondSafeRow: null, thirdHazardRow: null, graceRowsAfterSequence: null,
       postTurnUnsafe: false, postTurnHasSafeContent: false, previousTurnCount: 0,
       sawCameraTransition: false, sawWorldFixedBranch: false, sawBoost: false,
       sawShatter: false, sawDeathMask: false, deathMaskAlwaysHeld: true,
@@ -191,10 +191,19 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       if ((turnSettled && directorReleased) || snap.state === 'gameover') {
         if (turnSettled) game.setNextRowAt(1e9);
         if (turnSettled && capture === 'turn-left') {
-          // Capture all three rows atomically. A slow CDP round trip must not
-          // let the live director advance between the grace-row assertions.
-          probe.secondSafeRow = game.spawnDirectedRow(4);
-          probe.thirdHazardRow = game.spawnDirectedRow(4);
+          // Capture both rows atomically and isolate generator semantics from
+          // however many automatic rows a slow renderer has already released.
+          game.setPostTurnGraceRows(1);
+          const previousRandom = Math.random;
+          const randomValues = [0.51, 0.01]; // Safe shard row, then a damaging wall row.
+          Math.random = () => randomValues.length ? randomValues.shift() : 0.3;
+          try {
+            probe.secondSafeRow = game.spawnDirectedRow(4);
+            probe.thirdHazardRow = game.spawnDirectedRow(4);
+          } finally {
+            Math.random = previousRandom;
+          }
+          probe.graceRowsAfterSequence = game.getDirectorState().postTurnGraceRows;
         }
         probe.residentTurnsAtDone = game.getResidentTurnCount();
         probe.done = true;
@@ -678,7 +687,8 @@ try {
     `harmless content uses the closer exit spawn, got ${reactionDistance}`);
   const firstHazardRow = leftTurn.probe.thirdHazardRow;
   const firstHazard = firstHazardRow.find((entity) => ['barrier', 'beam', 'wall'].includes(entity.kind));
-  assert.ok(firstHazard, 'damaging obstacles return after the two harmless rows');
+  assert.ok(firstHazard, `damaging obstacles return after the two harmless rows: ${JSON.stringify(firstHazardRow)}`);
+  assert.equal(leftTurn.probe.graceRowsAfterSequence, 0);
   const hazardDistance = PLAYER_Z - firstHazard.z;
   assert.ok(hazardDistance >= 96, `later hazards retain their distant spawn, got ${hazardDistance}`);
   assert.ok(hazardDistance / (MAX_SPEED * BOOST_MULTIPLIER) > 2, 'later hazards preserve two seconds of maximum-Boost reaction time');
@@ -740,13 +750,34 @@ try {
   assert.equal(wrongTurn.probe.sawDeathMask && wrongTurn.probe.deathMaskAlwaysHeld, true);
   assert.equal(wrongTurn.probe.residentTurnsAtDone, 1);
 
-  const boostedTurn = await exerciseTurn('right', 0, null, true);
-  assert.equal(boostedTurn.probe.sawBoost, true, 'fixture really had Boost before impact');
-  assert.equal(boostedTurn.snapshot.state, 'gameover', 'Boost does not rescue a junction barrier impact');
-  assert.equal(boostedTurn.snapshot.course.turnCount, 0);
-  assert.equal(boostedTurn.snapshot.visual.shatter.active, true);
-  assert.equal(boostedTurn.probe.sawDeathMask && boostedTurn.probe.deathMaskAlwaysHeld, true);
-  assert.equal(boostedTurn.probe.residentTurnsAtDone, 1);
+  const boostedTurn = await exerciseTurn('right', 0, 'turn-boost-auto', true);
+  assert.equal(boostedTurn.probe.sawBoost, true, 'fixture really had Boost at the junction');
+  assert.equal(boostedTurn.snapshot.state, 'running', 'Boost automatically clears a one-way junction without input');
+  assert.equal(boostedTurn.snapshot.course.turnCount, 1);
+  assert.equal(boostedTurn.snapshot.course.lastTurnDirection, 1);
+  assert.equal(boostedTurn.snapshot.course.lastTurnAutomatic, true);
+  assert.ok(Math.abs(boostedTurn.snapshot.course.heading + Math.PI * 0.5) < 0.001);
+  assert.equal(boostedTurn.snapshot.visual.shatter.active, false);
+  assert.equal(boostedTurn.probe.seededForwardEntities, 5);
+  assert.equal(boostedTurn.probe.postTurnUnsafe, false);
+  assert.ok(boostedTurn.snapshot.player.lane === 1 && Math.abs(boostedTurn.snapshot.player.x) < 0.001);
+
+  const boostedWrongTurn = await exerciseTurn('left', 1, null, true);
+  assert.equal(boostedWrongTurn.probe.selectedTurn, 1, 'fixture selects the blocked direction');
+  assert.equal(boostedWrongTurn.snapshot.state, 'running', 'Boost corrects a blocked selection');
+  assert.equal(boostedWrongTurn.snapshot.course.lastTurnDirection, -1);
+  assert.equal(boostedWrongTurn.snapshot.course.lastTurnAutomatic, true);
+  assert.equal(boostedWrongTurn.snapshot.visual.shatter.active, false);
+
+  const boostedChoiceTurn = await exerciseTurn('both', 0, null, true);
+  assert.equal(boostedChoiceTurn.snapshot.state, 'running');
+  assert.equal(boostedChoiceTurn.snapshot.course.lastTurnDirection, 1, 'two-way Boost uses the deterministic right fallback');
+  assert.equal(boostedChoiceTurn.snapshot.course.lastTurnAutomatic, true);
+
+  const boostedSelectedTurn = await exerciseTurn('both', -1, null, true);
+  assert.equal(boostedSelectedTurn.snapshot.state, 'running');
+  assert.equal(boostedSelectedTurn.snapshot.course.lastTurnDirection, -1, 'valid input wins over the Boost fallback');
+  assert.equal(boostedSelectedTurn.snapshot.course.lastTurnAutomatic, false);
 
   // Consecutive turns reuse the rotated local frame and accumulate correctly.
   await page.evaluate(() => {
@@ -1105,7 +1136,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boosted-barrier-death/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } catch (error) {
   const diagnostic = String(error?.stack || error).replace(/\r/g, '').replace(/\n/g, '%0A');

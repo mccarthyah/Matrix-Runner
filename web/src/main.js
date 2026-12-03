@@ -41,6 +41,7 @@ let courseHeading = 0;
 let cameraHeading = 0;
 let turnCount = 0;
 let lastTurnDirection = 0;
+let lastTurnAutomatic = false;
 let activeTurn = null;
 const factory = new EntityFactory();
 let entities = [];
@@ -102,6 +103,7 @@ function resetCourse() {
   cameraHeading = 0;
   turnCount = 0;
   lastTurnDirection = 0;
+  lastTurnAutomatic = false;
   activeTurn = null;
   postTurnGraceRows = 0;
   player.turnYaw = 0;
@@ -110,7 +112,7 @@ function resetCourse() {
   camera.lookAt(0, 1.35, -7);
 }
 
-function beginTurn(direction, junction) {
+function beginTurn(direction, junction, automatic = false) {
   const index = entities.indexOf(junction);
   if (index >= 0) entities.splice(index, 1);
   // Never carry pre-spawned rows onto the new heading. Two nearby harmless
@@ -134,12 +136,15 @@ function beginTurn(direction, junction) {
   courseHeading += angle;
   turnCount += 1;
   lastTurnDirection = direction;
+  lastTurnAutomatic = automatic;
   activeTurn = {
     entity: junction, direction, elapsed: 0, progress: 0,
     cameraStart: cameraHeading, cameraTarget: courseHeading,
   };
   world.setForwardLimit(null);
-  showToast(`${direction < 0 ? 'LEFT' : 'RIGHT'} TURN // 90°`, 1.2);
+  showToast(automatic
+    ? `BOOST // ${direction < 0 ? 'LEFT' : 'RIGHT'} AUTO-TURN`
+    : `${direction < 0 ? 'LEFT' : 'RIGHT'} TURN // 90°`, 1.2);
   audio.play('move');
 }
 
@@ -425,14 +430,14 @@ function updateEntities(travel, delta) {
       const barrierZ = entity.position.z - TURN_BARRIER_OFFSET;
       const crossedBarrier = previousBarrierZ <= PLAYER_Z && barrierZ >= PLAYER_Z;
       const reachedCenter = entity.position.z + TURN_CENTER_OFFSET >= PLAYER_Z;
-      const result = resolveTurn(entity.userData.turn, entity.userData.selectedTurn);
+      const result = resolveTurn(entity.userData.turn, entity.userData.selectedTurn, boostTime > 0);
       if (reachedCenter && result.valid && !entity.userData.checked) {
         entity.userData.checked = true;
-        beginTurn(result.direction, entity);
+        beginTurn(result.direction, entity, result.automatic);
         return;
       }
-      // Invalid or missing input still meets the real barrier. A late valid
-      // selection before impact turns immediately instead of being ignored.
+      // Without Boost, invalid or missing input still meets the real barrier.
+      // A late valid selection before impact turns instead of being ignored.
       if (crossedBarrier && !entity.userData.checked) {
         endRun();
         showToast('BARRIER IMPACT // SIGNAL LOST', 1.8);
@@ -786,7 +791,7 @@ function installTestHooks() {
         state, distance, shards, score, speed, stumbleTime, magnetTime, boostTime, smashedObstacles, shakeTime, flashOpacity,
         deathTime, deathScale,
         course: {
-          heading: courseHeading, cameraHeading, turnCount, lastTurnDirection,
+          heading: courseHeading, cameraHeading, turnCount, lastTurnDirection, lastTurnAutomatic,
           turning: Boolean(activeTurn), turnProgress: activeTurn?.progress ?? 0,
           turnDuration: CAMERA_TURN_DURATION, forwardLimit: world.forwardLimit ?? null,
           visibleForwardTrackChunks: world.forwardTrackChunkCount(),
@@ -928,6 +933,10 @@ function installTestHooks() {
     },
     setNextRowAt: (value) => {
       nextRowAt = Math.max(0, Number(value) || 0);
+    },
+    getDirectorState: () => ({ postTurnGraceRows, nextRowAt, rowIndex, distance }),
+    setPostTurnGraceRows: (value) => {
+      postTurnGraceRows = Math.max(0, Math.trunc(Number(value) || 0));
     },
     setStumbleTime: (value) => {
       stumbleTime = Math.max(0, Number(value) || 0);

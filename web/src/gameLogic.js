@@ -106,10 +106,16 @@ export function turnEase(progress) {
   return t * t * (3 - 2 * t);
 }
 
-/** Only an explicit open-branch selection survives; invalid input has no direction. */
-export function resolveTurn(turn, selectedDirection = 0) {
-  const valid = turnAllows(turn, selectedDirection);
-  return { valid, direction: valid ? selectedDirection : 0 };
+/** Valid input wins; active Boost selects an open branch when input is absent or wrong. */
+export function resolveTurn(turn, selectedDirection = 0, boostActive = false) {
+  const selected = turnAllows(turn, selectedDirection);
+  const fallback = turn === 'left' ? -1 : turn === 'right' || turn === 'both' ? 1 : 0;
+  const automatic = !selected && boostActive && fallback !== 0;
+  return {
+    valid: selected || automatic,
+    direction: selected ? selectedDirection : automatic ? fallback : 0,
+    automatic,
+  };
 }
 
 export function powerupForRow(rowIndex) {
