@@ -583,7 +583,9 @@ function slide() {
 
 function animate(now) {
   requestAnimationFrame(animate);
-  const delta = Math.min((now - lastTime) / 1000, 0.05);
+  // A RAF timestamp may precede initialization's performance.now() by a few
+  // milliseconds. Never let that first negative step advance timers backwards.
+  const delta = Math.max(0, Math.min((now - lastTime) / 1000, 0.05));
   lastTime = now;
   if (state === State.MENU) {
     menuTime += delta;
