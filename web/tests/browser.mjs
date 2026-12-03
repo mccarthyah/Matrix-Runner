@@ -198,17 +198,32 @@ try {
   await waitForState('menu');
   console.log('BROWSER_STAGE: menu-and-character');
   const visual = (await snapshot()).visual;
-  assert.equal(visual.runnerHead, 'SphereGeometry', 'runner has a volumetric human face');
+  assert.equal(visual.runnerHead, 'SkinnedMesh', 'the cyberpunk head uses skeletal skinning');
   assert.ok(Math.abs(visual.runnerHeight - 2.75 * 0.75) < 0.0001, 'overall collision height stays unchanged');
-  assert.equal(visual.headRadius, 0.145, 'head uses natural human proportions');
-  assert.ok(visual.headRadius < visual.runnerHeight / 10, 'head is less than one tenth of total height');
-  assert.equal(visual.character.torso, 'BufferGeometry', 'runner has smoothly contoured tactical clothing');
-  assert.ok(visual.character.gearPanels >= 3, 'runner has separate fitted tactical equipment');
-  assert.equal(visual.character.visorVisible, true, 'narrow eye visor is visible');
-  assert.equal(visual.character.hoodVisible, true, 'cloth hood is visible');
-  assert.equal(visual.character.faceVisible, true, 'human face is visible inside the hood');
+  assert.equal(visual.character.imported, true, 'the bundled cyberpunk GLB replaces the procedural runner');
+  assert.equal(visual.character.asset, 'cyberpunk_runner.glb');
+  assert.equal(visual.character.torso, 'BufferGeometry', 'the imported tactical clothing retains its detailed mesh');
+  assert.ok(visual.character.gearPanels >= 4, 'body, arm, mask, and hat meshes are present');
+  assert.equal(visual.character.visorVisible, true, 'cyberpunk glasses are visible');
+  assert.equal(visual.character.hoodVisible, true, 'the modeled hood is visible');
+  assert.equal(visual.character.faceVisible, true, 'the modeled head is visible');
   assert.ok(visual.character.fabricRoughness >= 0.9, 'cloth uses a rough non-metallic surface');
-  assert.equal(visual.character.powerSpineVisible, true, 'subtle illuminated rear power spine is visible');
+  assert.equal(visual.character.skinnedMeshes, 6, 'all six skinned character meshes imported');
+  assert.equal(visual.character.skeletonBones, 56, 'the complete cyberpunk skeleton imported');
+  assert.ok(Math.abs(visual.character.modelHeight - visual.runnerHeight) < 0.0001, 'evaluated model bounds match collision height');
+  assert.ok(Math.abs(visual.character.modelGroundOffset) < 0.0001, 'evaluated feet are grounded at the collision origin');
+  assert.ok(Math.abs(visual.character.modelPivotX) < 0.0001 && Math.abs(visual.character.modelPivotZ) < 0.0001, 'the model is centred on its local gameplay pivot');
+  assert.equal(visual.character.modelTriangles, 24500, 'the detailed model retains its geometry');
+  assert.deepEqual(visual.character.animationClips, ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight']);
+  assert.equal(visual.character.animation, 'Idle');
+  const characterCredit = await page.$eval('#character-credit', (node) => ({ text: node.textContent, href: node.href }));
+  assert.match(characterCredit.text, /4d_Bob.*CC BY 4\.0/, 'the visible character credit names the creator and license');
+  assert.match(characterCredit.href, /^https?:\/\//, 'the credit opens a navigable local license file');
+  const licenseResponse = await fetch(characterCredit.href);
+  assert.equal(licenseResponse.status, 200, 'the CC BY notice is bundled with the production game');
+  const licenseText = await licenseResponse.text();
+  assert.match(licenseText, /Creator: 4d_Bob/);
+  assert.match(licenseText, /Creative Commons Attribution 4\.0 International/);
   assert.equal(visual.shardVisual.crystalType, 'MeshStandardMaterial', 'shards retain shaded facets');
   assert.ok(visual.shardVisual.emissiveIntensity >= 0.55 && visual.shardVisual.emissiveIntensity <= 0.65,
     'shard cores have a subtle emissive glow without losing their shaded facets');
@@ -217,8 +232,6 @@ try {
     'the brighter white halo remains below white-out intensity');
   assert.ok(visual.shardVisual.ringChannels.every((channel) => channel > 0.85 && channel <= 1.2),
     'all white halo channels remain bright and bounded');
-  assert.equal(visual.character.runningShoes, 2);
-  assert.equal(visual.character.gloves, 2);
   assert.ok(visual.rainStreams >= 160, 'dense multi-layer glyph rain is active');
   await page.screenshot({ path: `${output}menu.png` });
   assert.equal(await page.$eval('#menu-screen', (node) => node.classList.contains('is-hidden')), false);
@@ -266,6 +279,7 @@ try {
   const jumpPose = await page.evaluate(() => window.__jumpPoseProbe.pose);
   assert.ok(jumpPose.leftThigh < 0 && jumpPose.rightThigh > 0, 'jump holds opposite forward/backward thighs');
   assert.ok(jumpPose.leftKnee < jumpPose.rightKnee - 0.3, 'trailing knee bends while the leading leg extends');
+  assert.equal((await snapshot()).visual.character.animation, 'Jump', 'the imported skeletal jump clip is active');
   await page.screenshot({ path: `${output}stride-jump.png` });
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
@@ -288,6 +302,7 @@ try {
   assert.equal(slidePose.slideDirection, -1, 'the deterministic initial slide direction is left');
   assert.ok(slidePose.rightKnee < slidePose.leftKnee - 1, 'one knee folds up while the other leg extends');
   assert.ok(slidePose.rightThigh > 0.7, 'raised thigh keeps the bent knee visible');
+  assert.equal((await snapshot()).visual.character.animation, 'SlideLeft', 'the imported left skeletal slide is active');
   await page.screenshot({ path: `${output}slide.png` });
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideTime === 0);
   await page.screenshot({ path: `${output}gameplay.png` });
@@ -328,6 +343,7 @@ try {
   });
   const rightDirectedPose = (await snapshot()).player;
   assert.equal(rightDirectedPose.slideDirection, 1);
+  assert.equal((await snapshot()).visual.character.animation, 'SlideRight', 'the imported right skeletal slide is active');
   assert.ok(rightDirectedPose.leftKnee < rightDirectedPose.rightKnee - 1, 'right slide raises the opposite knee');
   assert.ok(rightDirectedPose.leftThigh > 0.7);
   assert.ok(Math.abs(leftDirectedPose.bodyYaw + rightDirectedPose.bodyYaw) < 0.04, 'body yaw is mirrored');

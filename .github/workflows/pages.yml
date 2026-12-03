@@ -8,6 +8,7 @@ on:
     paths:
       - 'web/**'
       - 'assets/fonts/**'
+      - 'assets/models/**'
       - 'assets/icon.svg'
       - '.github/workflows/pages.yml'
   workflow_dispatch:

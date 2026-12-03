@@ -108,6 +108,8 @@ h1 strong { color: var(--green); font-weight: 700; text-shadow: 0 0 28px rgba(64
 .menu-controls p span { margin-left: 5px; font-size: 8px; }
 kbd { min-width: 20px; padding: 4px 5px; border: 1px solid #214c32; border-radius: 2px; color: #b3d7c0; background: #07170e; font: 9px 'DejaVu Mono', monospace; text-align: center; }
 .menu-settings { display: flex; gap: 12px; }
+.character-credit { display: inline-block; margin-top: 12px; color: var(--muted); font-size: 8px; letter-spacing: .06em; text-decoration: none; }
+.character-credit:hover, .character-credit:focus-visible { color: var(--green); }
 .button-small { min-height: 34px; flex: 1; padding: 0 10px; font-size: 9px; }
 .live-tag { position: absolute; top: 40px; right: 43px; display: flex; align-items: center; gap: 9px; color: var(--green); font-size: 10px; letter-spacing: .07em; }
 .status-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 9px rgba(84, 255, 159, .75); animation: pulse 2s ease-in-out infinite; }

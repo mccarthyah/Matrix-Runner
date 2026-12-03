@@ -912,17 +912,24 @@ func _run_smoke_test() -> void:
 	start_run()
 	assert(state == State.RUNNING)
 	assert(player.enabled)
-	assert(player.head.mesh is SphereMesh)
-	assert(player.torso.mesh is ArrayMesh)
+	assert(player.imported, "The bundled cyberpunk GLB replaces the procedural runner")
+	assert(player.head.mesh is ArrayMesh and player.torso.mesh is ArrayMesh)
 	assert(player.hood.visible and player.head.visible)
 	assert(player.visor.visible and player.backpack.visible)
-	assert(player.gear_panels.size() >= 3)
-	assert(player.mat_fabric.roughness >= 0.9 and player.mat_fabric.metallic == 0.0)
-	assert(player.left_arm.has_meta("glove") and player.right_arm.has_meta("glove"))
-	assert(player.left_leg.has_meta("boot") and player.right_leg.has_meta("boot"))
+	assert(player.gear_panels.size() >= 4)
+	assert(player.mat_fabric.roughness >= 0.9 and player.mat_fabric.metallic <= 0.45)
+	assert(player.model_meshes.size() == 9 and player.skinned_mesh_count == 6)
+	assert(player.skeleton_bone_count == 56 and player.model_triangles == 24500)
 	assert(is_equal_approx(player.RUNNER_HEIGHT, 2.75 * 0.75))
-	assert(is_equal_approx(player.HEAD_RADIUS, 0.145))
-	assert(player.HEAD_RADIUS < player.RUNNER_HEIGHT / 10.0)
+	assert(absf(player.model_height - player.RUNNER_HEIGHT) < 0.0001)
+	var model_bounds: AABB = player._imported_bounds(true)
+	assert(absf(model_bounds.position.y) < 0.0001)
+	assert(absf(model_bounds.get_center().x) < 0.0001 and absf(model_bounds.get_center().z) < 0.0001)
+	for clip in ["Idle", "Run", "Jump", "SlideLeft", "SlideRight"]:
+		assert(player.animation_player.has_animation(clip))
+	assert(player.animation_name == "Idle" and not player.procedural_root.visible)
+	assert(player.skeleton.find_bone("l hand_030") >= 0 and player.skeleton.find_bone("r hand_011") >= 0)
+	assert(player.skeleton.find_bone("l foot_049") >= 0 and player.skeleton.find_bone("r foot_053") >= 0)
 	assert(world.glyph_streams.size() == 192)
 	_assert_shard_placement() # Authored opening, including its centre barrier arc.
 	_assert_barrier_arc_collectible()
@@ -943,6 +950,7 @@ func _run_smoke_test() -> void:
 	assert(player.left_knee.rotation.x < player.right_knee.rotation.x - 0.3)
 	assert(player.left_knee.rotation.x < -0.45 and player.right_knee.rotation.x > -0.3)
 	assert(player.left_elbow.rotation.x > 0.3 and player.right_elbow.rotation.x > 0.3)
+	assert(player.animation_name == "Jump", "The imported skeletal jump clip is active")
 	assert(player.visual.rotation.x < 0.0) # Natural forward lean, distinct from the reclined slide.
 	for i in 600:
 		await get_tree().physics_frame
@@ -993,6 +1001,7 @@ func _run_smoke_test() -> void:
 	for i in 12:
 		await get_tree().physics_frame
 	assert(player.visual.rotation.x > 0.95) # Feet first, shoulders back.
+	assert(player.animation_name == "SlideLeft")
 	assert(player.head_pivot.rotation.x < -1.2) # Head tucked forward.
 	assert(player.slide_direction == -1)
 	assert(player.visual.rotation.y < -0.95)
@@ -1006,7 +1015,7 @@ func _run_smoke_test() -> void:
 		"left_elbow": player.left_elbow.rotation.x, "right_elbow": player.right_elbow.rotation.x,
 		"left_hip_roll": player.left_leg.rotation.z, "right_hip_roll": player.right_leg.rotation.z,
 	}
-	var head_screen := camera.unproject_position(player.head.global_position)
+	var head_screen := camera.unproject_position(player.head_world_position())
 	var viewport_size := get_viewport().get_visible_rect().size
 	assert(head_screen.x > 0.0 and head_screen.x < viewport_size.x)
 	assert(head_screen.y > 0.0 and head_screen.y < viewport_size.y)
@@ -1028,6 +1037,7 @@ func _run_smoke_test() -> void:
 	for i in 12:
 		await get_tree().physics_frame
 	assert(player.slide_direction == 1)
+	assert(player.animation_name == "SlideRight")
 	assert(player.visual.rotation.y > 0.95)
 	assert(player.left_knee.rotation.x < player.right_knee.rotation.x - 1.0)
 	assert(player.left_leg.rotation.x > 0.7)
