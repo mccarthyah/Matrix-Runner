@@ -94,7 +94,8 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
     game.clearEntities();
     const staleTurns = game.getResidentTurnCount();
     if (staleTurns !== 0) throw new Error(`Restart left ${staleTurns} orphan junction(s) in the rendered scene`);
-    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false, grounded: true, verticalVelocity: 0 });
+    const initialLane = choice === 0 ? 1 : choice < 0 ? 2 : 0;
+    game.setPlayer({ lane: initialLane, x: (initialLane - 1) * 2.8, y: 0, slideTime: 0, invulnerable: false, grounded: true, verticalVelocity: 0 });
     if (boosted) game.setPowerupTimes({ boost: 6 });
     game.spawnTurn(turn, -32);
     const successfulChoice = choice !== 0 && (turn === 'both' || (turn === 'left' && choice === -1) || (turn === 'right' && choice === 1));
@@ -112,6 +113,8 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       seededForwardEntities: successfulChoice && !forceDirector ? 5 : 0,
       maxPostTurnEntities: 0, maxTransitionEntities: 0, maxApproachForwardEntities: 0,
       reactionDistance: null, postTurnRowCount: 0,
+      decisionError: null, decisionBarrierGap: null, decisionLane: null, decisionX: null,
+      postTurnUnsafe: false, postTurnHasSafeContent: false, previousTurnCount: 0,
       sawCameraTransition: false, sawWorldFixedBranch: false, sawBoost: false,
       sawShatter: false, sawDeathMask: false, deathMaskAlwaysHeld: true,
       previousCourseHeading: 0, previousCameraHeading: 0, maxCourseStep: 0, maxCameraStep: 0,
@@ -132,7 +135,15 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
         probe.maxApproachForwardEntities = Math.max(probe.maxApproachForwardEntities, forwardRows);
       }
       if (snap.course.turnCount > 0) {
+        if (probe.previousTurnCount === 0 && junction) {
+          probe.decisionError = junction.z + 4.65 - playerZ;
+          probe.decisionBarrierGap = playerZ - (junction.z - 4.65);
+          probe.decisionLane = snap.player.lane;
+          probe.decisionX = snap.player.x;
+        }
         probe.maxPostTurnEntities = Math.max(probe.maxPostTurnEntities, gameplayRows.length);
+        probe.postTurnUnsafe = probe.postTurnUnsafe || gameplayRows.some((entity) => ['barrier', 'beam', 'wall'].includes(entity.kind));
+        probe.postTurnHasSafeContent = probe.postTurnHasSafeContent || gameplayRows.some((entity) => ['shard', 'ramp', 'platform'].includes(entity.kind));
         if (snap.course.turning) {
           probe.maxTransitionEntities = Math.max(probe.maxTransitionEntities, gameplayRows.length);
         }
@@ -168,6 +179,7 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       probe.previousCourseHeading = snap.course.heading;
       probe.previousCameraHeading = snap.course.cameraHeading;
       probe.maxBodyYaw = Math.max(probe.maxBodyYaw, Math.abs(snap.player.bodyYaw));
+      probe.previousTurnCount = snap.course.turnCount;
       const turnSettled = snap.course.turnCount === 1 && !snap.course.turning;
       const directorReleased = !forceDirector || gameplayRows.length > 0;
       if ((turnSettled && directorReleased) || snap.state === 'gameover') {
@@ -630,17 +642,33 @@ try {
   assert.ok(Math.abs(leftTurn.snapshot.course.heading - Math.PI * 0.5) < 0.001);
   assert.equal(leftTurn.snapshot.course.lastTurnDirection, -1);
   assert.equal(leftTurn.snapshot.player.lane, 1);
+  assert.ok(Math.abs(leftTurn.snapshot.player.x) < 0.001, 'the runner is centred after turning from an outer lane');
+  assert.ok(leftTurn.probe.decisionError >= -0.001 && leftTurn.probe.decisionError < 1,
+    `the preselected turn commits at the centre strip, got ${leftTurn.probe.decisionError}`);
+  assert.ok(leftTurn.probe.decisionBarrierGap > 8, `the turn happens well before the barrier, got ${leftTurn.probe.decisionBarrierGap}`);
+  assert.equal(leftTurn.probe.decisionLane, 1);
+  assert.ok(Math.abs(leftTurn.probe.decisionX) < 0.001);
   assert.equal(leftTurn.snapshot.stumbleTime, 0);
   assert.equal(leftTurn.snapshot.player.grounded, true);
   assert.equal(leftTurn.probe.residentTurnsAtDone, 0, 'completed junction geometry is removed from the real scene');
   assert.equal(leftTurn.probe.seededForwardEntities, 5, 'fixture includes obstacles and pickups beyond the turn');
-  assert.equal(leftTurn.probe.maxPostTurnEntities, 0, 'no pre-spawned gameplay element reaches the new straightaway');
+  assert.equal(leftTurn.probe.postTurnUnsafe, false, 'the immediate exit contains no damaging obstacles');
+  assert.equal(leftTurn.probe.postTurnHasSafeContent, true, 'coins or terrain arrive in the immediate exit row');
 
-  const firstPostTurnRow = await page.evaluate(() => window.__MATRIX_RUNNER__.spawnDirectedRow(1));
+  const firstPostTurnRow = await page.evaluate(() => window.__MATRIX_RUNNER__.spawnDirectedRow(4));
   assert.ok(firstPostTurnRow.length > 0);
+  assert.equal(firstPostTurnRow.some((entity) => ['barrier', 'beam', 'wall'].includes(entity.kind)), false,
+    'the second grace row filters every damaging obstacle');
+  assert.ok(firstPostTurnRow.some((entity) => entity.kind === 'shard'));
   const reactionDistance = Math.min(...firstPostTurnRow.map((entity) => PLAYER_Z - entity.z));
-  assert.ok(reactionDistance >= 96, `earliest new element is at least 96 m away, got ${reactionDistance}`);
-  assert.ok(reactionDistance / (MAX_SPEED * BOOST_MULTIPLIER) > 2, 'reaction time exceeds two seconds even at maximum Boost');
+  assert.ok(reactionDistance >= 28 && reactionDistance < 70,
+    `harmless content uses the closer exit spawn, got ${reactionDistance}`);
+  const firstHazardRow = await page.evaluate(() => window.__MATRIX_RUNNER__.spawnDirectedRow(4));
+  const firstHazard = firstHazardRow.find((entity) => ['barrier', 'beam', 'wall'].includes(entity.kind));
+  assert.ok(firstHazard, 'damaging obstacles return after the two harmless rows');
+  const hazardDistance = PLAYER_Z - firstHazard.z;
+  assert.ok(hazardDistance >= 96, `later hazards retain their distant spawn, got ${hazardDistance}`);
+  assert.ok(hazardDistance / (MAX_SPEED * BOOST_MULTIPLIER) > 2, 'later hazards preserve two seconds of maximum-Boost reaction time');
 
   const rightTurn = await exerciseTurn('right', 1, 'turn-right');
   assert.ok(Math.abs(rightTurn.snapshot.course.heading + Math.PI * 0.5) < 0.001);
@@ -648,7 +676,9 @@ try {
   assert.equal(rightTurn.snapshot.stumbleTime, 0);
   assert.equal(rightTurn.probe.residentTurnsAtDone, 0);
   assert.equal(rightTurn.probe.seededForwardEntities, 5);
-  assert.equal(rightTurn.probe.maxPostTurnEntities, 0);
+  assert.equal(rightTurn.probe.postTurnUnsafe, false);
+  assert.equal(rightTurn.probe.postTurnHasSafeContent, true);
+  assert.ok(Math.abs(rightTurn.snapshot.player.x) < 0.001 && rightTurn.snapshot.player.lane === 1);
 
   const choiceTurn = await exerciseTurn('both', -1, 'turn-choice');
   assert.ok(Math.abs(choiceTurn.snapshot.course.heading - Math.PI * 0.5) < 0.001);
@@ -656,18 +686,22 @@ try {
   assert.equal(choiceTurn.snapshot.stumbleTime, 0);
   assert.equal(choiceTurn.probe.residentTurnsAtDone, 0);
   assert.equal(choiceTurn.probe.seededForwardEntities, 5);
-  assert.equal(choiceTurn.probe.maxPostTurnEntities, 0);
+  assert.equal(choiceTurn.probe.postTurnUnsafe, false);
+  assert.equal(choiceTurn.probe.postTurnHasSafeContent, true);
+  assert.ok(Math.abs(choiceTurn.snapshot.player.x) < 0.001 && choiceTurn.snapshot.player.lane === 1);
 
-  // Force the director to be overdue throughout a junction approach. It must
-  // release nothing until the exact turn and camera transition have completed.
-  const reactionTurn = await exerciseTurn('both', 1, 'clear-reaction-zone', false, false, true);
+  // Force the director to be overdue throughout a junction approach. Nothing
+  // releases during steering; nearby harmless content follows immediately.
+  const reactionTurn = await exerciseTurn('both', 1, 'safe-post-turn-rows', false, false, true);
   assert.equal(reactionTurn.probe.queued, true);
   assert.equal(reactionTurn.probe.maxApproachForwardEntities, 0, 'no director rows appear beyond an unresolved junction');
   assert.equal(reactionTurn.probe.maxTransitionEntities, 0, 'the turn exit stays empty throughout camera steering');
   assert.equal(reactionTurn.snapshot.state, 'running');
   assert.ok(reactionTurn.probe.postTurnRowCount > 0, 'the director resumes after the transition');
-  assert.ok(reactionTurn.probe.reactionDistance >= 96, `first released row leaves 96 m, got ${reactionTurn.probe.reactionDistance}`);
-  assert.ok(reactionTurn.probe.reactionDistance / (MAX_SPEED * BOOST_MULTIPLIER) > 2, 'the released row leaves over two seconds at maximum Boost');
+  assert.equal(reactionTurn.probe.postTurnUnsafe, false, 'the first released row cannot hurt the runner');
+  assert.equal(reactionTurn.probe.postTurnHasSafeContent, true, 'the first released row contains coins or elevation');
+  assert.ok(reactionTurn.probe.reactionDistance >= 28 && reactionTurn.probe.reactionDistance < 70,
+    `the first harmless row arrives promptly, got ${reactionTurn.probe.reactionDistance}`);
 
   const missedTurn = await exerciseTurn('left', 0, 'turn-missed-fatal', false, true);
   assert.equal(missedTurn.probe.queued, false);
@@ -1058,7 +1092,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/left-turn/right-turn/choice-turn/clear-reaction-zone/missed-barrier-death/wrong-barrier-death/boosted-barrier-death/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boosted-barrier-death/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } catch (error) {
   const diagnostic = String(error?.stack || error).replace(/\r/g, '').replace(/\n/g, '%0A');

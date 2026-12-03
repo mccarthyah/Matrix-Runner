@@ -25,6 +25,9 @@ const POWERUP_ROW_INTERVAL := 10
 const TURN_ROW_INTERVAL := 7
 const TURN_INPUT_DISTANCE := 22.0
 const TURN_BARRIER_OFFSET := 4.65
+const TURN_CENTER_OFFSET := 4.65
+const POST_TURN_SAFE_ROWS := 2
+const POST_TURN_SAFE_SPAWN_Z := -48.0
 const CAMERA_TURN_DURATION := 0.9
 const POWERUP_Z_OFFSET := -10.0
 const SHARD_HEIGHT := 1.15
@@ -64,6 +67,7 @@ var best_score := 0
 var speed := BASE_SPEED
 var elapsed := 0.0
 var next_row_at := 24.0
+var post_turn_grace_rows := 0
 var row_terrain_extra := 0.0
 var row_index := 0
 var total_shards := 0
@@ -161,6 +165,7 @@ func _reset_course() -> void:
 	turn_count = 0
 	last_turn_direction = 0
 	active_turn = {}
+	post_turn_grace_rows = 0
 	player.turn_yaw = 0.0
 	world.set_forward_limit(null)
 	camera.position = Vector3(1.2, 4.8, 12.5)
@@ -168,9 +173,13 @@ func _reset_course() -> void:
 
 func _begin_turn(direction: int, junction: Node3D) -> void:
 	entities.erase(junction)
-	# Never carry pre-spawned rows onto the new heading. The next director row
-	# starts far ahead, leaving a clear reaction zone instead of exit hazards.
+	# Never carry pre-spawned rows onto the new heading. Two nearby harmless
+	# rows follow immediately; damaging obstacles retain their distant origin.
 	_clear_entities()
+	post_turn_grace_rows = POST_TURN_SAFE_ROWS
+	next_row_at = distance
+	player.lane = 1
+	player.position.x = 0.0
 	# The route turns exactly 90 degrees now; only the camera eases afterward.
 	junction.reparent(self, true)
 	junction.turn_barrier.hide()
@@ -481,6 +490,10 @@ func _spawn_turn(direction: String, z: float = SPAWN_Z) -> Node3D:
 	return _spawn_entity(EntityScript.Kind.TURN, 1, z, 0.0, 0.0, 0.0, direction)
 
 func _spawn_pattern(pattern_override: int = -1) -> void:
+	var first_new_entity := entities.size()
+	var safe_only := post_turn_grace_rows > 0
+	if safe_only:
+		post_turn_grace_rows -= 1
 	var scheduled_turn := _turn_pattern_for_row(row_index) if pattern_override < 0 else -1
 	var pattern := pattern_override if pattern_override >= 0 else (scheduled_turn if scheduled_turn >= 0 else rng.randi_range(0, STANDARD_PATTERN_COUNT - 1))
 	if pattern_override < 0 and row_index < 2:
@@ -539,6 +552,16 @@ func _spawn_pattern(pattern_override: int = -1) -> void:
 			_spawn_turn(["left", "right", "both"][pattern - 13])
 	if powerup >= 0 and pattern < 13:
 		_spawn_powerup(powerup)
+	if safe_only:
+		var spawn_offset := POST_TURN_SAFE_SPAWN_Z - SPAWN_Z
+		for index in range(entities.size() - 1, first_new_entity - 1, -1):
+			var entity := entities[index]
+			var damaging: bool = entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL
+			if damaging or entity.kind == EntityScript.Kind.TURN:
+				entities.remove_at(index)
+				entity.queue_free()
+			else:
+				entity.position.z += spawn_offset
 
 func _turn_pattern_for_row(row: int) -> int:
 	if row <= 0 or row % TURN_ROW_INTERVAL != 0:
@@ -640,14 +663,17 @@ func _update_entities(travel: float, delta: float) -> void:
 			var previous_barrier_z := previous_z - TURN_BARRIER_OFFSET
 			var barrier_z: float = entity.position.z - TURN_BARRIER_OFFSET
 			var crossed_barrier: bool = previous_barrier_z <= PLAYER_Z and barrier_z >= PLAYER_Z
-			if crossed_barrier and not entity.passed:
-				var result := _resolve_turn(entity.turn_direction, entity.selected_turn)
-				if not result.valid:
-					end_run()
-					hud.show_toast("BARRIER IMPACT // SIGNAL LOST", 1.8)
-					return
+			var reached_center: bool = entity.position.z + TURN_CENTER_OFFSET >= PLAYER_Z
+			var result := _resolve_turn(entity.turn_direction, entity.selected_turn)
+			if reached_center and result.valid and not entity.passed:
 				entity.passed = true
 				_begin_turn(result.direction, entity)
+				return
+			# Invalid or missing input still meets the real barrier. A late valid
+			# selection before impact turns immediately instead of being ignored.
+			if crossed_barrier and not entity.passed:
+				end_run()
+				hud.show_toast("BARRIER IMPACT // SIGNAL LOST", 1.8)
 				return
 			continue
 		var collectible: bool = entity.kind == EntityScript.Kind.SHARD or entity.kind == EntityScript.Kind.MAGNET or entity.kind == EntityScript.Kind.BOOST
@@ -1203,18 +1229,21 @@ func _run_smoke_test() -> void:
 		start_run()
 		_clear_entities()
 		next_row_at = 100000.0
-		player.position = Vector3(0, 0, PLAYER_Z)
-		player.lane = 1
+		var initial_lane: int = 2 if fixture[1] < 0 else 0
+		player.position = Vector3((initial_lane - 1) * 2.8, 0, PLAYER_Z)
+		player.lane = initial_lane
 		player.invulnerable = false
 		var junction := _spawn_turn(fixture[0], PLAYER_Z - 12.0)
 		# Rows beyond the closure must not rotate onto the new straightaway.
-		_spawn_entity(EntityScript.Kind.WALL, 1, junction.position.z - 12.0)
-		_spawn_entity(EntityScript.Kind.BARRIER, 0, junction.position.z - 26.0)
-		_spawn_entity(EntityScript.Kind.SHARD, 2, junction.position.z - 36.0)
-		_spawn_entity(EntityScript.Kind.MAGNET, 1, junction.position.z - 46.0)
+		var seeded_entities: Array[Node3D] = []
+		seeded_entities.append(_spawn_entity(EntityScript.Kind.WALL, 1, junction.position.z - 12.0))
+		seeded_entities.append(_spawn_entity(EntityScript.Kind.BARRIER, 0, junction.position.z - 26.0))
+		seeded_entities.append(_spawn_entity(EntityScript.Kind.SHARD, 2, junction.position.z - 36.0))
+		seeded_entities.append(_spawn_entity(EntityScript.Kind.MAGNET, 1, junction.position.z - 46.0))
 		_spawn_ramp(1, junction.position.z - 56.0, 0.0, 0.85, 6.0)
+		seeded_entities.append(entities.back())
 		_move_lane(fixture[1])
-		assert(junction.selected_turn == fixture[1] and player.lane == 1)
+		assert(junction.selected_turn == fixture[1] and player.lane == initial_lane)
 		assert(junction.branch_length >= 60.0 and junction.forward_blocked)
 		_update_junction_visibility()
 		assert(world.forward_track_chunk_count() == 0)
@@ -1225,8 +1254,19 @@ func _run_smoke_test() -> void:
 		var saw_camera_transition := false
 		var saw_world_fixed_branch := false
 		var saw_barrier_retracted := false
+		var decision_recorded := false
+		var decision_error := 0.0
+		var decision_barrier_gap := 0.0
+		var decision_lane := -1
+		var decision_x := 0.0
 		for i in 130:
 			await get_tree().physics_frame
+			if not decision_recorded and turn_count == 1:
+				decision_recorded = true
+				decision_error = junction.position.z + TURN_CENTER_OFFSET - PLAYER_Z
+				decision_barrier_gap = PLAYER_Z - (junction.position.z - TURN_BARRIER_OFFSET)
+				decision_lane = player.lane
+				decision_x = player.position.x
 			largest_course_step = maxf(largest_course_step, absf(course_heading - previous_course_heading))
 			largest_camera_step = maxf(largest_camera_step, absf(camera_heading - previous_camera_heading))
 			previous_course_heading = course_heading
@@ -1241,23 +1281,46 @@ func _run_smoke_test() -> void:
 		assert(largest_camera_step < 0.2, "Only the camera eases through smaller angles")
 		assert(state == State.RUNNING and stumble_time == 0.0)
 		assert(turn_count == 1 and last_turn_direction == fixture[1])
+		assert(decision_recorded and decision_error >= -0.001 and decision_error < 0.35,
+			"A preselected turn commits at the centre strip")
+		assert(decision_barrier_gap > 8.0, "The turn happens well before the physical barrier")
+		assert(decision_lane == 1 and absf(decision_x) < 0.001)
+		assert(player.lane == 1 and absf(player.position.x) < 0.001,
+			"Turning from an outer lane recentres the runner")
 		assert(is_equal_approx(course_heading, fixture[2]))
 		assert(absf(camera_heading - course_heading) < 0.1)
 		var forward: Vector3 = course_root.global_transform.basis * Vector3.FORWARD
 		assert(forward.dot(fixture[3]) > 0.999)
 		assert(player.grounded and absf(player.position.y) < 0.001)
-		assert(entities.is_empty(), "No pre-spawned gameplay element survives the turn")
+		for seeded in seeded_entities:
+			assert(not is_instance_valid(seeded), "No pre-spawned gameplay element survives the turn")
+		assert(not entities.is_empty(), "Harmless exit content starts immediately after steering")
+		for entity in entities:
+			assert(entity.kind != EntityScript.Kind.BARRIER and entity.kind != EntityScript.Kind.BEAM and entity.kind != EntityScript.Kind.WALL)
+		assert(entities.any(func(entity): return entity.kind == EntityScript.Kind.SHARD or entity.kind == EntityScript.Kind.RAMP or entity.kind == EntityScript.Kind.PLATFORM))
 		if fixture[0] == "left":
-			_spawn_pattern(1)
+			_clear_entities() # Isolate the second of the two harmless director rows.
+			_spawn_pattern(4)
 			assert(not entities.is_empty())
-			var nearest_reaction := INF
+			var nearest_safe := INF
 			for entity in entities:
-				nearest_reaction = minf(nearest_reaction, PLAYER_Z - entity.position.z)
-			assert(nearest_reaction >= 96.0, "The first new element leaves a clear reaction zone")
-			assert(nearest_reaction / (MAX_SPEED * BOOST_MULTIPLIER) > 2.0)
+				assert(entity.kind != EntityScript.Kind.BARRIER and entity.kind != EntityScript.Kind.BEAM and entity.kind != EntityScript.Kind.WALL)
+				nearest_safe = minf(nearest_safe, PLAYER_Z - entity.position.z)
+			assert(nearest_safe >= 28.0 and nearest_safe < 70.0, "Coins use the closer exit spawn")
+			_spawn_pattern(4) # The third row restores ordinary damaging obstacles.
+			var first_hazard: Node3D = null
+			for entity in entities:
+				if entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL:
+					first_hazard = entity
+					break
+			assert(first_hazard != null)
+			var hazard_distance := PLAYER_Z - first_hazard.position.z
+			assert(hazard_distance >= 96.0, "Later hazards retain their distant spawn")
+			assert(hazard_distance / (MAX_SPEED * BOOST_MULTIPLIER) > 2.0)
+			assert(post_turn_grace_rows == 0)
 
-	# An overdue director must not add rows beyond a pending junction or during
-	# its camera transition. The first released row retains the reaction zone.
+	# An overdue director releases nothing during steering, then immediately
+	# releases nearby coins/terrain without damaging obstacles.
 	start_run()
 	_clear_entities()
 	next_row_at = 0.0
@@ -1270,6 +1333,8 @@ func _run_smoke_test() -> void:
 	var transition_rows := 0
 	var released_rows := 0
 	var released_reaction := INF
+	var released_damaging := 0
+	var released_safe_content := false
 	for i in 240:
 		await get_tree().physics_frame
 		if not queued_turn and is_instance_valid(pending_junction) and pending_junction.position.z >= -10.5:
@@ -1289,6 +1354,10 @@ func _run_smoke_test() -> void:
 				if is_instance_valid(entity) and entity.kind != EntityScript.Kind.TURN:
 					current_rows += 1
 					released_reaction = minf(released_reaction, PLAYER_Z - entity.position.z)
+					if entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL:
+						released_damaging += 1
+					if entity.kind == EntityScript.Kind.SHARD or entity.kind == EntityScript.Kind.RAMP or entity.kind == EntityScript.Kind.PLATFORM:
+						released_safe_content = true
 			if current_rows > 0:
 				released_rows = current_rows
 				break
@@ -1297,8 +1366,10 @@ func _run_smoke_test() -> void:
 	assert(transition_rows == 0, "No gameplay row appears during the camera transition")
 	assert(state == State.RUNNING and turn_count == 1 and last_turn_direction == 1)
 	assert(released_rows > 0, "The director resumes after the turn transition")
-	assert(released_reaction >= 96.0, "The first released row leaves a clear reaction zone")
-	assert(released_reaction / (MAX_SPEED * BOOST_MULTIPLIER) > 2.0)
+	assert(released_damaging == 0, "The first released row cannot hurt the runner")
+	assert(released_safe_content, "The first released row contains coins or elevation")
+	assert(released_reaction >= 28.0 and released_reaction < 70.0,
+		"The first harmless row uses the closer exit spawn")
 
 	# Missing, wrong, and boosted input all hit the barrier fatally without auto-turning.
 	for fixture in [["missed", "left", 0, false], ["wrong", "left", 1, false], ["boosted", "right", 0, true]]:
@@ -1523,5 +1594,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/left-turn/right-turn/choice-turn/clear-reaction-zone/missed-barrier-death/wrong-barrier-death/boosted-barrier-death/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
+	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boosted-barrier-death/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
 	get_tree().quit(0)

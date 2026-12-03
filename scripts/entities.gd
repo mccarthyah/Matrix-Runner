@@ -204,6 +204,8 @@ func _build_turn() -> void:
 	branch_length = 72.0
 	forward_blocked = true
 	_box(Vector3(0, -0.27, 7), Vector3(25, 0.5, 24), platform_mat)
+	# Preselected turns commit at this amber centre-lane strip, not at impact.
+	_turn_box(visual, Vector3(0, 0.035, 4.65), Vector3(2.35, 0.04, 0.16), boost_mat)
 	turn_barrier = Node3D.new()
 	turn_barrier.name = "ClosedForwardPath"
 	visual.add_child(turn_barrier)

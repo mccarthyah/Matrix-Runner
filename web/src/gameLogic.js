@@ -13,6 +13,11 @@ export const POWERUP_ROW_INTERVAL = 10;
 export const TURN_ROW_INTERVAL = 7;
 export const TURN_INPUT_DISTANCE = 22;
 export const TURN_BARRIER_OFFSET = 4.65;
+// The amber centre-lane strip sits on the approach side of the junction.
+// Preselected turns commit here, 9.3 m before the physical barrier.
+export const TURN_CENTER_OFFSET = 4.65;
+export const POST_TURN_SAFE_ROWS = 2;
+export const POST_TURN_SAFE_SPAWN_Z = -48;
 export const CAMERA_TURN_DURATION = 0.9;
 export const POWERUP_Z_OFFSET = -10;
 export const SHARD_HEIGHT = 1.15;
@@ -75,6 +80,14 @@ export function isCollectibleKind(kind) {
 
 export function isObstacleKind(kind) {
   return kind === EntityKind.BARRIER || kind === EntityKind.BEAM || kind === EntityKind.WALL;
+}
+
+/** Nearby harmless exit content; damaging rows retain the distant spawn origin. */
+export function createPostTurnSafeRows(rows) {
+  const offset = POST_TURN_SAFE_SPAWN_Z - SPAWN_Z;
+  return rows
+    .filter((entity) => !isObstacleKind(entity.kind) && entity.kind !== EntityKind.TURN)
+    .map((entity) => ({ ...entity, z: entity.z + offset }));
 }
 
 export function turnPatternForRow(rowIndex) {

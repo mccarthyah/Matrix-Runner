@@ -4,8 +4,9 @@ import {
   BASE_SPEED, MAX_SPEED, PLAYER_Z, SPAWN_Z, STUMBLE_DURATION,
   BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, BOOST_MULTIPLIER, STANDARD_PATTERN_COUNT,
   DEATH_DURATION, DEATH_SLOW_SCALE, REDUCED_DEATH_DURATION, TURN_INPUT_DISTANCE,
-  TURN_BARRIER_OFFSET, CAMERA_TURN_DURATION, MAGNET_PULL, MAGNET_RANGE, EntityKind,
-  createPattern, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
+  TURN_BARRIER_OFFSET, TURN_CENTER_OFFSET, POST_TURN_SAFE_ROWS,
+  CAMERA_TURN_DURATION, MAGNET_PULL, MAGNET_RANGE, EntityKind,
+  createPattern, createPostTurnSafeRows, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
   resolveObstacleHit, resolveTurn, scoreFor, speedForDistance, collidesWith, laneForX,
   supportHeightAt, terrainDepth, turnEase, turnPatternForRow,
 } from './gameLogic.js';
@@ -48,6 +49,7 @@ let shards = 0;
 let score = 0;
 let speed = BASE_SPEED;
 let nextRowAt = 24;
+let postTurnGraceRows = 0;
 let rowTerrainExtra = 0;
 let rowIndex = 0;
 let elapsed = 0;
@@ -101,6 +103,7 @@ function resetCourse() {
   turnCount = 0;
   lastTurnDirection = 0;
   activeTurn = null;
+  postTurnGraceRows = 0;
   player.turnYaw = 0;
   world.setForwardLimit(null);
   camera.position.set(1.2, 4.8, 12.5);
@@ -110,9 +113,13 @@ function resetCourse() {
 function beginTurn(direction, junction) {
   const index = entities.indexOf(junction);
   if (index >= 0) entities.splice(index, 1);
-  // Never carry pre-spawned rows onto the new heading. The next director row
-  // starts far ahead, leaving a clear reaction zone instead of exit hazards.
+  // Never carry pre-spawned rows onto the new heading. Two nearby harmless
+  // rows follow immediately; damaging obstacles retain their distant origin.
   clearEntities();
+  postTurnGraceRows = POST_TURN_SAFE_ROWS;
+  nextRowAt = distance;
+  player.lane = 1;
+  player.group.position.x = 0;
   // The route turns exactly 90 degrees now; only the camera eases afterward.
   scene.attach(junction);
   junction.userData.worldFixed = true;
@@ -310,8 +317,11 @@ function spawnPattern() {
   let pattern = scheduledTurn ?? Math.floor(Math.random() * STANDARD_PATTERN_COUNT);
   if (rowIndex < 2) pattern = [0, 6, 7][rowIndex];
   const powerup = powerupForRow(rowIndex);
+  const safeOnly = postTurnGraceRows > 0;
+  if (safeOnly) postTurnGraceRows -= 1;
   rowIndex += 1;
-  const rows = createPattern(pattern, Math.random, powerup);
+  const generated = createPattern(pattern, Math.random, powerup);
+  const rows = safeOnly ? createPostTurnSafeRows(generated) : generated;
   rowTerrainExtra = Math.max(0, terrainDepth(rows) - 17);
   for (const item of rows) {
     spawnEntity(item.kind, item.lane, item.z, item.y, item.length, item.startY, item.turn);
@@ -414,15 +424,18 @@ function updateEntities(travel, delta) {
       const previousBarrierZ = previousZ - TURN_BARRIER_OFFSET;
       const barrierZ = entity.position.z - TURN_BARRIER_OFFSET;
       const crossedBarrier = previousBarrierZ <= PLAYER_Z && barrierZ >= PLAYER_Z;
-      if (crossedBarrier && !entity.userData.checked) {
-        const result = resolveTurn(entity.userData.turn, entity.userData.selectedTurn);
-        if (!result.valid) {
-          endRun();
-          showToast('BARRIER IMPACT // SIGNAL LOST', 1.8);
-          return;
-        }
+      const reachedCenter = entity.position.z + TURN_CENTER_OFFSET >= PLAYER_Z;
+      const result = resolveTurn(entity.userData.turn, entity.userData.selectedTurn);
+      if (reachedCenter && result.valid && !entity.userData.checked) {
         entity.userData.checked = true;
         beginTurn(result.direction, entity);
+        return;
+      }
+      // Invalid or missing input still meets the real barrier. A late valid
+      // selection before impact turns immediately instead of being ignored.
+      if (crossedBarrier && !entity.userData.checked) {
+        endRun();
+        showToast('BARRIER IMPACT // SIGNAL LOST', 1.8);
         return;
       }
       continue;
