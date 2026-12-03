@@ -6,7 +6,7 @@ import puppeteer from 'puppeteer-core';
 import Chromium, { inflate, setupLambdaEnvironment } from '@sparticuz/chromium';
 import {
   BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, RAMP_LENGTH,
-  JUMP_APEX_TIME, MAX_SPEED, PLATFORM_HEIGHT, PLATFORM_LENGTH,
+  BOOST_MULTIPLIER, JUMP_APEX_TIME, MAX_SPEED, PLAYER_Z, PLATFORM_HEIGHT, PLATFORM_LENGTH,
   isPowerupKind, speedForDistance,
 } from '../src/gameLogic.js';
 
@@ -78,8 +78,8 @@ async function waitForState(state) {
   await page.waitForFunction((expected) => window.__MATRIX_RUNNER__?.getSnapshot().state === expected, { timeout: 90_000 }, state);
 }
 
-async function exerciseTurn(turn, choice, capture, boosted = false, fatal = false) {
-  await page.evaluate(({ turn, choice, boosted }) => {
+async function exerciseTurn(turn, choice, capture, boosted = false, fatal = false, forceDirector = false) {
+  await page.evaluate(({ turn, choice, boosted, forceDirector, playerZ }) => {
     const game = window.__MATRIX_RUNNER__;
     game.start();
     game.clearEntities();
@@ -88,8 +88,21 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
     game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false, grounded: true, verticalVelocity: 0 });
     if (boosted) game.setPowerupTimes({ boost: 6 });
     game.spawnTurn(turn, -32);
+    const successfulChoice = choice !== 0 && (turn === 'both' || (turn === 'left' && choice === -1) || (turn === 'right' && choice === 1));
+    if (successfulChoice && !forceDirector) {
+      // These rows would rotate onto the exit if the turn did not clear them.
+      game.spawn('wall', 1, -44);
+      game.spawn('barrier', 0, -58);
+      game.spawn('shard', 2, -68, 1.15);
+      game.spawn('magnet', 1, -78);
+      game.spawn('ramp', 1, -88, 0, 6, 0.85);
+    }
+    if (forceDirector) game.setNextRowAt(0);
     window.__turnProbe = {
       queued: false, selectedTurn: 0, done: false, approachHidden: false, residentTurnsAtDone: null,
+      seededForwardEntities: successfulChoice && !forceDirector ? 5 : 0,
+      maxPostTurnEntities: 0, maxTransitionEntities: 0, maxApproachForwardEntities: 0,
+      reactionDistance: null, postTurnRowCount: 0,
       sawCameraTransition: false, sawWorldFixedBranch: false, sawBoost: false,
       sawShatter: false, sawDeathMask: false, deathMaskAlwaysHeld: true,
       previousCourseHeading: 0, previousCameraHeading: 0, maxCourseStep: 0, maxCameraStep: 0,
@@ -104,6 +117,21 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
         probe.selectedTurn = game.getEntities().find((entity) => entity.kind === 'turn')?.selectedTurn ?? 0;
       }
       const snap = game.getSnapshot();
+      const gameplayRows = game.getEntities().filter((entity) => entity.kind !== 'turn');
+      if (junction && snap.course.turnCount === 0 && junction.z > -32) {
+        const forwardRows = gameplayRows.filter((entity) => entity.z < junction.z - 4.65).length;
+        probe.maxApproachForwardEntities = Math.max(probe.maxApproachForwardEntities, forwardRows);
+      }
+      if (snap.course.turnCount > 0) {
+        probe.maxPostTurnEntities = Math.max(probe.maxPostTurnEntities, gameplayRows.length);
+        if (snap.course.turning) {
+          probe.maxTransitionEntities = Math.max(probe.maxTransitionEntities, gameplayRows.length);
+        }
+        if (gameplayRows.length > 0 && probe.reactionDistance === null) {
+          probe.reactionDistance = Math.min(...gameplayRows.map((entity) => playerZ - entity.z));
+          probe.postTurnRowCount = gameplayRows.length;
+        }
+      }
       if (junction) {
         probe.branchLength = Math.max(probe.branchLength, junction.branchLength || 0);
         probe.forwardBlocked = probe.forwardBlocked || junction.forwardBlocked;
@@ -131,7 +159,9 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       probe.previousCourseHeading = snap.course.heading;
       probe.previousCameraHeading = snap.course.cameraHeading;
       probe.maxBodyYaw = Math.max(probe.maxBodyYaw, Math.abs(snap.player.bodyYaw));
-      if ((snap.course.turnCount === 1 && !snap.course.turning) || snap.state === 'gameover') {
+      const turnSettled = snap.course.turnCount === 1 && !snap.course.turning;
+      const directorReleased = !forceDirector || gameplayRows.length > 0;
+      if ((turnSettled && directorReleased) || snap.state === 'gameover') {
         probe.residentTurnsAtDone = game.getResidentTurnCount();
         probe.done = true;
         return;
@@ -139,7 +169,7 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       requestAnimationFrame(observe);
     };
     requestAnimationFrame(observe);
-  }, { turn, choice, boosted });
+  }, { turn, choice, boosted, forceDirector, playerZ: PLAYER_Z });
   if (capture) {
     await page.waitForFunction(() => window.__MATRIX_RUNNER__.getEntities().some((entity) => entity.kind === 'turn' && entity.z > -12));
     await page.screenshot({ path: `${output}${capture}.png` });
@@ -555,18 +585,41 @@ try {
   assert.equal(leftTurn.snapshot.stumbleTime, 0);
   assert.equal(leftTurn.snapshot.player.grounded, true);
   assert.equal(leftTurn.probe.residentTurnsAtDone, 0, 'completed junction geometry is removed from the real scene');
+  assert.equal(leftTurn.probe.seededForwardEntities, 5, 'fixture includes obstacles and pickups beyond the turn');
+  assert.equal(leftTurn.probe.maxPostTurnEntities, 0, 'no pre-spawned gameplay element reaches the new straightaway');
+
+  const firstPostTurnRow = await page.evaluate(() => window.__MATRIX_RUNNER__.spawnDirectedRow(1));
+  assert.ok(firstPostTurnRow.length > 0);
+  const reactionDistance = Math.min(...firstPostTurnRow.map((entity) => PLAYER_Z - entity.z));
+  assert.ok(reactionDistance >= 96, `earliest new element is at least 96 m away, got ${reactionDistance}`);
+  assert.ok(reactionDistance / (MAX_SPEED * BOOST_MULTIPLIER) > 2, 'reaction time exceeds two seconds even at maximum Boost');
 
   const rightTurn = await exerciseTurn('right', 1, 'turn-right');
   assert.ok(Math.abs(rightTurn.snapshot.course.heading + Math.PI * 0.5) < 0.001);
   assert.equal(rightTurn.snapshot.course.lastTurnDirection, 1);
   assert.equal(rightTurn.snapshot.stumbleTime, 0);
   assert.equal(rightTurn.probe.residentTurnsAtDone, 0);
+  assert.equal(rightTurn.probe.seededForwardEntities, 5);
+  assert.equal(rightTurn.probe.maxPostTurnEntities, 0);
 
   const choiceTurn = await exerciseTurn('both', -1, 'turn-choice');
   assert.ok(Math.abs(choiceTurn.snapshot.course.heading - Math.PI * 0.5) < 0.001);
   assert.equal(choiceTurn.snapshot.course.lastTurnDirection, -1);
   assert.equal(choiceTurn.snapshot.stumbleTime, 0);
   assert.equal(choiceTurn.probe.residentTurnsAtDone, 0);
+  assert.equal(choiceTurn.probe.seededForwardEntities, 5);
+  assert.equal(choiceTurn.probe.maxPostTurnEntities, 0);
+
+  // Force the director to be overdue throughout a junction approach. It must
+  // release nothing until the exact turn and camera transition have completed.
+  const reactionTurn = await exerciseTurn('both', 1, 'clear-reaction-zone', false, false, true);
+  assert.equal(reactionTurn.probe.queued, true);
+  assert.equal(reactionTurn.probe.maxApproachForwardEntities, 0, 'no director rows appear beyond an unresolved junction');
+  assert.equal(reactionTurn.probe.maxTransitionEntities, 0, 'the turn exit stays empty throughout camera steering');
+  assert.equal(reactionTurn.snapshot.state, 'running');
+  assert.ok(reactionTurn.probe.postTurnRowCount > 0, 'the director resumes after the transition');
+  assert.ok(reactionTurn.probe.reactionDistance >= 96, `first released row leaves 96 m, got ${reactionTurn.probe.reactionDistance}`);
+  assert.ok(reactionTurn.probe.reactionDistance / (MAX_SPEED * BOOST_MULTIPLIER) > 2, 'the released row leaves over two seconds at maximum Boost');
 
   const missedTurn = await exerciseTurn('left', 0, 'turn-missed-fatal', false, true);
   assert.equal(missedTurn.probe.queued, false);
@@ -957,7 +1010,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/left-turn/right-turn/choice-turn/missed-barrier-death/wrong-barrier-death/boosted-barrier-death/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/left-turn/right-turn/choice-turn/clear-reaction-zone/missed-barrier-death/wrong-barrier-death/boosted-barrier-death/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } catch (error) {
   const diagnostic = String(error?.stack || error).replace(/\r/g, '').replace(/\n/g, '%0A');
