@@ -649,6 +649,43 @@ try {
   assert.equal((await snapshot()).visual.shatter.active, false, 'terrace jumps land safely without a fatal fall');
   console.log('BROWSER_STAGE: ramps-terraces-and-crest-jump');
 
+  // Changing lanes into a raised section's vertical side uses normal damage.
+  const platformLaneHit = await page.evaluate(({ playerZ, platformHeight, platformLength }) => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setNextRowAt(1e9);
+    game.setPlayer({ lane: 0, x: -2.8, y: 0, slideTime: 0, invulnerable: false, grounded: true, verticalVelocity: 0 });
+    game.spawn('platform', 1, playerZ, platformHeight, platformLength);
+    game.move(1);
+    return game.getSnapshot();
+  }, { playerZ: PLAYER_Z, platformHeight: PLATFORM_HEIGHT, platformLength: PLATFORM_LENGTH });
+  assert.equal(platformLaneHit.state, 'running', 'the first platform-side lane impact causes instability');
+  assert.ok(platformLaneHit.stumbleTime > 0, 'lane change into a raised side causes a damage hit');
+  assert.equal(platformLaneHit.player.lane, 1, 'the attempted lane change is registered');
+  assert.equal(platformLaneHit.visual.shatter.active, false);
+  await page.screenshot({ path: `${output}platform-lane-impact.png` });
+
+  await page.evaluate(({ playerZ, platformHeight, platformLength }) => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setNextRowAt(1e9);
+    game.setPlayer({ lane: 0, x: -2.8, y: platformHeight, slideTime: 0, invulnerable: false, grounded: true, verticalVelocity: 0 });
+    // Extended tops keep the fixture beside the runner throughout lateral easing.
+    game.spawn('platform', 0, playerZ, platformHeight, platformLength * 8);
+    game.spawn('platform', 1, playerZ, platformHeight, platformLength * 8);
+    game.move(1);
+  }, { playerZ: PLAYER_Z, platformHeight: PLATFORM_HEIGHT, platformLength: PLATFORM_LENGTH });
+  await page.waitForFunction((height) => {
+    const player = window.__MATRIX_RUNNER__.getSnapshot().player;
+    return Math.abs(player.x) < 0.01 && player.grounded && Math.abs(player.y - height) < 0.001;
+  }, { timeout: 5000 }, PLATFORM_HEIGHT);
+  const sameHeightLaneChange = await snapshot();
+  assert.equal(sameHeightLaneChange.stumbleTime, 0, 'same-height lane changes across raised sections stay safe');
+  assert.equal(sameHeightLaneChange.state, 'running');
+  console.log('BROWSER_STAGE: platform-lane-side-impact');
+
   // Real crossroads rotate the course by 90 degrees without changing local controls.
   const leftTurn = await exerciseTurn('left', -1, 'turn-left');
   assert.equal(leftTurn.probe.queued, true);
@@ -1136,7 +1173,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/platform-lane-side-impact/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } catch (error) {
   const diagnostic = String(error?.stack || error).replace(/\r/g, '').replace(/\n/g, '%0A');

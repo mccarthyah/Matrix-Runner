@@ -224,6 +224,13 @@ export function supportHeightAt(entities, lane, z, currentY = 0, travel = 0) {
   return support;
 }
 
+/** A low lane change into an overlapping raised section meets its vertical side. */
+export function hitsRaisedPlatformSide(entities, lane, z, currentY = 0, travel = 0) {
+  return entities.some((entity) => terrainKind(entity) === EntityKind.PLATFORM
+    && inTerrainBand(entity, lane, z, travel)
+    && currentY < terrainHeight(entity) - 0.12);
+}
+
 export function terrainDepth(rows) {
   const terrain = rows.filter((entity) => isTerrainKind(entity.kind));
   if (terrain.length === 0) return 0;
