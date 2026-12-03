@@ -146,9 +146,18 @@ function addClip(name, duration, frameCount, poseAt) {
   const samplers = [];
   for (const boneName of requiredBones) {
     const values = [];
+    let maximumDelta = 0;
     for (let frame = 0; frame < frameCount; frame += 1) {
-      const quaternion = posedQuaternion(boneName, poseAt(times[frame], frame));
+      const pose = poseAt(times[frame], frame)[boneName] || {};
+      const quaternion = posedQuaternion(boneName, pose);
+      const rest = bones.get(boneName).rest;
+      maximumDelta = Math.max(maximumDelta,
+        Math.abs(quaternion.x - rest.x), Math.abs(quaternion.y - rest.y),
+        Math.abs(quaternion.z - rest.z), Math.abs(quaternion.w - rest.w));
       values.push(quaternion.x, quaternion.y, quaternion.z, quaternion.w);
+    }
+    if (name !== 'Idle' && boneName !== 'head_05' && maximumDelta < 0.01) {
+      throw new Error(`${name}/${boneName} is static; expected visible skeletal motion`);
     }
     const outputAccessor = appendAccessor(values, 'VEC4', 4);
     samplers.push({ input, output: outputAccessor, interpolation: 'LINEAR' });

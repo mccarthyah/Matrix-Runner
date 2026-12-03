@@ -14,6 +14,15 @@ const baseURL = process.env.TEST_URL || 'http://127.0.0.1:4173/?test=1';
 const output = new URL('../test-results/', import.meta.url).pathname;
 await mkdir(output, { recursive: true });
 
+function maximumDelta(a, b) {
+  return a.reduce((maximum, value, index) => Math.max(maximum, Math.abs(value - b[index])), 0);
+}
+
+function maximumFrameDelta(frames, values) {
+  const flattened = frames.map(values);
+  return flattened.slice(1).reduce((maximum, frame) => Math.max(maximum, maximumDelta(flattened[0], frame)), 0);
+}
+
 // Minimal CI containers may not have Chromium's NSS runtime. In that case,
 // use the libraries already bundled with @sparticuz/chromium.
 if (process.platform === 'linux' && !existsSync('/usr/lib/x86_64-linux-gnu/libnspr4.so')) {
@@ -237,12 +246,28 @@ try {
   assert.equal(await page.$eval('#menu-screen', (node) => node.classList.contains('is-hidden')), false);
   assert.equal(await page.$eval('#error-screen', (node) => node.classList.contains('is-hidden')), true);
 
+  const idleSkeletalPose = await page.evaluate(() => window.__MATRIX_RUNNER__.sampleSkeletalPose());
   await page.click('#start-button');
   await waitForState('running');
+  await page.evaluate(() => window.__MATRIX_RUNNER__.setPlayer({ invulnerable: true }));
+  const runSkeletalFrames = await page.evaluate(() => new Promise((resolve) => {
+    const game = window.__MATRIX_RUNNER__;
+    const frames = [];
+    const observe = () => {
+      const character = game.getSnapshot().visual.character;
+      if (character.animation === 'Run' && character.animationTime > 0.12) frames.push(game.sampleSkeletalPose());
+      if (frames.length >= 10) resolve(frames);
+      else requestAnimationFrame(observe);
+    };
+    requestAnimationFrame(observe);
+  }));
+  assert.ok(maximumFrameDelta(runSkeletalFrames, (frame) => frame.joints.flatMap((joint) => joint.q)) > 0.05,
+    'Run visibly rotates the imported skeleton instead of replaying rest-pose tracks');
+  assert.ok(maximumFrameDelta(runSkeletalFrames, (frame) => frame.vertices) > 0.01,
+    'Run deforms actual skinned vertices, independently of root motion');
   await page.waitForFunction(() => /^\d{6}$/.test(document.getElementById('score').textContent));
   assert.match(await page.$eval('#speed', (node) => node.textContent), /^\d+\.\d m\/s$/, 'speed keeps one decimal and units');
   assert.match(await page.$eval('#distance', (node) => node.textContent), /^\d{4} m$/, 'distance keeps padding and units');
-  await page.evaluate(() => window.__MATRIX_RUNNER__.setPlayer({ invulnerable: true }));
   await page.keyboard.press('ArrowLeft');
   assert.equal((await snapshot()).player.lane, 0, 'keyboard lane input');
   await page.keyboard.press('ArrowRight');
@@ -264,6 +289,7 @@ try {
         && pose.leftKnee < -0.45 && pose.rightKnee > -0.3) {
         probe.seen = true;
         probe.pose = { ...pose };
+        probe.skeletalPose = game.sampleSkeletalPose();
         return;
       }
       if (probe.maxY > 0 && pose.grounded) {
@@ -277,6 +303,12 @@ try {
   });
   await page.waitForFunction(() => window.__jumpPoseProbe.seen, { timeout: 15_000 });
   const jumpPose = await page.evaluate(() => window.__jumpPoseProbe.pose);
+  const jumpSkeletalPose = await page.evaluate(() => window.__jumpPoseProbe.skeletalPose);
+  assert.ok(maximumDelta(jumpSkeletalPose.joints.flatMap((joint) => joint.q),
+    idleSkeletalPose.joints.flatMap((joint) => joint.q)) > 0.05,
+  'Jump changes actual imported joint rotations while airborne');
+  assert.ok(maximumDelta(jumpSkeletalPose.vertices, idleSkeletalPose.vertices) > 0.01,
+    'Jump visibly deforms the imported skin instead of translating a rest-pose mesh');
   assert.ok(jumpPose.leftThigh < 0 && jumpPose.rightThigh > 0, 'jump holds opposite forward/backward thighs');
   assert.ok(jumpPose.leftKnee < jumpPose.rightKnee - 0.3, 'trailing knee bends while the leading leg extends');
   assert.equal((await snapshot()).visual.character.animation, 'Jump', 'the imported skeletal jump clip is active');
