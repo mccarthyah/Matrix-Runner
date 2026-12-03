@@ -906,6 +906,42 @@ func _assert_barrier_arc_collectible() -> void:
 			assert(absf(player_center - shard_height) < 0.55, "Five-shard arc must be collectible in one jump at every speed")
 	assert(PlayerScript.jump_height_at(PlayerScript.JUMP_APEX_TIME) > 0.82)
 
+func _sample_skeletal_pose() -> Dictionary:
+	# Test actual imported joints and CPU-skinned vertices. Animation names and
+	# clocks cannot detect a clip whose every keyframe is the bind pose.
+	var rotations := PackedFloat32Array()
+	for bone_name in ["l leg_047", "r leg_051", "l knee_048", "r knee_052", "l arm_028", "r arm_09"]:
+		var bone_index: int = player.skeleton.find_bone(bone_name)
+		assert(bone_index >= 0)
+		var rotation: Quaternion = player.skeleton.get_bone_pose_rotation(bone_index)
+		for component in [rotation.x, rotation.y, rotation.z, rotation.w]:
+			rotations.append(component)
+	var vertices := PackedFloat32Array()
+	var source: MeshInstance3D = player.torso
+	assert(source.skin != null, "Motion probe must sample the animated torso/limb skin")
+	var arrays: Array = player.mesh_arrays[source.get_instance_id()]
+	var count: int = arrays[Mesh.ARRAY_VERTEX].size()
+	for index in [0, count / 4, count / 2, count * 3 / 4, count - 1]:
+		var point: Vector3 = player.visual.to_local(player._skin_world_point(source, index))
+		vertices.append(point.x)
+		vertices.append(point.y)
+		vertices.append(point.z)
+	return {"rotations": rotations, "vertices": vertices}
+
+func _sample_delta(a: Dictionary, b: Dictionary, channel: String) -> float:
+	var first: PackedFloat32Array = a[channel]
+	var second: PackedFloat32Array = b[channel]
+	var maximum := 0.0
+	for index in first.size():
+		maximum = maxf(maximum, absf(first[index] - second[index]))
+	return maximum
+
+func _sample_motion(frames: Array[Dictionary], channel: String) -> float:
+	var maximum := 0.0
+	for index in range(1, frames.size()):
+		maximum = maxf(maximum, _sample_delta(frames[0], frames[index], channel))
+	return maximum
+
 func _run_smoke_test() -> void:
 	# Exercises actual game state without requiring a window or input device.
 	await get_tree().physics_frame
@@ -928,6 +964,19 @@ func _run_smoke_test() -> void:
 	for clip in ["Idle", "Run", "Jump", "SlideLeft", "SlideRight"]:
 		assert(player.animation_player.has_animation(clip))
 	assert(player.animation_name == "Idle" and not player.procedural_root.visible)
+	var idle_skeletal_sample := _sample_skeletal_pose()
+	player.invulnerable = true
+	next_row_at = 100000.0
+	var run_skeletal_samples: Array[Dictionary] = []
+	for i in 45:
+		await get_tree().physics_frame
+		if player.animation_name == "Run" and player.animation_player.current_animation_position > 0.12:
+			run_skeletal_samples.append(_sample_skeletal_pose())
+	assert(run_skeletal_samples.size() >= 4)
+	assert(_sample_motion(run_skeletal_samples, "rotations") > 0.05,
+		"Run must rotate the imported skeleton instead of replaying rest-pose tracks")
+	assert(_sample_motion(run_skeletal_samples, "vertices") > 0.005,
+		"Run must deform actual skinned vertices independently of root motion")
 	assert(player.skeleton.find_bone("l hand_030") >= 0 and player.skeleton.find_bone("r hand_011") >= 0)
 	assert(player.skeleton.find_bone("l foot_049") >= 0 and player.skeleton.find_bone("r foot_053") >= 0)
 	assert(world.glyph_streams.size() == 192)
@@ -951,6 +1000,11 @@ func _run_smoke_test() -> void:
 	assert(player.left_knee.rotation.x < -0.45 and player.right_knee.rotation.x > -0.3)
 	assert(player.left_elbow.rotation.x > 0.3 and player.right_elbow.rotation.x > 0.3)
 	assert(player.animation_name == "Jump", "The imported skeletal jump clip is active")
+	var jump_skeletal_sample := _sample_skeletal_pose()
+	assert(_sample_delta(jump_skeletal_sample, idle_skeletal_sample, "rotations") > 0.05,
+		"Jump must change actual imported joint rotations while airborne")
+	assert(_sample_delta(jump_skeletal_sample, idle_skeletal_sample, "vertices") > 0.005,
+		"Jump must deform the imported skin instead of translating a rest-pose mesh")
 	assert(player.visual.rotation.x < 0.0) # Natural forward lean, distinct from the reclined slide.
 	for i in 600:
 		await get_tree().physics_frame

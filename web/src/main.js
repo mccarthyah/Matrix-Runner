@@ -745,6 +745,26 @@ function resize() {
 function installTestHooks() {
   if (!testMode) return;
   window.__MATRIX_RUNNER__ = {
+    // Test-only measurements of the actual runtime skeleton and deformed mesh.
+    // Clip names and action clocks alone cannot detect rest-pose animation data.
+    sampleSkeletalPose: () => {
+      if (!player.imported) return null;
+      player.model.updateMatrixWorld(true);
+      const joints = ['l leg_047', 'r leg_051', 'l knee_048', 'r knee_052', 'l arm_028', 'r arm_09'].map((name) => {
+        const bone = player.importedBone(name);
+        return { name, q: bone.quaternion.toArray(), p: bone.position.toArray() };
+      });
+      const mesh = player.torso?.isSkinnedMesh ? player.torso : player.modelMeshes.find((node) => node.isSkinnedMesh);
+      mesh.skeleton.update();
+      const vertices = [];
+      const point = new THREE.Vector3();
+      const count = mesh.geometry.attributes.position.count;
+      for (const index of [0, Math.floor(count * 0.25), Math.floor(count * 0.5), Math.floor(count * 0.75), count - 1]) {
+        mesh.getVertexPosition(index, point);
+        vertices.push(...point.toArray());
+      }
+      return { joints, vertices };
+    },
     getSnapshot: () => {
       const headScreen = (player.importedHeadBone || player.head).getWorldPosition(new THREE.Vector3()).project(camera);
       const centerScreen = player.group.getWorldPosition(new THREE.Vector3())
