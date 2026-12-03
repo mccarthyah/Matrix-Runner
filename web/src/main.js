@@ -9,7 +9,7 @@ import {
   resolveObstacleHit, resolveTurn, scoreFor, speedForDistance, collidesWith, laneForX,
   supportHeightAt, terrainDepth, turnEase, turnPatternForRow,
 } from './gameLogic.js';
-import { DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer } from './scene.js';
+import { DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer, loadRunnerModel } from './scene.js';
 import { SynthAudio } from './audio.js';
 import { loadProgress, saveProgress } from './storage.js';
 
@@ -19,6 +19,9 @@ const canvas = $('game-canvas');
 const audio = new SynthAudio();
 const progress = loadProgress();
 const testMode = new URLSearchParams(location.search).has('test');
+// Ship the CC BY notice with the production bundle and keep the visible menu
+// credit functional on both GitHub Pages and local previews.
+$('character-credit').href = new URL('../../assets/models/LICENSE-cyberpunk.txt?no-inline', import.meta.url).href;
 
 const State = Object.freeze({ MENU: 'menu', RUNNING: 'running', DYING: 'dying', PAUSED: 'paused', GAME_OVER: 'gameover' });
 let state = State.MENU;
@@ -580,7 +583,9 @@ function slide() {
 
 function animate(now) {
   requestAnimationFrame(animate);
-  const delta = Math.min((now - lastTime) / 1000, 0.05);
+  // A RAF timestamp may precede initialization's performance.now() by a few
+  // milliseconds. Never let that first negative step advance timers backwards.
+  const delta = Math.max(0, Math.min((now - lastTime) / 1000, 0.05));
   lastTime = now;
   if (state === State.MENU) {
     menuTime += delta;
@@ -741,7 +746,7 @@ function installTestHooks() {
   if (!testMode) return;
   window.__MATRIX_RUNNER__ = {
     getSnapshot: () => {
-      const headScreen = player.head.getWorldPosition(new THREE.Vector3()).project(camera);
+      const headScreen = (player.importedHeadBone || player.head).getWorldPosition(new THREE.Vector3()).project(camera);
       const centerScreen = player.group.getWorldPosition(new THREE.Vector3())
         .add(new THREE.Vector3(0, player.height * 0.5, 0)).project(camera);
       return {
@@ -771,7 +776,7 @@ function installTestHooks() {
         },
         renderer: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
         visual: {
-          rainStreams: world.streams.length, runnerHead: player.head.geometry.type,
+          rainStreams: world.streams.length, runnerHead: player.head.isSkinnedMesh ? 'SkinnedMesh' : player.head.geometry.type,
           runnerHeight: player.height, headRadius: player.headRadius, runnerVisible: player.visual.visible,
           shatter: {
             active: player.shatterActive,
@@ -782,15 +787,24 @@ function installTestHooks() {
             sampleZ: player.shatterPieces[0]?.mesh.position.z ?? 0,
           },
           character: {
+            imported: player.imported,
+            asset: player.imported ? 'cyberpunk_runner.glb' : 'procedural-fallback',
             torso: player.torso.geometry.type,
             gearPanels: player.gearPanels.length,
             visorVisible: player.visor.visible,
             hoodVisible: player.hood.visible,
             faceVisible: player.head.visible,
             fabricRoughness: player.fabricMat.roughness,
-            powerSpineVisible: player.backpack.visible,
-            runningShoes: Number(Boolean(player.leftLeg.userData.boot)) + Number(Boolean(player.rightLeg.userData.boot)),
-            gloves: Number(Boolean(player.leftArm.userData.glove)) + Number(Boolean(player.rightArm.userData.glove)),
+            skinnedMeshes: player.skinnedMeshCount || 0,
+            skeletonBones: player.skeletonBoneCount || 0,
+            modelHeight: player.modelHeight || player.height,
+            modelGroundOffset: player.modelGroundOffset ?? 0,
+            modelPivotX: player.modelPivotX ?? 0,
+            modelPivotZ: player.modelPivotZ ?? 0,
+            modelTriangles: player.modelTriangles || 0,
+            animation: player.animationName,
+            animationTime: player.currentAction?.time || 0,
+            animationClips: [...player.animationClips],
           },
           recoveryGlyphs: {
             visible: recoveryGlyphs.group.visible,
@@ -909,7 +923,8 @@ async function init() {
     scene.add(courseRoot);
     world = new DigitalWorld(courseRoot);
     world.reducedMotion = progress.reducedMotion;
-    player = new Runner(courseRoot);
+    const runnerAsset = await loadRunnerModel();
+    player = new Runner(courseRoot, runnerAsset);
     recoveryGlyphs = new RecoveryGlyphs(player.group);
     particles = new ParticlePool(courseRoot);
     entityRoot = new THREE.Group();

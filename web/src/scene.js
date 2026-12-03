@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   EntityKind, RAMP_LENGTH, JUMP_VELOCITY, LANES, PLATFORM_HEIGHT, PLATFORM_LENGTH, SPAWN_Z,
   isPowerupKind, isTerrainKind, stepVertical,
@@ -24,6 +25,11 @@ const JUMP_STRIDE_ANGLE = 0.72;
 const JUMP_LEAD_KNEE_BEND = -0.12;
 const JUMP_TRAIL_KNEE_BEND = -0.68;
 const bodyY = (value) => value * BODY_SCALE;
+
+export async function loadRunnerModel() {
+  const url = new URL('../../assets/models/cyberpunk_runner.glb', import.meta.url);
+  return new GLTFLoader().loadAsync(url.href);
+}
 
 function material(color, emissive = 0x000000, intensity = 0, roughness = 0.65) {
   return new THREE.MeshStandardMaterial({
@@ -316,7 +322,7 @@ export class DigitalWorld {
 }
 
 export class Runner {
-  constructor(scene) {
+  constructor(scene, runnerAsset = null) {
     this.scene = scene;
     this.group = new THREE.Group();
     this.group.position.set(0, 0, 4);
@@ -361,7 +367,159 @@ export class Runner {
     this.shatterPieces = [];
     this.shatterActive = false;
     this.shatterTime = 0;
+    this.imported = false;
+    this.model = null;
+    this.mixer = null;
+    this.currentAction = null;
+    this.animationName = 'procedural';
+    this.animationClips = [];
     this.build();
+    if (runnerAsset) this.buildImported(runnerAsset);
+  }
+
+  importedBone(name) {
+    const runtimeName = name.replace(/\s+/g, '_');
+    let match = null;
+    this.model.traverse((node) => {
+      if (!match && node.isBone && (node.name === name || node.name === runtimeName)) match = node;
+    });
+    return match;
+  }
+
+  importedBounds(meshes = this.modelMeshes) {
+    const bounds = new THREE.Box3();
+    const point = new THREE.Vector3();
+    this.model.updateMatrixWorld(true);
+    for (const mesh of meshes) {
+      if (mesh.isSkinnedMesh) mesh.skeleton.update();
+      const positions = mesh.geometry.attributes.position;
+      for (let index = 0; index < positions.count; index += 1) {
+        if (mesh.isSkinnedMesh) mesh.getVertexPosition(index, point);
+        else point.fromBufferAttribute(positions, index);
+        mesh.localToWorld(point);
+        bounds.expandByPoint(point);
+      }
+    }
+    return bounds;
+  }
+
+  buildImported(asset) {
+    // Retain the old rig as a non-rendered pose driver and a safe fallback.
+    this.proceduralRoot = new THREE.Group();
+    this.proceduralRoot.name = 'Hidden procedural animation driver';
+    const oldChildren = [...this.visual.children];
+    this.visual.add(this.proceduralRoot);
+    for (const child of oldChildren) this.proceduralRoot.add(child);
+    this.proceduralRoot.visible = false;
+
+    this.model = asset.scene;
+    this.model.name = 'Cyberpunk operative — 4d_Bob / CC BY 4.0';
+    this.visual.add(this.model);
+    this.modelMeshes = [];
+    this.skinnedMeshCount = 0;
+    this.modelTriangles = 0;
+    this.skeletonBoneCount = 0;
+    const materials = new Set();
+    this.model.traverse((node) => {
+      if (!node.isMesh) return;
+      this.modelMeshes.push(node);
+      if (node.isSkinnedMesh) {
+        this.skinnedMeshCount += 1;
+        this.skeletonBoneCount = Math.max(this.skeletonBoneCount, node.skeleton.bones.length);
+        node.frustumCulled = false;
+      }
+      this.modelTriangles += (node.geometry.index?.count ?? node.geometry.attributes.position.count) / 3;
+      const nodeMaterials = Array.isArray(node.material) ? node.material : [node.material];
+      for (const mat of nodeMaterials) materials.add(mat);
+    });
+    for (const mat of materials) {
+      if ('roughness' in mat) mat.roughness = Math.max(0.9, mat.roughness || 0);
+      if ('metalness' in mat) mat.metalness = Math.min(0.45, mat.metalness || 0);
+      if (mat.map && 'emissive' in mat) {
+        mat.emissive.set(0xffffff);
+        mat.emissiveMap = mat.map;
+        mat.emissiveIntensity = 0.48;
+      }
+      mat.envMapIntensity = 0.7;
+    }
+
+    const initialBounds = this.importedBounds();
+    const initialSize = initialBounds.getSize(new THREE.Vector3());
+    const scale = RUNNER_HEIGHT / initialSize.y;
+    this.model.scale.multiplyScalar(scale);
+
+    // GLTF skeletons can produce pre-transform bounds on their first manual
+    // evaluation. Re-evaluate after scaling, then ground and centre in runner
+    // local space. This keeps the z=4 gameplay offset and the slide/turn pivot
+    // out of the asset transform without changing collision dimensions.
+    this.visual.updateWorldMatrix(true, false);
+    const toVisual = this.visual.matrixWorld.clone().invert();
+    const groundedBounds = this.importedBounds().applyMatrix4(toVisual);
+    const groundedCenter = groundedBounds.getCenter(new THREE.Vector3());
+    this.model.position.sub(new THREE.Vector3(groundedCenter.x, groundedBounds.min.y, groundedCenter.z));
+    this.modelScale = scale;
+    const normalizedBounds = this.importedBounds();
+    this.modelHeight = normalizedBounds.getSize(new THREE.Vector3()).y;
+    const normalizedLocal = normalizedBounds.clone().applyMatrix4(toVisual);
+    const normalizedCenter = normalizedLocal.getCenter(new THREE.Vector3());
+    this.modelGroundOffset = normalizedLocal.min.y;
+    this.modelPivotX = normalizedCenter.x;
+    this.modelPivotZ = normalizedCenter.z;
+
+    this.importedHeadBone = this.importedBone('head_05');
+    this.head = this.model.getObjectByName('CPD_Head_CPD_0');
+    this.torso = this.model.getObjectByName('CPD_Body_CPD_0');
+    this.hood = this.model.getObjectByName('CPD_Hood_CPP_0');
+    this.visor = this.model.getObjectByName('CPD_Glasses_CPP_Glasses_0');
+    this.backpack = this.model.getObjectByName('CPD_Hat_CPP_0');
+    this.mask = this.model.getObjectByName('CPD_Mask_CPD_0');
+    this.armMesh = this.model.getObjectByName('CPD_Arm_CPP_0');
+    this.gearPanels = [this.torso, this.armMesh, this.mask, this.backpack].filter(Boolean);
+    this.fabricMat = Array.isArray(this.torso.material) ? this.torso.material[0] : this.torso.material;
+    this.headRadius = HEAD_RADIUS;
+
+    this.mixer = new THREE.AnimationMixer(this.model);
+    this.actions = {};
+    for (const name of ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight']) {
+      const clip = asset.animations.find((animation) => animation.name === name);
+      if (!clip) throw new Error(`Cyberpunk runner is missing the ${name} animation`);
+      const action = this.mixer.clipAction(clip);
+      const looping = name === 'Idle' || name === 'Run';
+      action.setLoop(looping ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+      action.clampWhenFinished = true;
+      this.actions[name] = action;
+      this.animationClips.push(name);
+    }
+    this.imported = true;
+    this.playImportedAnimation('Idle', 0);
+  }
+
+  playImportedAnimation(name, fade = 0.1) {
+    if (!this.imported || (this.animationName === name && this.currentAction)) return;
+    const next = this.actions[name];
+    if (!next) return;
+    const previous = this.currentAction;
+    next.reset();
+    next.enabled = true;
+    next.setEffectiveWeight(1);
+    next.play();
+    if (previous && previous !== next && fade > 0) next.crossFadeFrom(previous, fade, false);
+    this.currentAction = next;
+    this.animationName = name;
+  }
+
+  updateImportedAnimation(delta, speed, sliding, airborne, running) {
+    if (!this.imported) return;
+    const name = sliding
+      ? (this.slideDirection > 0 ? 'SlideRight' : 'SlideLeft')
+      : airborne ? 'Jump' : running ? 'Run' : 'Idle';
+    if (name === 'Run') {
+      this.actions.Run.setEffectiveTimeScale((7.5 + speed * 0.12) * 0.8 / (Math.PI * 2));
+    } else {
+      this.actions[name].setEffectiveTimeScale(1);
+    }
+    this.playImportedAnimation(name);
+    this.mixer.update(delta);
   }
 
   gear(mesh) {
@@ -433,9 +591,12 @@ export class Runner {
     this.leftLeg = this.limb([-0.105, bodyY(0.96), 0], true);
     this.rightLeg = this.limb([0.105, bodyY(0.96), 0], true);
 
-    const warmLight = new THREE.PointLight(0xffa36b, 8, 7, 2);
+    const warmLight = new THREE.PointLight(0xe8f4ff, 20, 8, 2);
     warmLight.position.set(0, 2.6, 1.6);
     this.group.add(warmLight);
+    const characterRim = new THREE.PointLight(0x7dffb2, 12, 7, 2);
+    characterRim.position.set(-1.6, 1.8, -1.4);
+    this.group.add(characterRim);
     const shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.58, depthWrite: false });
     this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.64, 32), shadowMat);
     this.shadow.rotation.x = -Math.PI / 2;
@@ -530,8 +691,10 @@ export class Runner {
     this.clearShatter();
     this.shatterFloor = floorY;
     this.group.updateMatrixWorld(true);
+    if (this.imported) this.model.traverse((node) => { if (node.isSkinnedMesh) node.skeleton.update(); });
     const sources = [];
-    this.visual.traverse((node) => { if (node.isMesh) sources.push(node); });
+    const sourceRoot = this.imported ? this.model : this.visual;
+    sourceRoot.traverse((node) => { if (node.isMesh) sources.push(node); });
     // Weight the hood, face, and torso so every body region contributes fragments.
     const weightedSources = [...sources];
     for (let i = 0; i < 6; i += 1) weightedSources.push(this.hood);
@@ -542,15 +705,14 @@ export class Runner {
     const motionScale = reducedMotion ? 0.35 : 1;
     for (let i = 0; i < 96; i += 1) {
       const source = weightedSources[i % weightedSources.length];
-      if (!source.geometry.boundingBox) source.geometry.computeBoundingBox();
-      const bounds = source.geometry.boundingBox;
-      const local = new THREE.Vector3(
-        THREE.MathUtils.lerp(bounds.min.x, bounds.max.x, Math.random()),
-        THREE.MathUtils.lerp(bounds.min.y, bounds.max.y, Math.random()),
-        THREE.MathUtils.lerp(bounds.min.z, bounds.max.z, Math.random()),
-      );
+      const positions = source.geometry.attributes.position;
+      const vertexIndex = Math.floor(Math.random() * positions.count);
+      const local = new THREE.Vector3();
+      if (source.isSkinnedMesh) source.getVertexPosition(vertexIndex, local);
+      else local.fromBufferAttribute(positions, vertexIndex);
       const position = source.localToWorld(local);
-      const mesh = new THREE.Mesh(SHATTER_GEOMETRY, source.material);
+      const sourceMaterial = Array.isArray(source.material) ? source.material[0] : source.material;
+      const mesh = new THREE.Mesh(SHATTER_GEOMETRY, sourceMaterial);
       const size = 0.04 + Math.random() * 0.06;
       mesh.position.copy(position);
       mesh.scale.set(size * (0.65 + Math.random()), size * (0.8 + Math.random()), size * (0.65 + Math.random()));
@@ -619,6 +781,13 @@ export class Runner {
     this.magnetActive = false;
     this.boostActive = false;
     this.powerupRing.visible = false;
+    if (this.imported) {
+      this.mixer.stopAllAction();
+      this.currentAction = null;
+      this.animationName = '';
+      this.playImportedAnimation('Idle', 0);
+      this.mixer.update(0);
+    }
   }
 
   updatePowerups(delta, magnetActive, boostActive, reducedMotion) {
@@ -709,6 +878,7 @@ export class Runner {
     this.rightLeg.userData.lowerPivot.rotation.x = THREE.MathUtils.lerp(this.rightLeg.userData.lowerPivot.rotation.x, rightShinTarget, poseBlend);
     this.leftArm.userData.lowerPivot.rotation.x = THREE.MathUtils.lerp(this.leftArm.userData.lowerPivot.rotation.x, leftElbowTarget, poseBlend);
     this.rightArm.userData.lowerPivot.rotation.x = THREE.MathUtils.lerp(this.rightArm.userData.lowerPivot.rotation.x, rightElbowTarget, poseBlend);
+    this.updateImportedAnimation(delta, speed, sliding, airborne, running);
 
     // Tuck the head forward relative to the reclined torso, not head-first.
     this.headPivot.rotation.x = THREE.MathUtils.lerp(this.headPivot.rotation.x, sliding ? -1.4 : 0, poseBlend);

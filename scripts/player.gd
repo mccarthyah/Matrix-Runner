@@ -1,5 +1,5 @@
 extends Node3D
-## Matching native/web Matrix operative with independent head, elbow and knee pivots.
+## Shared cyberpunk skeletal operative with a retained procedural pose driver.
 
 signal landed
 signal jumped
@@ -69,9 +69,24 @@ var mat_suit: StandardMaterial3D
 var mat_accent: StandardMaterial3D
 var mat_visor: StandardMaterial3D
 
+var imported := false
+var model: Node3D
+var procedural_root: Node3D
+var skeleton: Skeleton3D
+var animation_player: AnimationPlayer
+var animation_name := "procedural"
+var model_meshes: Array[MeshInstance3D] = []
+var mesh_arrays: Dictionary = {}
+var skinned_mesh_count := 0
+var skeleton_bone_count := 0
+var model_height := 0.0
+var model_triangles := 0
+var model_scale := 1.0
+
 func _ready() -> void:
 	_build_materials()
 	_build_runner()
+	_build_imported_runner()
 	shatter_root = Node3D.new()
 	shatter_root.name = "ShatteredMatrixOperative"
 	add_child(shatter_root)
@@ -222,11 +237,17 @@ func _build_runner() -> void:
 	right_knee = right_leg_parts.lower
 
 	var warm_light := OmniLight3D.new()
-	warm_light.light_color = Color("ffa36b")
-	warm_light.light_energy = 1.4
-	warm_light.omni_range = 7.0
+	warm_light.light_color = Color("e8f4ff")
+	warm_light.light_energy = 2.2
+	warm_light.omni_range = 8.0
 	warm_light.position = Vector3(0, 2.6, 1.6)
 	add_child(warm_light)
+	var character_rim := OmniLight3D.new()
+	character_rim.light_color = Color("7dffb2")
+	character_rim.light_energy = 1.1
+	character_rim.omni_range = 7.0
+	character_rim.position = Vector3(-1.6, 1.8, -1.4)
+	add_child(character_rim)
 
 	var disc := CylinderMesh.new()
 	disc.top_radius = 0.64
@@ -279,6 +300,145 @@ func _build_runner() -> void:
 	add_child(powerup_ring)
 	_build_trail()
 	_build_recovery_glyphs()
+
+func _build_imported_runner() -> void:
+	const asset_path := "res://assets/models/cyberpunk_runner.glb"
+	if not ResourceLoader.exists(asset_path):
+		return
+	var packed := load(asset_path) as PackedScene
+	if packed == null:
+		return
+	# Keep the procedural rig as a hidden pose driver and fallback, exactly as
+	# in the WebGL edition. Only the imported character is rendered.
+	procedural_root = Node3D.new()
+	procedural_root.name = "HiddenProceduralAnimationDriver"
+	var old_children := visual.get_children()
+	visual.add_child(procedural_root)
+	for child in old_children:
+		child.reparent(procedural_root, false)
+	procedural_root.hide()
+
+	model = packed.instantiate()
+	model.name = "CyberpunkOperative_CC_BY_4d_Bob"
+	visual.add_child(model)
+	model_meshes.clear()
+	for node in model.find_children("*", "MeshInstance3D", true, false):
+		if node is MeshInstance3D:
+			model_meshes.append(node)
+			mesh_arrays[node.get_instance_id()] = node.mesh.surface_get_arrays(0)
+			var arrays: Array = mesh_arrays[node.get_instance_id()]
+			var indices = arrays[Mesh.ARRAY_INDEX]
+			model_triangles += (indices.size() if indices != null else arrays[Mesh.ARRAY_VERTEX].size()) / 3
+			if node.skin != null:
+				skinned_mesh_count += 1
+			for surface in node.mesh.get_surface_count():
+				var material := node.get_active_material(surface) as StandardMaterial3D
+				if material != null:
+					material.roughness = maxf(0.9, material.roughness)
+					material.metallic = minf(0.45, material.metallic)
+					if material.albedo_texture != null:
+						material.emission_enabled = true
+						material.emission = Color.WHITE
+						material.emission_texture = material.albedo_texture
+						material.emission_energy_multiplier = 0.32
+	var skeletons := model.find_children("*", "Skeleton3D", true, false)
+	if not skeletons.is_empty():
+		skeleton = skeletons[0]
+		skeleton_bone_count = skeleton.get_bone_count()
+	# Sampled skin points are global; normalize in visual-local space so the
+	# runner's world z=4 offset is not baked into the model transform twice.
+	var initial_bounds := _imported_bounds(true)
+	var initial_size := initial_bounds.size
+	var initial_center := initial_bounds.get_center()
+	model_scale = RUNNER_HEIGHT / initial_size.y
+	model.scale = Vector3.ONE * model_scale
+	model.position = Vector3(-initial_center.x, -initial_bounds.position.y, -initial_center.z) * model_scale
+	model_height = _imported_bounds().size.y
+
+	head = model.find_child("CPD_Head_CPD_0", true, false) as MeshInstance3D
+	torso = model.find_child("CPD_Body_CPD_0", true, false) as MeshInstance3D
+	hood = model.find_child("CPD_Hood_CPP_0", true, false) as MeshInstance3D
+	visor = model.find_child("CPD_Glasses_CPP_Glasses_0", true, false) as MeshInstance3D
+	backpack = model.find_child("CPD_Hat_CPP_0", true, false) as MeshInstance3D
+	var arm_mesh := model.find_child("CPD_Arm_CPP_0", true, false) as MeshInstance3D
+	var mask := model.find_child("CPD_Mask_CPD_0", true, false) as MeshInstance3D
+	gear_panels.clear()
+	for part in [torso, arm_mesh, mask, backpack]:
+		if part != null:
+			gear_panels.append(part)
+	if torso != null:
+		mat_fabric = torso.get_active_material(0) as StandardMaterial3D
+	var players := model.find_children("*", "AnimationPlayer", true, false)
+	if players.is_empty():
+		return
+	animation_player = players[0]
+	animation_player.playback_process_mode = AnimationPlayer.ANIMATION_PROCESS_MANUAL
+	for clip in ["Idle", "Run"]:
+		animation_player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+	imported = true
+	_play_imported_animation("Idle", 0.0)
+
+func _skin_world_point(source: MeshInstance3D, vertex_index: int) -> Vector3:
+	var arrays: Array = mesh_arrays.get(source.get_instance_id(), source.mesh.surface_get_arrays(0))
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var point := vertices[vertex_index]
+	if source.skin == null:
+		return source.to_global(point)
+	var skin_skeleton := source.get_node_or_null(source.skeleton) as Skeleton3D
+	if skin_skeleton == null:
+		return source.to_global(point)
+	var bone_indices = arrays[Mesh.ARRAY_BONES]
+	var bone_weights = arrays[Mesh.ARRAY_WEIGHTS]
+	if bone_indices == null or bone_weights == null:
+		return source.to_global(point)
+	var skinned := Vector3.ZERO
+	for influence in 4:
+		var weight := float(bone_weights[vertex_index * 4 + influence])
+		if weight <= 0.0:
+			continue
+		var bind_index := int(bone_indices[vertex_index * 4 + influence])
+		var bone_index := source.skin.get_bind_bone(bind_index)
+		if bone_index < 0:
+			bone_index = skin_skeleton.find_bone(source.skin.get_bind_name(bind_index))
+		if bone_index < 0:
+			continue
+		var skin_transform := skin_skeleton.get_bone_global_pose(bone_index) * source.skin.get_bind_pose(bind_index)
+		skinned += (skin_transform * point) * weight
+	return source.to_global(skinned)
+
+func _imported_bounds(local_to_visual: bool = false) -> AABB:
+	var minimum := Vector3(INF, INF, INF)
+	var maximum := Vector3(-INF, -INF, -INF)
+	for source in model_meshes:
+		var arrays: Array = mesh_arrays[source.get_instance_id()]
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		for index in vertices.size():
+			var world_point := _skin_world_point(source, index)
+			var point := visual.to_local(world_point) if local_to_visual else world_point
+			minimum = minimum.min(point)
+			maximum = maximum.max(point)
+	return AABB(minimum, maximum - minimum)
+
+func _play_imported_animation(clip: String, fade: float = 0.1) -> void:
+	if not imported or animation_name == clip:
+		return
+	animation_player.play(clip, fade)
+	animation_name = clip
+
+func _update_imported_animation(delta: float, speed: float, sliding: bool, airborne: bool, running: bool) -> void:
+	if not imported:
+		return
+	var clip := "SlideRight" if sliding and slide_direction > 0 else "SlideLeft" if sliding else "Jump" if airborne else "Run" if running else "Idle"
+	_play_imported_animation(clip)
+	animation_player.speed_scale = (7.5 + speed * 0.12) * 0.8 / TAU if clip == "Run" else 1.0
+	animation_player.advance(delta)
+
+func head_world_position() -> Vector3:
+	if imported and skeleton != null:
+		var bone_index := skeleton.find_bone("head_05")
+		if bone_index >= 0:
+			return skeleton.to_global(skeleton.get_bone_global_pose(bone_index).origin)
+	return head.global_position
 
 static func jump_height_at(time: float) -> float:
 	return JUMP_VELOCITY * time - 0.5 * GRAVITY * time * time
@@ -502,7 +662,8 @@ func shatter(reduced_motion: bool = false, floor_y: float = 0.0) -> void:
 	clear_shatter()
 	shatter_floor = floor_y
 	var sources: Array[MeshInstance3D] = []
-	for node in visual.find_children("*", "MeshInstance3D", true, false):
+	var source_root: Node3D = model if imported else visual
+	for node in source_root.find_children("*", "MeshInstance3D", true, false):
 		if node is MeshInstance3D:
 			sources.append(node)
 	# Weight the hood, face, and torso so every body region contributes fragments.
@@ -519,16 +680,22 @@ func shatter(reduced_motion: bool = false, floor_y: float = 0.0) -> void:
 	var motion_scale := 0.35 if reduced_motion else 1.0
 	for i in 96:
 		var source: MeshInstance3D = weighted_sources[i % weighted_sources.size()]
-		var bounds := source.get_aabb()
-		var local_point := Vector3(
-			randf_range(bounds.position.x, bounds.end.x),
-			randf_range(bounds.position.y, bounds.end.y),
-			randf_range(bounds.position.z, bounds.end.z)
-		)
-		var world_point := source.to_global(local_point)
+		var world_point: Vector3
+		if imported:
+			var arrays: Array = mesh_arrays[source.get_instance_id()]
+			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			world_point = _skin_world_point(source, randi_range(0, vertices.size() - 1))
+		else:
+			var bounds := source.get_aabb()
+			var local_point := Vector3(
+				randf_range(bounds.position.x, bounds.end.x),
+				randf_range(bounds.position.y, bounds.end.y),
+				randf_range(bounds.position.z, bounds.end.z)
+			)
+			world_point = source.to_global(local_point)
 		var piece := MeshInstance3D.new()
 		piece.mesh = shatter_mesh
-		piece.material_override = source.material_override if source.material_override != null else mat_fabric
+		piece.material_override = source.get_active_material(0) if imported else source.material_override if source.material_override != null else mat_fabric
 		var size := randf_range(0.04, 0.1)
 		piece.scale = Vector3(size * randf_range(0.65, 1.65), size * randf_range(0.8, 1.8), size * randf_range(0.65, 1.65))
 		piece.rotation = Vector3(randf_range(-PI, PI), randf_range(-PI, PI), randf_range(-PI, PI))
@@ -590,6 +757,11 @@ func reset() -> void:
 	trail.emitting = false
 	update_recovery_glyphs(0.0, false, true)
 	update_powerup_effects(0.0, false, false, true)
+	if imported:
+		animation_player.stop()
+		animation_name = ""
+		_play_imported_animation("Idle", 0.0)
+		animation_player.advance(0.0)
 
 func start() -> void:
 	enabled = true
@@ -669,6 +841,7 @@ func tick(delta: float, speed: float, support_height: float = 0.0) -> void:
 	right_knee.rotation.x = lerpf(right_knee.rotation.x, right_shin_target, pose_blend)
 	left_elbow.rotation.x = lerpf(left_elbow.rotation.x, left_elbow_target, pose_blend)
 	right_elbow.rotation.x = lerpf(right_elbow.rotation.x, right_elbow_target, pose_blend)
+	_update_imported_animation(delta, speed, sliding, airborne, running)
 
 	# The head tucks forward relative to the reclined torso, not head-first.
 	head_pivot.rotation.x = lerpf(head_pivot.rotation.x, -1.4 if sliding else 0.0, pose_blend)

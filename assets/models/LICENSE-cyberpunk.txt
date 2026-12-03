@@ -1,0 +1,16 @@
+Cyberpunk character
+Creator: 4d_Bob (https://sketchfab.com/3d_Bob)
+Source: https://sketchfab.com/3d-models/cyberpunk-character-019f4b3fd3c74ed0bc6c8dbe9cd50d51
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+License text: https://creativecommons.org/licenses/by/4.0/
+
+The original model is copyright its creator. MATRIX // RUNNER uses a derived
+asset, cyberpunk_runner.glb, with semantic mesh-node labels and five added
+procedural skeletal animation clips: Idle, Run, Jump, SlideLeft, SlideRight.
+The original A-pose clip and embedded Sketchfab attribution metadata remain.
+The model is bundled locally in both the Godot and WebGL editions.
+
+The derivative animation data and integration are provided under the project's
+existing license. This notice does not replace or remove the original CC BY
+attribution requirement. If redistributing the model, retain this notice and
+provide the creator, source, license, and modification description above.
