@@ -12,13 +12,13 @@ signal lane_requested(direction: int)
 signal jump_requested
 signal slide_requested
 
-const GREEN := Color("54ff9f")
+const BLUE := Color("59baff")
 const AMBER := Color("ffd166")
 const CYAN := Color("69ddff")
-const PALE := Color("d7ffe6")
-const MUTED := Color("6c9b80")
-const DIM := Color("183e2b")
-const BLACK := Color("020a07")
+const PALE := Color("d5eaff")
+const MUTED := Color("6f95bd")
+const DIM := Color("173b68")
+const BLACK := Color("020713")
 
 var font: Font
 var bold: Font
@@ -70,7 +70,7 @@ func _ready() -> void:
 	_build_pause()
 	_build_game_over()
 	_build_touch_controls()
-	toast = _label(root, "", 18, GREEN, true)
+	toast = _label(root, "", 18, BLUE, true)
 	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_place(toast, Control.PRESET_CENTER_TOP, Vector2(-300, 152), Vector2(600, 40))
 	show_menu(0)
@@ -105,17 +105,17 @@ func _button(parent: Control, text: String, primary: bool = false) -> Button:
 	button.custom_minimum_size = Vector2(230, 50)
 	button.add_theme_font_override("font", bold)
 	button.add_theme_font_size_override("font_size", 16)
-	button.add_theme_color_override("font_color", BLACK if primary else GREEN)
+	button.add_theme_color_override("font_color", BLACK if primary else BLUE)
 	button.add_theme_color_override("font_hover_color", BLACK if primary else PALE)
 	button.add_theme_color_override("font_pressed_color", BLACK)
 	for state in ["normal", "hover", "pressed", "focus"]:
 		var style := StyleBoxFlat.new()
-		style.bg_color = GREEN if primary else Color("071a11")
+		style.bg_color = BLUE if primary else Color("071329")
 		if state == "hover":
-			style.bg_color = Color("8affbc") if primary else Color("123924")
+			style.bg_color = Color("a1d5ff") if primary else Color("12305c")
 		if state == "pressed":
 			style.bg_color = PALE
-		style.border_color = GREEN if state == "focus" else (GREEN if primary else DIM)
+		style.border_color = BLUE if state == "focus" else (BLUE if primary else DIM)
 		style.set_border_width_all(2 if state == "focus" else 1)
 		style.corner_radius_top_left = 3
 		style.corner_radius_top_right = 3
@@ -155,7 +155,7 @@ func _place(control: Control, preset: int, offset: Vector2, dimensions: Vector2)
 
 func _build_flash() -> void:
 	flash = ColorRect.new()
-	flash.color = Color(0.2, 1.0, 0.55, 0.0)
+	flash.color = Color(0.22, 0.58, 1.0, 0.0)
 	flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(flash)
 	flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -163,7 +163,7 @@ func _build_flash() -> void:
 	var scanlines := ColorRect.new()
 	scanlines.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var shader := Shader.new()
-	shader.code = "shader_type canvas_item; void fragment(){ float scan = sin(UV.y * 900.0) * 0.018; vec2 p = UV * 2.0 - 1.0; float vignette = smoothstep(0.45, 1.42, length(p * vec2(0.83, 1.0))); COLOR = vec4(0.0, 0.07 + scan, 0.025, 0.055 + vignette * 0.29); }"
+	shader.code = "shader_type canvas_item; void fragment(){ float scan = sin(UV.y * 900.0) * 0.018; vec2 p = UV * 2.0 - 1.0; float vignette = smoothstep(0.45, 1.42, length(p * vec2(0.83, 1.0))); COLOR = vec4(0.0, 0.03 + scan * 0.4, 0.09 + scan, 0.055 + vignette * 0.29); }"
 	var material := ShaderMaterial.new()
 	material.shader = shader
 	scanlines.material = material
@@ -172,26 +172,26 @@ func _build_flash() -> void:
 
 func _build_menu() -> void:
 	menu = _fullscreen()
-	var left_shade := _panel(menu, Color(0.005, 0.025, 0.016, 0.94))
+	var left_shade := _panel(menu, Color(0.005, 0.012, 0.04, 0.94))
 	left_shade.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
 	left_shade.offset_right = 510
-	var divider := _line(menu, Vector2.ZERO, Vector2.ONE, Color("1e7d47"))
+	var divider := _line(menu, Vector2.ZERO, Vector2.ONE, Color("1e5f9e"))
 	divider.set_anchors_preset(Control.PRESET_LEFT_WIDE)
 	divider.offset_left = 509
 	divider.offset_right = 510
 	divider.offset_top = 0
 	divider.offset_bottom = 0
-	var brand := _label(menu, "M//R", 19, GREEN, true)
+	var brand := _label(menu, "M//R", 19, BLUE, true)
 	brand.position = Vector2(52, 38)
 	var version := _label(menu, "BUILD 4.7.2  /  NODE 01", 11, MUTED)
 	version.position = Vector2(327, 43)
-	var eyebrow := _label(menu, "AN ENDLESS SIGNAL", 13, GREEN)
+	var eyebrow := _label(menu, "AN ENDLESS SIGNAL", 13, BLUE)
 	eyebrow.position = Vector2(54, 143)
 	var title := _label(menu, "MATRIX", 64, PALE, true)
 	title.position = Vector2(47, 170)
-	var title_two := _label(menu, "RUNNER", 64, GREEN, true)
+	var title_two := _label(menu, "RUNNER", 64, BLUE, true)
 	title_two.position = Vector2(47, 237)
-	var rule := _line(menu, Vector2(54, 324), Vector2(50, 3), GREEN)
+	var rule := _line(menu, Vector2(54, 324), Vector2(50, 3), BLUE)
 	var subtitle := _label(menu, "The system is everywhere.\nYour only way out is forward.", 17, MUTED)
 	subtitle.position = Vector2(54, 350)
 	subtitle.add_theme_font_override("font", regular)
@@ -218,12 +218,12 @@ func _build_menu() -> void:
 	motion_button.add_theme_font_size_override("font_size", 11)
 	motion_button.pressed.connect(func(): motion_toggled.emit())
 	# Right-side world annotations.
-	var node_tag := _label(menu, "●  LIVE SIMULATION", 12, GREEN)
+	var node_tag := _label(menu, "●  LIVE SIMULATION", 12, BLUE)
 	_place(node_tag, Control.PRESET_TOP_RIGHT, Vector2(-245, 42), Vector2(200, 24))
 	var sector := _label(menu, "SECTOR 07\nDATA STREAM / UNSTABLE", 12, MUTED)
 	_place(sector, Control.PRESET_BOTTOM_RIGHT, Vector2(-278, -95), Vector2(235, 50))
 	sector.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	var hint := _label(menu, "NO END. NO EXIT. JUST RUN.", 12, GREEN)
+	var hint := _label(menu, "NO END. NO EXIT. JUST RUN.", 12, BLUE)
 	_place(hint, Control.PRESET_BOTTOM_RIGHT, Vector2(-366, -46), Vector2(323, 24))
 
 func _build_game_hud() -> void:
@@ -233,9 +233,9 @@ func _build_game_hud() -> void:
 	score_title.position = Vector2(42, 30)
 	score_label = _label(game_hud, "000000", 34, PALE, true)
 	score_label.position = Vector2(39, 48)
-	var shard_icon := _label(game_hud, "◇", 28, GREEN, true)
+	var shard_icon := _label(game_hud, "◇", 28, BLUE, true)
 	shard_icon.position = Vector2(42, 108)
-	shard_label = _label(game_hud, "00", 20, GREEN, true)
+	shard_label = _label(game_hud, "00", 20, BLUE, true)
 	shard_label.position = Vector2(78, 111)
 	magnet_label = _label(game_hud, "∪  MAGNET  //  8s", 11, CYAN, true)
 	magnet_label.position = Vector2(42, 154)
@@ -255,7 +255,7 @@ func _build_game_hud() -> void:
 	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	game_hud.add_child(right)
 	_place(right, Control.PRESET_TOP_RIGHT, Vector2(-300, 28), Vector2(258, 90))
-	status_label = _label(right, "●  SIGNAL STABLE", 11, GREEN)
+	status_label = _label(right, "●  SIGNAL STABLE", 11, BLUE)
 	status_label.position = Vector2(0, 0)
 	status_label.size = Vector2(210, 20)
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -272,7 +272,7 @@ func _build_game_hud() -> void:
 	var bg := StyleBoxFlat.new()
 	bg.bg_color = DIM
 	var fill := StyleBoxFlat.new()
-	fill.bg_color = GREEN
+	fill.bg_color = BLUE
 	speed_bar.add_theme_stylebox_override("background", bg)
 	speed_bar.add_theme_stylebox_override("fill", fill)
 	right.add_child(speed_bar)
@@ -283,17 +283,17 @@ func _build_game_hud() -> void:
 	var footer := _label(game_hud, "STAY IN THE STREAM  //  COLLECT DATA  //  AVOID FIREWALLS", 11, MUTED)
 	_place(footer, Control.PRESET_CENTER_BOTTOM, Vector2(-330, -38), Vector2(660, 24))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	countdown_label = _label(game_hud, "", 26, GREEN, true)
+	countdown_label = _label(game_hud, "", 26, BLUE, true)
 	_place(countdown_label, Control.PRESET_CENTER, Vector2(-300, -130), Vector2(600, 80))
 	countdown_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 func _build_pause() -> void:
 	pause_screen = _fullscreen()
-	var shade := _panel(pause_screen, Color(0.0, 0.015, 0.008, 0.88))
+	var shade := _panel(pause_screen, Color(0.0, 0.008, 0.03, 0.88))
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var box := _panel(pause_screen, Color("04120c"), DIM)
+	var box := _panel(pause_screen, Color("040b1c"), DIM)
 	_place(box, Control.PRESET_CENTER, Vector2(-245, -210), Vector2(490, 420))
-	var eyebrow := _label(box, "// SIMULATION SUSPENDED", 12, GREEN)
+	var eyebrow := _label(box, "// SIMULATION SUSPENDED", 12, BLUE)
 	eyebrow.position = Vector2(42, 34)
 	var title := _label(box, "PAUSED", 42, PALE, true)
 	title.position = Vector2(38, 70)
@@ -319,19 +319,19 @@ func _build_pause() -> void:
 
 func _build_game_over() -> void:
 	game_over = _fullscreen()
-	var shade := _panel(game_over, Color(0.0, 0.012, 0.007, 0.9))
+	var shade := _panel(game_over, Color(0.0, 0.006, 0.025, 0.9))
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var box := _panel(game_over, Color("04120c"), DIM)
+	var box := _panel(game_over, Color("040b1c"), DIM)
 	_place(box, Control.PRESET_CENTER, Vector2(-290, -258), Vector2(580, 516))
-	var eyebrow := _label(box, "// CONNECTION TERMINATED", 12, GREEN)
+	var eyebrow := _label(box, "// CONNECTION TERMINATED", 12, BLUE)
 	eyebrow.position = Vector2(46, 32)
 	var title := _label(box, "SIGNAL LOST", 42, PALE, true)
 	title.position = Vector2(41, 68)
-	new_best_label = _label(box, "NEW PERSONAL BEST", 12, GREEN, true)
+	new_best_label = _label(box, "NEW PERSONAL BEST", 12, BLUE, true)
 	new_best_label.position = Vector2(369, 44)
 	var score_title := _label(box, "FINAL SCORE", 11, MUTED)
 	score_title.position = Vector2(46, 139)
-	final_score_label = _label(box, "000000", 48, GREEN, true)
+	final_score_label = _label(box, "000000", 48, BLUE, true)
 	final_score_label.position = Vector2(41, 157)
 	_line(box, Vector2(46, 230), Vector2(488, 1))
 	var d_title := _label(box, "DISTANCE", 11, MUTED)
@@ -429,7 +429,7 @@ func update_stats(score: int, distance: int, shards: int, speed: float, stumble_
 	instability_remaining = maxf(0.0, stumble_remaining)
 	var unstable := stumble_remaining > 0.0
 	status_label.text = "●  CONNECTION UNSTABLE // %ds" % ceili(stumble_remaining) if unstable else "●  SIGNAL STABLE"
-	status_label.add_theme_color_override("font_color", AMBER if unstable else GREEN)
+	status_label.add_theme_color_override("font_color", AMBER if unstable else BLUE)
 
 func show_toast(text: String, duration: float = 1.0) -> void:
 	toast.text = text
@@ -473,7 +473,7 @@ func _process(delta: float) -> void:
 		instability_pulse_time = 0.0
 
 func impact() -> void:
-	flash.color = Color(0.45, 1.0, 0.35, 0.3 if not reduced_motion else 0.12)
+	flash.color = Color(0.48, 0.32, 1.0, 0.3 if not reduced_motion else 0.12)
 
 func pickup() -> void:
-	flash.color = Color(0.1, 1.0, 0.55, 0.075)
+	flash.color = Color(0.18, 0.52, 1.0, 0.075)

@@ -34,12 +34,12 @@ func _ready() -> void:
 	_make_code_rain()
 
 func _make_materials() -> void:
-	mat_floor = _material(Color("03120e"), Color("00140b"), 0.35, 0.72)
-	mat_edge = _material(Color("35ff89"), Color("18ff74"), 2.8, 0.35)
-	mat_dim = _material(Color("0c6b3b"), Color("063a20"), 1.0, 0.65)
-	mat_dark = _material(Color("020906"), Color.BLACK, 0.0, 0.85)
-	mat_building = _material(Color("020d0a"), Color("00170d"), 0.25, 0.9)
-	mat_window = _material(Color("18a959"), Color("0cff69"), 1.5, 0.6)
+	mat_floor = _material(Color("030914"), Color("000a24"), 0.35, 0.72)
+	mat_edge = _material(Color("43a5ff"), Color("187dff"), 2.8, 0.35)
+	mat_dim = _material(Color("164b8c"), Color("062454"), 1.0, 0.65)
+	mat_dark = _material(Color("02050d"), Color.BLACK, 0.0, 0.85)
+	mat_building = _material(Color("020817"), Color("000d29"), 0.25, 0.9)
+	mat_window = _material(Color("1d78d1"), Color("167dff"), 1.5, 0.6)
 
 func _material(albedo: Color, emission: Color, energy: float, roughness: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -55,13 +55,13 @@ func _build_environment() -> void:
 	var environment := WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("010806")
+	env.background_color = Color("01040d")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("1b6e49")
+	env.ambient_light_color = Color("1b4f87")
 	env.ambient_light_energy = 0.42
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.fog_enabled = true
-	env.fog_light_color = Color("031b11")
+	env.fog_light_color = Color("050d22")
 	env.fog_light_energy = 0.55
 	env.fog_density = 0.011
 	env.fog_sky_affect = 1.0
@@ -70,7 +70,7 @@ func _build_environment() -> void:
 
 	var key := DirectionalLight3D.new()
 	key.rotation_degrees = Vector3(-52, -28, 0)
-	key.light_color = Color("79ffb0")
+	key.light_color = Color("9acaff")
 	key.light_energy = 0.65
 	key.shadow_enabled = true
 	key.directional_shadow_max_distance = 55.0
@@ -78,7 +78,7 @@ func _build_environment() -> void:
 
 	var rim := DirectionalLight3D.new()
 	rim.rotation_degrees = Vector3(-25, 145, 0)
-	rim.light_color = Color("0cff72")
+	rim.light_color = Color("267dff")
 	rim.light_energy = 0.45
 	add_child(rim)
 

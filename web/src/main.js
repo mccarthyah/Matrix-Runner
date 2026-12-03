@@ -820,7 +820,8 @@ function installTestHooks() {
         },
         renderer: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
         visual: {
-          rainStreams: world.streams.length, runnerHead: player.head.isSkinnedMesh ? 'SkinnedMesh' : player.head.geometry.type,
+          rainStreams: world.streams.length, signalGlyphs: world.glyphCount,
+          runnerHead: player.head.isSkinnedMesh ? 'SkinnedMesh' : player.head.geometry.type,
           runnerHeight: player.height, headRadius: player.headRadius, runnerVisible: player.visual.visible,
           shatter: {
             active: player.shatterActive,

@@ -118,7 +118,7 @@ func _build_materials() -> void:
 	mat_accent = _make_material("ff7040", 0.46, 0.12, 0.78)
 	mat_accent.emission = Color("c9370d")
 	mat_visor = _make_material("071719", 0.16, 0.68, 0.52)
-	mat_visor.emission = Color("063b35")
+	mat_visor.emission = Color("072c52")
 
 func _tailored(parent: Node3D, sections: Array, material: Material, segments: int = 24) -> MeshInstance3D:
 	# Smooth elliptical rings match the contoured WebGL clothing geometry.
@@ -243,7 +243,7 @@ func _build_runner() -> void:
 	warm_light.position = Vector3(0, 2.6, 1.6)
 	add_child(warm_light)
 	var character_rim := OmniLight3D.new()
-	character_rim.light_color = Color("7dffb2")
+	character_rim.light_color = Color("7db8ff")
 	character_rim.light_energy = 1.1
 	character_rim.omni_range = 7.0
 	character_rim.position = Vector3(-1.6, 1.8, -1.4)
@@ -534,14 +534,14 @@ func _build_trail() -> void:
 	particle_mat.gravity = Vector3.ZERO
 	particle_mat.scale_min = 0.025
 	particle_mat.scale_max = 0.075
-	particle_mat.color = Color("27ff80")
+	particle_mat.color = Color("338fff")
 	trail.process_material = particle_mat
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.12, 0.12)
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color("4cff97")
+	m.albedo_color = Color("63b7ff")
 	m.emission_enabled = true
-	m.emission = Color("20ff78")
+	m.emission = Color("2387ff")
 	m.emission_energy_multiplier = 2.5
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
@@ -550,22 +550,18 @@ func _build_trail() -> void:
 	add_child(trail)
 
 func _build_recovery_glyphs() -> void:
-	var characters := ["0", "1", "ア", "イ", "カ", "キ", "Σ", "Ψ", "Ω", "シ"]
-	var glyph_font: Font = load("res://assets/fonts/DotGothic16-Regular.ttf")
-	for i in characters.size():
-		var label := Label3D.new()
-		label.text = characters[i]
-		label.font = glyph_font
-		label.font_size = 42
-		label.pixel_size = 0.0045
-		label.outline_size = 0
-		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		label.no_depth_test = true
-		label.render_priority = 6
-		label.modulate = Color(0.45, 1.0, 0.65, 0.0)
-		label.visible = false
-		add_child(label)
-		recovery_glyphs.append({"node": label, "phase": float(i) / characters.size(), "angle": float(i) * 2.4})
+	# Use the same original SIGNAL//18 artwork as the rain, never a fallback font.
+	for i in 10:
+		var glyph := Sprite3D.new()
+		glyph.texture = load("res://assets/glyphs/signal_%02d.png" % i)
+		glyph.pixel_size = 0.0024
+		glyph.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		glyph.no_depth_test = true
+		glyph.render_priority = 6
+		glyph.modulate = Color(1.0, 1.0, 1.0, 0.0)
+		glyph.visible = false
+		add_child(glyph)
+		recovery_glyphs.append({"node": glyph, "phase": float(i) / 10.0, "angle": float(i) * 2.4})
 
 func update_recovery_glyphs(delta: float, active: bool, reduced_motion: bool) -> void:
 	if not active:
@@ -575,12 +571,12 @@ func update_recovery_glyphs(delta: float, active: bool, reduced_motion: bool) ->
 		return
 	recovery_time += delta
 	for data in recovery_glyphs:
-		var label: Label3D = data.node
+		var glyph: Sprite3D = data.node
 		var phase: float = float(data.phase) if reduced_motion else fposmod(recovery_time * 0.5 + float(data.phase), 1.0)
 		var angle: float = float(data.angle) + (0.0 if reduced_motion else recovery_time * 0.35)
-		label.visible = true
-		label.position = Vector3(sin(angle) * 0.48, 0.55 + phase * 2.9, 0.2 + cos(angle) * 0.3)
-		label.modulate = Color(0.45, 1.0, 0.65, 0.55 if reduced_motion else sin(phase * PI) * 0.72)
+		glyph.visible = true
+		glyph.position = Vector3(sin(angle) * 0.48, 0.55 + phase * 2.9, 0.2 + cos(angle) * 0.3)
+		glyph.modulate = Color(1.0, 1.0, 1.0, 0.55 if reduced_motion else sin(phase * PI) * 0.72)
 
 func visible_recovery_glyph_count() -> int:
 	var count := 0
@@ -592,7 +588,7 @@ func visible_recovery_glyph_count() -> int:
 func update_powerup_effects(delta: float, magnet_active: bool, boost_active: bool, reduced_motion: bool) -> void:
 	powerup_ring.visible = magnet_active or boost_active
 	var particle_material := trail.process_material as ParticleProcessMaterial
-	particle_material.color = Color("ffbd59") if boost_active else (Color("59ddff") if magnet_active else Color("27ff80"))
+	particle_material.color = Color("ffbd59") if boost_active else (Color("59ddff") if magnet_active else Color("338fff"))
 	trail.amount = 64 if boost_active else 32
 	if not powerup_ring.visible:
 		powerup_time = 0.0

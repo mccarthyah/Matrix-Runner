@@ -8,14 +8,14 @@ import {
   EntityKind, RAMP_LENGTH, JUMP_VELOCITY, LANES, PLATFORM_HEIGHT, PLATFORM_LENGTH, SPAWN_Z,
   TURN_CENTER_OFFSET, isPowerupKind, isTerrainKind, stepVertical,
 } from './gameLogic.js';
+import { SIGNAL_GLYPHS, drawSignalGlyph } from './signalGlyphs.js';
 
-const GREEN = 0x42ff91;
-const PALE = 0xc6ffdd;
+const BLUE = 0x43a5ff;
+const PALE = 0xd5eaff;
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 const UNIT_SPHERE = new THREE.SphereGeometry(1, 18, 14);
 const RAIN_PLANE = new THREE.PlaneGeometry(1, 1);
 const SHATTER_GEOMETRY = new THREE.TetrahedronGeometry(1, 0);
-const GLYPHS = '01アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワンΞΣΦΨΩ';
 const RUNNER_HEIGHT = 2.75 * 0.75;
 const HEAD_RADIUS = 0.145;
 const BODY_SCALE = RUNNER_HEIGHT / 2.0625;
@@ -37,7 +37,7 @@ function material(color, emissive = 0x000000, intensity = 0, roughness = 0.65) {
   });
 }
 
-function neon(color = GREEN, intensity = 2) {
+function neon(color = BLUE, intensity = 2) {
   return new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity) });
 }
 
@@ -137,14 +137,15 @@ export class DigitalWorld {
     this.chunks = [];
     this.streams = [];
     this.rainMaps = [];
+    this.glyphCount = SIGNAL_GLYPHS.length;
     this.reducedMotion = false;
     this.mats = {
-      floor: material(0x03120e, 0x00140b, 0.5, 0.78),
-      dark: material(0x020906, 0x000000, 0, 0.9),
-      building: material(0x020d0a, 0x00170d, 0.45, 0.9),
-      edge: neon(0x28ff7d, 1.8),
-      dim: neon(0x0b6d3a, 1.1),
-      window: neon(0x13bd61, 1.35),
+      floor: material(0x030914, 0x000a24, 0.5, 0.78),
+      dark: material(0x02050d, 0x000000, 0, 0.9),
+      building: material(0x020817, 0x000d29, 0.45, 0.9),
+      edge: neon(0x2b8cff, 1.8),
+      dim: neon(0x164b8c, 1.1),
+      window: neon(0x1d78d1, 1.35),
     };
     this.setupLighting();
     for (let i = 0; i < 9; i += 1) {
@@ -158,14 +159,14 @@ export class DigitalWorld {
   }
 
   setupLighting() {
-    this.scene.background = new THREE.Color(0x010806);
-    this.scene.fog = new THREE.FogExp2(0x031b11, 0.013);
-    const ambient = new THREE.HemisphereLight(0x7dffb2, 0x010604, 1.05);
+    this.scene.background = new THREE.Color(0x01040d);
+    this.scene.fog = new THREE.FogExp2(0x050d22, 0.013);
+    const ambient = new THREE.HemisphereLight(0x9acaff, 0x01030a, 1.05);
     this.scene.add(ambient);
-    const key = new THREE.DirectionalLight(0x8affbb, 1.25);
+    const key = new THREE.DirectionalLight(0xb0d7ff, 1.25);
     key.position.set(-8, 18, 10);
     this.scene.add(key);
-    const rim = new THREE.DirectionalLight(0x0cff72, 0.7);
+    const rim = new THREE.DirectionalLight(0x267dff, 0.7);
     rim.position.set(10, 7, -20);
     this.scene.add(rim);
   }
@@ -229,25 +230,24 @@ export class DigitalWorld {
   }
 
   createRain() {
-    // Share a small texture pool so the denser rain stays inexpensive on mobile.
+    // SIGNAL//18 is drawn as vectors, never substituted with a system font.
+    // These cells mirror tools/build_signal_glyphs.py for the Godot edition.
     const materials = [];
-    for (let variant = 0; variant < 18; variant += 1) {
+    const rainPalette = [[40, 137, 255], [67, 168, 255], [91, 195, 255], [28, 105, 238]];
+    for (let variant = 0; variant < SIGNAL_GLYPHS.length; variant += 1) {
       const canvas = document.createElement('canvas');
       canvas.width = 96;
       canvas.height = 1024;
       const context = canvas.getContext('2d');
-      const length = 20 + Math.floor(this.random() * 9);
-      const spacing = 1024 / length;
-      context.textAlign = 'center';
-      context.textBaseline = 'middle';
-      context.font = `${38 + Math.floor(this.random() * 9)}px DotGothic, monospace`;
-      for (let j = 0; j < length; j += 1) {
-        const alpha = Math.max(0.12, 1 - j / length);
-        context.fillStyle = j === 0 ? '#e1ffea' : `rgba(42, 255, 123, ${alpha})`;
-        context.shadowColor = '#20ff77';
-        context.shadowBlur = j === 0 ? 12 : 3;
-        const glyph = GLYPHS[Math.floor(this.random() * GLYPHS.length)];
-        context.fillText(glyph, 48, j * spacing + spacing * 0.5);
+      for (let row = 0; row < 12; row += 1) {
+        const glyphIndex = (row * 7 + variant * 5) % SIGNAL_GLYPHS.length;
+        const isHead = row === (variant * 7) % 12;
+        const rgb = isHead ? [200, 239, 255] : rainPalette[(row + variant) % rainPalette.length];
+        const alpha = isHead ? 245 : Math.max(76, 216 - row * 9);
+        context.shadowColor = '#2b8cff';
+        context.shadowBlur = isHead ? 9 : 2;
+        drawSignalGlyph(context, glyphIndex, 48, 42 + row * 84, 57,
+          `rgba(${rgb.join(',')},${alpha / 255})`, isHead ? 3.4 : 2.7);
       }
       const texture = new THREE.CanvasTexture(canvas);
       texture.colorSpace = THREE.SRGBColorSpace;
@@ -285,12 +285,12 @@ export class DigitalWorld {
     canvas.height = 256;
     const context = canvas.getContext('2d');
     context.textAlign = 'center';
-    context.fillStyle = '#43ff93';
-    context.shadowColor = '#20ff77';
+    context.fillStyle = '#59baff';
+    context.shadowColor = '#2b8cff';
     context.shadowBlur = 18;
     context.font = '20px "DejaVu Mono", monospace';
     context.fillText('S I M U L A T I O N   0 7', 256, 104);
-    context.fillStyle = '#1b7b45';
+    context.fillStyle = '#1b4f87';
     context.font = '12px "DejaVu Mono", monospace';
     context.fillText('REALITY IS JUST ANOTHER STREAM', 256, 139);
     const texture = new THREE.CanvasTexture(canvas);
@@ -357,7 +357,7 @@ export class Runner {
     this.soleMat.metalness = 0;
     this.accentMat = material(0xff7040, 0xc9370d, 0.78, 0.46);
     this.accentMat.metalness = 0.12;
-    this.visorMat = material(0x071719, 0x063b35, 0.52, 0.16);
+    this.visorMat = material(0x071719, 0x072c52, 0.52, 0.16);
     this.visorMat.metalness = 0.68;
     this.gearPanels = [];
     this.shatterRoot = new THREE.Group();
@@ -594,7 +594,7 @@ export class Runner {
     const warmLight = new THREE.PointLight(0xe8f4ff, 20, 8, 2);
     warmLight.position.set(0, 2.6, 1.6);
     this.group.add(warmLight);
-    const characterRim = new THREE.PointLight(0x7dffb2, 12, 7, 2);
+    const characterRim = new THREE.PointLight(0x7db8ff, 12, 7, 2);
     characterRim.position.set(-1.6, 1.8, -1.4);
     this.group.add(characterRim);
     const shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.58, depthWrite: false });
@@ -904,7 +904,7 @@ export class Runner {
 }
 
 const labelCache = new Map();
-function labelTexture(text, color = '#76ffad') {
+function labelTexture(text, color = '#8bcaff') {
   const key = `${text}:${color}`;
   if (labelCache.has(key)) return labelCache.get(key);
   const canvas = document.createElement('canvas');
@@ -945,22 +945,18 @@ function billboardLabel(parent, text, position, size, color) {
 }
 
 const recoveryTextureCache = new Map();
-function recoveryGlyphTexture(glyph) {
-  if (recoveryTextureCache.has(glyph)) return recoveryTextureCache.get(glyph);
+function recoveryGlyphTexture(glyphIndex) {
+  if (recoveryTextureCache.has(glyphIndex)) return recoveryTextureCache.get(glyphIndex);
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 128;
   const context = canvas.getContext('2d');
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-  context.font = '72px DotGothic, monospace';
-  context.fillStyle = '#74ffad';
-  context.shadowColor = '#35ff8b';
+  context.shadowColor = '#2b8cff';
   context.shadowBlur = 8;
-  context.fillText(glyph, 64, 66);
+  drawSignalGlyph(context, glyphIndex, 64, 64, 104, '#6cc6ff', 4);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  recoveryTextureCache.set(glyph, texture);
+  recoveryTextureCache.set(glyphIndex, texture);
   return texture;
 }
 
@@ -971,18 +967,18 @@ export class RecoveryGlyphs {
     parent.add(this.group);
     this.glyphs = [];
     this.time = 0;
-    const characters = ['0', '1', 'ア', 'イ', 'カ', 'キ', 'Σ', 'Ψ', 'Ω', 'シ'];
-    characters.forEach((character, index) => {
+    const glyphCount = 10;
+    for (let index = 0; index < glyphCount; index += 1) {
       const material = new THREE.SpriteMaterial({
-        map: recoveryGlyphTexture(character), transparent: true, opacity: 0,
+        map: recoveryGlyphTexture(index), transparent: true, opacity: 0,
         depthWrite: false, depthTest: false, fog: false, blending: THREE.AdditiveBlending,
       });
       const sprite = new THREE.Sprite(material);
       sprite.scale.set(0.3, 0.3, 1);
       sprite.renderOrder = 6;
       this.group.add(sprite);
-      this.glyphs.push({ sprite, phase: index / characters.length, angle: index * 2.4 });
-    });
+      this.glyphs.push({ sprite, phase: index / glyphCount, angle: index * 2.4 });
+    }
   }
 
   reset() {
@@ -1016,21 +1012,21 @@ export class RecoveryGlyphs {
 
 export class EntityFactory {
   constructor() {
-    this.dark = material(0x03140c, 0x002d15, 0.5);
-    this.glow = neon(0x35ff8b, 1.8);
-    this.terrainGlow = neon(0x4dcc89, 0.9);
-    this.danger = neon(0xb4ff38, 1.7);
+    this.dark = material(0x030814, 0x001538, 0.5);
+    this.glow = neon(0x2b8cff, 1.8);
+    this.terrainGlow = neon(0x478dca, 0.9);
+    this.danger = neon(0xb48cff, 1.7);
     // A shaded core and bounded white ring halo keep overlapping arcs
     // luminous without turning the whole column into a white flare.
-    this.shard = material(0x70c39b, 0x2c9b67, 0.6, 0.58);
-    this.shardRing = neon(0xe8fff4, 1.2);
+    this.shard = material(0x9cc9e8, 0x347ebd, 0.6, 0.58);
+    this.shardRing = neon(0xf4f8ff, 1.2);
     this.shardGeometry = new THREE.OctahedronGeometry(0.43, 0);
     this.ringGeometry = new THREE.TorusGeometry(0.38, 0.025, 8, 32);
     this.powerupRingGeometry = new THREE.TorusGeometry(0.52, 0.035, 8, 40);
     this.powerupCoreGeometry = new THREE.OctahedronGeometry(0.32, 0);
     this.magnetGlow = neon(0x59ddff, 2.1);
     this.boostGlow = neon(0xffbd59, 2.1);
-    this.platformTop = material(0x071a14, 0x002714, 0.35, 0.82);
+    this.platformTop = material(0x070d1c, 0x001338, 0.35, 0.82);
   }
 
   create(kind, lane, z = SPAWN_Z, height, length, startHeight = 0, turn = '') {
@@ -1056,27 +1052,27 @@ export class EntityFactory {
 
   barrier(group) {
     box(group, [0, 0.5, 0], [2.15, 0.9, 0.52], this.dark);
-    for (const x of [-1.03, 1.03]) box(group, [x, 0.52, 0], [0.07, 1.05, 0.58], this.glow);
-    for (const y of [0.12, 0.48, 0.9]) box(group, [0, y, 0.29], [2.12, 0.055, 0.04], this.glow);
-    label(group, '↑   ↑   ↑', [0, 0.51, 0.325], [1.6, 0.65]);
+    for (const x of [-1.03, 1.03]) box(group, [x, 0.52, 0], [0.07, 1.05, 0.58], this.danger);
+    for (const y of [0.12, 0.48, 0.9]) box(group, [0, y, 0.29], [2.12, 0.055, 0.04], this.danger);
+    label(group, '↑   ↑   ↑', [0, 0.51, 0.325], [1.6, 0.65], '#d7c5ff');
   }
 
   beam(group) {
     for (const x of [-1.04, 1.04]) {
       box(group, [x, 1.3, 0], [0.13, 2.6, 0.2], this.dark);
-      box(group, [x, 1.3, 0.12], [0.04, 2.6, 0.04], this.glow);
+      box(group, [x, 1.3, 0.12], [0.04, 2.6, 0.04], this.danger);
     }
     box(group, [0, 1.55, 0], [2.18, 0.55, 0.48], this.danger);
-    box(group, [0, 1.93, 0], [2.25, 0.06, 0.56], this.glow);
-    label(group, 'TRACE', [0, 1.56, 0.255], [1.55, 0.52], '#102208');
+    box(group, [0, 1.93, 0], [2.25, 0.06, 0.56], this.danger);
+    label(group, 'TRACE', [0, 1.56, 0.255], [1.55, 0.52], '#0b071a');
   }
 
   wall(group) {
     box(group, [0, 1.5, 0], [2.2, 3, 0.65], this.dark);
-    for (const x of [-1.06, 1.06]) box(group, [x, 1.5, 0.35], [0.055, 3, 0.04], this.glow);
-    for (const y of [0.1, 0.65, 1.2, 1.75, 2.3, 2.9]) box(group, [0, y, 0.35], [2.16, 0.035, 0.04], this.glow);
-    for (const x of [-0.65, 0, 0.65]) box(group, [x, 1.5, 0.35], [0.025, 2.8, 0.04], this.glow);
-    label(group, 'ACCESS\nDENIED', [0, 1.6, 0.39], [1.65, 0.9]);
+    for (const x of [-1.06, 1.06]) box(group, [x, 1.5, 0.35], [0.055, 3, 0.04], this.danger);
+    for (const y of [0.1, 0.65, 1.2, 1.75, 2.3, 2.9]) box(group, [0, y, 0.35], [2.16, 0.035, 0.04], this.danger);
+    for (const x of [-0.65, 0, 0.65]) box(group, [x, 1.5, 0.35], [0.025, 2.8, 0.04], this.danger);
+    label(group, 'ACCESS\nDENIED', [0, 1.6, 0.39], [1.65, 0.9], '#d7c5ff');
   }
 
   ramp(group, startHeight, endHeight, length) {
@@ -1143,7 +1139,7 @@ export class EntityFactory {
         box(group, [side * 5.2, 0.7, 0], [0.3, 1.4, 9.6], this.dark);
       }
       const text = open ? (side < 0 ? '←  LEFT PATH' : 'RIGHT PATH  →') : 'NO PATH';
-      label(barrier, text, [side * 2.65, 1.25, -4.38], [4.5, 1.05], open ? '#ffd166' : '#47775c');
+      label(barrier, text, [side * 2.65, 1.25, -4.38], [4.5, 1.05], open ? '#ffd166' : '#526780');
     }
     label(barrier, direction === 'both' ? 'TURN LEFT OR RIGHT' : `TURN ${direction.toUpperCase()}  //  90°`,
       [0, 2.75, -4.4], [7.2, 0.8], '#ffd166');
@@ -1225,7 +1221,7 @@ export class ParticlePool {
     this.trailAccumulator = 0;
   }
 
-  emit(position, count, burst = false, color = 0x40ffa6) {
+  emit(position, count, burst = false, color = 0x43a5ff) {
     const tint = new THREE.Color(color);
     for (let i = 0; i < count && this.particles.length < this.max; i += 1) {
       const life = burst ? 0.45 + Math.random() * 0.25 : 0.45 + Math.random() * 0.3;
@@ -1243,7 +1239,7 @@ export class ParticlePool {
     if (this.trailAccumulator > interval && player.enabled) {
       this.trailAccumulator = 0;
       const position = player.group.position.clone().add(new THREE.Vector3(0, 1.1, 0.35));
-      const color = player.boostActive ? 0xffbd59 : player.magnetActive ? 0x59ddff : 0x40ffa6;
+      const color = player.boostActive ? 0xffbd59 : player.magnetActive ? 0x59ddff : 0x43a5ff;
       this.emit(position, player.boostActive ? 5 : 2, false, color);
     }
   }

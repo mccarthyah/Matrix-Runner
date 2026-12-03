@@ -1,6 +1,6 @@
 # MATRIX // RUNNER
 
-A playable endless-runner prototype set inside a cascading stream of green code. Sprint along a three-lane data causeway, avoid the system's firewalls, and collect data shards as the simulation accelerates. Includes parallel **Godot 4.7.2** and **WebGL** editions.
+A playable endless-runner prototype set inside a cascading stream of original signal glyphs. Sprint along a three-lane data causeway, avoid the system's firewalls, and collect data shards as the simulation accelerates. Includes parallel **Godot 4.7.2** and **WebGL** editions.
 
 ## Play on the web
 
@@ -56,18 +56,18 @@ Set `TEST_URL` to test a different deployed URL, or `CHROME_BIN` to use an insta
 
 ## Game systems
 
-- **Cyberpunk Matrix operative:** both editions render the same bundled, textured 24,500-triangle character with a 56-bone skeleton and six skinned meshes. Locally generated skeletal clips provide idle, running, fore-aft jumping, and mirrored feet-first sliding, with crossfades in WebGL and animation blending in Godot. The model is normalized from evaluated skinned vertices in runner-local space, preserving the established 2.0625-unit collision height and all movement/turn gameplay. The previous procedural rig remains as a hidden pose driver and fallback. The operative’s original materials are retained with roughness and restrained emissive fill for readability against the green world.
+- **Cyberpunk Matrix operative:** both editions render the same bundled, textured 24,500-triangle character with a 56-bone skeleton and six skinned meshes. Locally generated skeletal clips provide idle, running, fore-aft jumping, and mirrored feet-first sliding, with crossfades in WebGL and animation blending in Godot. The model is normalized from evaluated skinned vertices in runner-local space, preserving the established 2.0625-unit collision height and all movement/turn gameplay. The previous procedural rig remains as a hidden pose driver and fallback. The operative’s original materials are retained with roughness and restrained emissive fill for readability against the blue world.
 - **Three obstacle responses:** jump low data barriers, slide under overhead trace beams, and change lanes around full-height firewalls.
 - **Exact 90-degree junctions:** the straight road visibly ends at each crossroads, with long illuminated side corridors and no route visible past the barrier. Every seventh director row cycles through left-only, right-only, and two-way choices. A preselected valid turn commits at the amber centre-lane strip, 9.3 metres before the physical barrier; the course turns exactly 90°, the runner recentres even from an outer lane, and only the chase camera eases into the new heading over 0.9 seconds while the junction stays world-fixed. A later valid selection still turns immediately before impact. Without Boost, missing input or a blocked choice causes fatal barrier impact, and connection instability cannot prevent it. Active Boost automatically selects an open branch at the decision point: the only branch at one-way junctions or a deterministic right fallback at two-way junctions, while valid player input retains priority. The forward-road cutoff follows the barrier throughout the impact and shatter sequence. The director spawns no new gameplay rows beyond an unresolved junction or during its camera transition. Successful turns clear every pre-spawned entity, then immediately release two nearby harmless rows containing shards, pickups, ramps, or platforms but no barriers, beams, walls, or new junctions. Damaging obstacles return afterward from the distant spawn origin, preserving at least 96 metres and more than two seconds of reaction space even at maximum Boost. Turns never introduce voids or fall deaths.
 - **Up/down terrain:** a continuous causeway rises through 6-metre ramps into solid raised sections, then descends back to base level. Encounters include an optional 0.85-metre hill, a full-width 1.1-metre rise, split-height lanes, and a two-level terrace reaching 1.4 metres. Grounded movement follows gradual slopes at normal and boosted speeds; jumping, landing, sliding, and fast-fall input retain their existing behavior. Attempting a low lane change into the vertical side of an overlapping raised section causes a normal damage hit; same-height movement and jumps above the side remain safe. There are no holes, voids, or fatal terrain falls.
 - **Magnet and Boost pickups:** cyan Magnet attracts nearby shards across lanes and heights for 8 seconds; amber Boost grants 6 seconds of 1.35× speed and invulnerability to ordinary obstacles, smashing them on contact. At junctions, active Boost automatically turns through an open branch instead of hitting the barrier; without Boost, missing or blocked selections remain fatal. Every tenth procedural row alternates the two pickups, half the former frequency, and junction rows contain no power-ups. Repeat pickups refresh rather than stack duration, and independent HUD timers freeze on pause. Both effects clear on restart, menu, or death.
-- **Connection instability:** the first obstacle hit causes a 10-second unstable-connection state instead of ending the run. An amber pulse and small Matrix glyphs rising from the runner persist throughout recovery. A second hit before recovery ends the run unless Boost is active; once stable, the allowance recharges. Pausing freezes the timer and glyphs, while reduced motion suppresses camera shake and glyph movement.
+- **Connection instability:** the first obstacle hit causes a 10-second unstable-connection state instead of ending the run. An amber pulse and small SIGNAL//18 glyphs rising from the runner persist throughout recovery. A second hit before recovery ends the run unless Boost is active; once stable, the allowance recharges. Pausing freezes the timer and glyphs, while reduced motion suppresses camera shake and glyph movement.
 - **Slow-motion shatter:** a fatal hit breaks the runner into 96 small fabric, skin, visor, and orange-accent fragments sampled from its current pose. The world eases to 18% speed for a 1.4-second shatter with spinning, falling, and lightly bouncing pieces before the results panel appears. Scoring and collisions stop at impact; best-score progress is saved immediately, and retry or menu return removes every fragment. Reduced motion uses a shorter 0.75-second sequence with softer fragment movement.
 - **Procedural pattern director** with a deliberately readable opening, thirteen obstacle/terrain patterns plus three junction types, vertical encounters, breather rows, and guaranteed safe responses. Speed rises from 18 to 34 m/s.
-- **Data shards** worth 100 points, with shaded mint cores and bright white halos whose bloom intensity is bounded to preserve track visibility. Five-shard arcs are sampled from the runner’s actual ballistic jump over every low barrier, allowing all five to be collected in one jump. No trails are embedded in non-slidable solids. Includes particle bursts, synthesized sound effects, and chain notifications every ten shards.
+- **Data shards** worth 100 points, with shaded ice-blue cores and bright white halos whose bloom intensity is bounded to preserve track visibility. Five-shard arcs are sampled from the runner’s actual ballistic jump over every low barrier, allowing all five to be collected in one jump. No trails are embedded in non-slidable solids. Includes particle bursts, synthesized sound effects, and chain notifications every ten shards.
 - **Score and progression:** distance earns 10 points per metre; best score and lifetime shard count are saved in `user://matrix_runner.cfg`.
 - **Complete flow:** animated menu, launch prompt, HUD, pause/resume, signal-lost summary, retry, and return to menu.
-- **Matrix-inspired world:** 192 layered streams of Japanese katakana and symbolic 3D glyph rain in both editions, recycled neon road sectors, wireframe architecture, fog, circuit seams, and scanlines.
+- **Matrix-inspired world:** 192 layered streams of original **SIGNAL//18** vector glyphs in both editions, an electric-blue world with violet hazards, recycled neon road sectors, wireframe architecture, fog, circuit seams, and scanlines. The glyph family uses open registration frames, circuit strokes, nodes, and diamonds rather than font characters. WebGL draws the canonical vectors directly; Godot uses deterministically generated textures from the same source.
 - **Accessibility:** sound toggle, reduced-motion mode, keyboard focus styling, automatic pause on focus loss, and touch controls.
 
 ## Project map
@@ -82,17 +82,32 @@ scripts/entities.gd            Obstacles and collectibles
 scripts/hud.gd                 Menus, HUD, touch UI and feedback
 scripts/synth_audio.gd         Procedurally synthesized sound palette
 assets/fonts/                 Bundled open-licensed fonts
-assets/rain/                  Shared native glyph-strip textures
+assets/rain/                  Shared native SIGNAL//18 rain-strip textures
+assets/glyphs/                Individual SIGNAL//18 recovery sprites
+docs/signal-glyphs.svg        Reusable glyph atlas and semantic palette
+tools/build_signal_glyphs.py Deterministic Pillow-based glyph texture builder
 assets/models/               Shared cyberpunk GLB, import settings and CC BY notice
 tools/build_runner_asset.mjs Reproducible skeletal-animation derivative builder
 tests/                        Godot headless smoke and layout checks
 web/                          Parallel Three.js/Vite browser edition
 web/src/gameLogic.js          Shared web scoring, speed, collision and pattern rules
 web/src/scene.js              WebGL world, runner, entities and particles
+web/src/signalGlyphs.js       Canonical SIGNAL//18 vector definitions and Canvas renderer
 web/src/main.js               Browser game state, input, HUD and persistence
 web/tests/                   Rules tests and real-browser WebGL smoke test
 .github/workflows/pages.yml   Test, build and deploy the web edition
 ```
+
+## Custom glyph assets
+
+`web/src/signalGlyphs.js` is the canonical source for all 18 glyphs. To regenerate the Godot rain strips, recovery sprites, and SVG atlas after editing the vectors, install Pillow and run:
+
+```bash
+python3 -m pip install Pillow
+python3 tools/build_signal_glyphs.py
+```
+
+The generator is deterministic and writes 96 × 1024 rain strips, 128 × 128 transparent sprites, and [`docs/signal-glyphs.svg`](docs/signal-glyphs.svg). No network font or runtime asset service is involved.
 
 ## Validation
 
