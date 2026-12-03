@@ -32,16 +32,16 @@ func _ready() -> void:
 	visible = false
 	visual = Node3D.new()
 	add_child(visual)
-	glow_mat = _material(Color("39ff8e"), Color("13ff70"), 2.5)
-	terrain_glow_mat = _material(Color("4dcc89"), Color("249b5d"), 0.65)
-	danger_mat = _material(Color("b4ff38"), Color("72ff16"), 2.5)
-	dark_mat = _material(Color("03140c"), Color("002d15"), 0.4)
-	# A shaded mint core and bounded white ring avoid white-out on overlapping arcs.
-	shard_mat = _material(Color("70c39b"), Color("2c9b67"), 0.6)
-	shard_ring_mat = _material(Color("e8fff4"), Color("e8fff4"), 0.95)
+	glow_mat = _material(Color("43a5ff"), Color("187dff"), 2.5)
+	terrain_glow_mat = _material(Color("478dca"), Color("245a9b"), 0.65)
+	danger_mat = _material(Color("b48cff"), Color("7847e8"), 2.5)
+	dark_mat = _material(Color("030814"), Color("001538"), 0.4)
+	# Shaded ice-blue facets and a bounded white ring preserve pickup clarity.
+	shard_mat = _material(Color("9cc9e8"), Color("347ebd"), 0.6)
+	shard_ring_mat = _material(Color("f4f8ff"), Color("f4f8ff"), 0.95)
 	magnet_mat = _material(Color("78e7ff"), Color("32cfff"), 2.8)
 	boost_mat = _material(Color("ffd166"), Color("ff9f38"), 2.8)
-	platform_mat = _material(Color("071a14"), Color("002714"), 0.35)
+	platform_mat = _material(Color("070d1c"), Color("001338"), 0.35)
 	platform_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 func _material(color: Color, emission: Color, energy: float) -> StandardMaterial3D:
@@ -90,9 +90,9 @@ func _build_barrier() -> void:
 	# Low data firewall: jump it.
 	_box(Vector3(0, 0.5, 0), Vector3(2.15, 0.9, 0.52), dark_mat)
 	for x in [-1.03, 1.03]:
-		_box(Vector3(x, 0.52, 0), Vector3(0.07, 1.05, 0.58), glow_mat)
+		_box(Vector3(x, 0.52, 0), Vector3(0.07, 1.05, 0.58), danger_mat)
 	for y in [0.12, 0.48, 0.9]:
-		_box(Vector3(0, y, 0.29), Vector3(2.12, 0.055, 0.04), glow_mat)
+		_box(Vector3(0, y, 0.29), Vector3(2.12, 0.055, 0.04), danger_mat)
 	# Holographic upward arrows.
 	for x in [-0.55, 0.0, 0.55]:
 		var arrow := Label3D.new()
@@ -100,7 +100,7 @@ func _build_barrier() -> void:
 		arrow.font = load("res://assets/fonts/DejaVuSansMono.ttf")
 		arrow.font_size = 48
 		arrow.pixel_size = 0.012
-		arrow.modulate = Color("74ffad")
+		arrow.modulate = Color("d7c5ff")
 		arrow.outline_size = 0
 		arrow.position = Vector3(x, 0.51, 0.33)
 		visual.add_child(arrow)
@@ -109,15 +109,15 @@ func _build_beam() -> void:
 	# Elevated trace beam: slide under it.
 	for x in [-1.04, 1.04]:
 		_box(Vector3(x, 1.3, 0), Vector3(0.13, 2.6, 0.2), dark_mat)
-		_box(Vector3(x, 1.3, 0.12), Vector3(0.04, 2.6, 0.04), glow_mat)
+		_box(Vector3(x, 1.3, 0.12), Vector3(0.04, 2.6, 0.04), danger_mat)
 	_box(Vector3(0, 1.55, 0), Vector3(2.18, 0.55, 0.48), danger_mat)
-	_box(Vector3(0, 1.93, 0), Vector3(2.25, 0.06, 0.56), glow_mat)
+	_box(Vector3(0, 1.93, 0), Vector3(2.25, 0.06, 0.56), danger_mat)
 	var label := Label3D.new()
 	label.text = "TRACE"
 	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
 	label.font_size = 42
 	label.pixel_size = 0.009
-	label.modulate = Color("071408")
+	label.modulate = Color("0b071a")
 	label.outline_size = 0
 	label.position = Vector3(0, 1.56, 0.26)
 	visual.add_child(label)
@@ -126,17 +126,17 @@ func _build_wall() -> void:
 	# Full-height firewall: change lanes.
 	_box(Vector3(0, 1.5, 0), Vector3(2.2, 3.0, 0.65), dark_mat)
 	for x in [-1.06, 1.06]:
-		_box(Vector3(x, 1.5, 0.35), Vector3(0.055, 3.0, 0.04), glow_mat)
+		_box(Vector3(x, 1.5, 0.35), Vector3(0.055, 3.0, 0.04), danger_mat)
 	for y in [0.1, 0.65, 1.2, 1.75, 2.3, 2.9]:
-		_box(Vector3(0, y, 0.35), Vector3(2.16, 0.035, 0.04), glow_mat)
+		_box(Vector3(0, y, 0.35), Vector3(2.16, 0.035, 0.04), danger_mat)
 	for x in [-0.65, 0.0, 0.65]:
-		_box(Vector3(x, 1.5, 0.35), Vector3(0.025, 2.8, 0.04), glow_mat)
+		_box(Vector3(x, 1.5, 0.35), Vector3(0.025, 2.8, 0.04), danger_mat)
 	var label := Label3D.new()
 	label.text = "ACCESS\nDENIED"
 	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
 	label.font_size = 40
 	label.pixel_size = 0.009
-	label.modulate = Color("76ffad")
+	label.modulate = Color("d7c5ff")
 	label.outline_size = 0
 	label.position = Vector3(0, 1.6, 0.38)
 	visual.add_child(label)
@@ -175,7 +175,7 @@ func _build_ramp() -> void:
 	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
 	label.font_size = 38
 	label.pixel_size = 0.009
-	label.modulate = Color("74ffad")
+	label.modulate = Color("8bcaff")
 	label.outline_size = 0
 	label.position = Vector3(0, section_start_height + 0.22, section_length * 0.5 - 0.35)
 	visual.add_child(label)
@@ -194,7 +194,7 @@ func _build_platform() -> void:
 	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
 	label.font_size = 38
 	label.pixel_size = 0.009
-	label.modulate = Color("74ffad")
+	label.modulate = Color("8bcaff")
 	label.outline_size = 0
 	label.position = Vector3(0, height + 0.22, section_length * 0.5 - 0.35)
 	visual.add_child(label)
@@ -231,7 +231,7 @@ func _build_turn() -> void:
 		else:
 			_box(Vector3(side * 5.2, 0.7, 0), Vector3(0.3, 1.4, 9.6), dark_mat)
 		var text: String = ("←  LEFT PATH" if side < 0 else "RIGHT PATH  →") if open else "NO PATH"
-		_turn_label(text, Vector3(side * 2.65, 1.25, -4.38), Color("ffd166") if open else Color("47775c"), turn_barrier)
+		_turn_label(text, Vector3(side * 2.65, 1.25, -4.38), Color("ffd166") if open else Color("526780"), turn_barrier)
 	_turn_label("TURN LEFT OR RIGHT" if turn_direction == "both" else "TURN %s  //  90°" % turn_direction.to_upper(), Vector3(0, 2.75, -4.4), Color("ffd166"), turn_barrier)
 
 func _turn_box(parent: Node3D, pos: Vector3, size: Vector3, material: Material) -> void:

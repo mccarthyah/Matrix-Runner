@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="790" viewBox="0 0 1200 790">
+<rect width="1200" height="790" fill="#020713"/>
+<g font-family="monospace">
+<text x="46" y="54" fill="#d5eaff" font-size="25" font-weight="700">SIGNAL//18</text>
+<text x="46" y="82" fill="#6f95bd" font-size="12" letter-spacing="2">ORIGINAL VECTOR GLYPH LANGUAGE / MATRIX RUNNER</text>
+<rect x="33" y="108" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(45 126) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M50,12 L78,30 L78,66 L50,86 L22,66 L22,30 L50,12"/><path d="M35,48 L50,32 L65,48 L50,64 L35,48"/>
+<circle cx="50" cy="48" r="2.88" fill="#59baff" stroke="none"/>
+</g>
+<text x="45" y="258" fill="#8fb9e8" font-size="11" letter-spacing="1">00 / RELAY</text>
+<rect x="226" y="108" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(238 126) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M24,22 L50,48 L76,22"/><path d="M50,48 L50,82"/><path d="M24,68 L38,82 L24,82"/><path d="M76,68 L62,82 L76,82"/>
+<circle cx="24" cy="22" r="2.88" fill="#59baff" stroke="none"/><circle cx="76" cy="22" r="2.88" fill="#59baff" stroke="none"/>
+</g>
+<text x="238" y="258" fill="#8fb9e8" font-size="11" letter-spacing="1">01 / FORK</text>
+<rect x="419" y="108" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(431 126) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M20,30 L42,30 L58,14 L80,14"/><path d="M20,50 L80,50"/><path d="M20,70 L42,70 L58,86 L80,86"/><path d="M42,30 L42,70"/>
+<circle cx="20" cy="50" r="2.88" fill="#59baff" stroke="none"/><circle cx="80" cy="50" r="2.88" fill="#59baff" stroke="none"/>
+</g>
+<text x="431" y="258" fill="#8fb9e8" font-size="11" letter-spacing="1">02 / PHASE</text>
+<rect x="612" y="108" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(624 126) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M22,78 L22,22 L50,22 L50,50 L78,50 L78,78"/><path d="M34,78 L34,36 L42,36"/><path d="M64,64 L78,64"/>
+<circle cx="22" cy="78" r="2.88" fill="#59baff" stroke="none"/><circle cx="78" cy="78" r="2.88" fill="#59baff" stroke="none"/>
+</g>
+<text x="624" y="258" fill="#8fb9e8" font-size="11" letter-spacing="1">03 / GATE</text>
+<rect x="805" y="108" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(817 126) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M18,50 L42,26 L66,50 L42,74 L18,50"/><path d="M66,50 L84,50"/><path d="M42,26 L42,12"/><path d="M42,74 L42,88"/>
+<circle cx="42" cy="50" r="2.88" fill="#59baff" stroke="none"/><circle cx="84" cy="50" r="2.88" fill="#59baff" stroke="none"/>
+</g>
+<text x="817" y="258" fill="#8fb9e8" font-size="11" letter-spacing="1">04 / VECTOR</text>
+<rect x="998" y="108" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(1010 126) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M20,22 L50,50 L80,22"/><path d="M20,78 L50,50 L80,78"/><path d="M32,22 L32,34"/><path d="M68,66 L68,78"/>
+<circle cx="50" cy="50" r="3.6" fill="#59baff" stroke="none"/>
+</g>
+<text x="1010" y="258" fill="#8fb9e8" font-size="11" letter-spacing="1">05 / FLUX</text>
+<rect x="33" y="298" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(45 316) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M26,18 L26,82 L62,82 L62,62 L44,62"/><path d="M44,18 L74,18 L74,44 L44,44 L44,18"/>
+<circle cx="74" cy="62" r="2.88" fill="#59baff" stroke="none"/>
+</g>
+<text x="45" y="448" fill="#8fb9e8" font-size="11" letter-spacing="1">06 / CIPHER</text>
+<rect x="226" y="298" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(238 316) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M50,14 L78,38 L64,38 L64,68 L36,68 L36,38 L22,38 L50,14"/><path d="M50,68 L50,88"/>
+<circle cx="50" cy="50" r="2.88" fill="#59baff" stroke="none"/>
+</g>
+<text x="238" y="448" fill="#8fb9e8" font-size="11" letter-spacing="1">07 / LOOP</text>
+<rect x="419" y="298" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(431 316) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M50,18 L50,82"/><path d="M22,36 L78,36"/><path d="M22,64 L78,64"/><path d="M34,50 L50,34 L66,50 L50,66 L34,50"/>
+<circle cx="50" cy="18" r="2.88" fill="#59baff" stroke="none"/><circle cx="50" cy="82" r="2.88" fill="#59baff" stroke="none"/>
+</g>
+<text x="431" y="448" fill="#8fb9e8" font-size="11" letter-spacing="1">08 / NODE</text>
+<rect x="612" y="298" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(624 316) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M14,52 L30,52 L42,24 L58,78 L70,52 L86,52"/><path d="M30,34 L30,18 L48,18"/><path d="M70,70 L70,86 L52,86"/>
+<circle cx="42" cy="24" r="2.16" fill="#59baff" stroke="none"/><circle cx="58" cy="78" r="2.16" fill="#59baff" stroke="none"/>
+</g>
+<text x="624" y="448" fill="#8fb9e8" font-size="11" letter-spacing="1">09 / PULSE</text>
+<rect x="805" y="298" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(817 316) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M18,34 L38,14 L58,34 L38,54 L18,34"/><path d="M42,66 L62,46 L82,66 L62,86 L42,66"/><path d="M38,54 L62,46"/>
+<circle cx="38" cy="34" r="2.16" fill="#59baff" stroke="none"/><circle cx="62" cy="66" r="2.16" fill="#59baff" stroke="none"/>
+</g>
+<text x="817" y="448" fill="#8fb9e8" font-size="11" letter-spacing="1">10 / LINK</text>
+<rect x="998" y="298" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(1010 316) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M20,82 L20,28 L50,12 L80,28 L80,82"/><path d="M34,68 L34,40 L50,30 L66,40 L66,68 L34,68"/><path d="M14,82 L86,82"/>
+<circle cx="50" cy="50" r="2.88" fill="#59baff" stroke="none"/>
+</g>
+<text x="1010" y="448" fill="#8fb9e8" font-size="11" letter-spacing="1">11 / VAULT</text>
+<rect x="33" y="488" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(45 506) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M18,24 L48,24 L70,46 L48,68 L18,68"/><path d="M36,82 L66,82 L84,64"/><path d="M36,38 L52,52 L36,56"/>
+<circle cx="18" cy="24" r="2.88" fill="#59baff" stroke="none"/><circle cx="18" cy="68" r="2.88" fill="#59baff" stroke="none"/><circle cx="84" cy="64" r="2.88" fill="#59baff" stroke="none"/>
+</g>
+<text x="45" y="638" fill="#8fb9e8" font-size="11" letter-spacing="1">12 / DRIFT</text>
+<rect x="226" y="488" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(238 506) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M50,12 L58,38 L84,50 L58,62 L50,88 L42,62 L16,50 L42,38 L50,12"/><path d="M50,32 L66,50 L50,68 L34,50 L50,32"/>
+
+</g>
+<text x="238" y="638" fill="#8fb9e8" font-size="11" letter-spacing="1">13 / SPARK</text>
+<rect x="419" y="488" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(431 506) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M50,12 L50,54 L24,82"/><path d="M50,54 L76,82"/><path d="M50,54 L50,88"/><path d="M28,30 L50,42 L72,30"/>
+<circle cx="24" cy="82" r="2.88" fill="#59baff" stroke="none"/><circle cx="50" cy="88" r="2.88" fill="#59baff" stroke="none"/><circle cx="76" cy="82" r="2.88" fill="#59baff" stroke="none"/>
+</g>
+<text x="431" y="638" fill="#8fb9e8" font-size="11" letter-spacing="1">14 / ROOT</text>
+<rect x="612" y="488" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(624 506) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M50,12 L72,30 L50,48 L28,30 L50,12"/><path d="M50,48 L50,88"/><path d="M50,68 L72,68 L72,80"/><path d="M28,82 L42,82"/>
+<circle cx="50" cy="30" r="2.88" fill="#59baff" stroke="none"/>
+</g>
+<text x="624" y="638" fill="#8fb9e8" font-size="11" letter-spacing="1">15 / KEY</text>
+<rect x="805" y="488" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(817 506) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M50,14 L80,50 L50,86 L20,50 L50,14"/><path d="M32,32 L68,68"/><path d="M68,32 L32,68"/><path d="M50,36 L50,64"/>
+<circle cx="50" cy="50" r="2.88" fill="#59baff" stroke="none"/>
+</g>
+<text x="817" y="638" fill="#8fb9e8" font-size="11" letter-spacing="1">16 / NULL</text>
+<rect x="998" y="488" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
+<g transform="translate(1010 506) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+<g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>
+<path d="M18,26 L44,26 L44,74 L18,74"/><path d="M56,14 L82,14 L82,62 L56,62 L56,14"/><path d="M32,50 L68,50"/>
+<circle cx="32" cy="50" r="2.88" fill="#59baff" stroke="none"/><circle cx="68" cy="50" r="2.88" fill="#59baff" stroke="none"/>
+</g>
+<text x="1010" y="638" fill="#8fb9e8" font-size="11" letter-spacing="1">17 / ECHO</text>
+<line x1="46" y1="718" x2="1154" y2="718" stroke="#173b68"/>
+<text x="46" y="751" fill="#59baff" font-size="12">ELECTRIC BLUE</text>
+<text x="245" y="751" fill="#d5eaff" font-size="12">ICE / ACTIVE HEAD</text>
+<text x="500" y="751" fill="#b48cff" font-size="12">VIOLET / HAZARD</text>
+<text x="746" y="751" fill="#ffd166" font-size="12">AMBER / BOOST + TURN</text>
+</g></svg>

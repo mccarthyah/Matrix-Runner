@@ -9,7 +9,7 @@ An endless runner about escaping an all-seeing simulation. The player does not n
 1. **The world is code.** Motion, scenery, pickups, obstacles, and sound all reinforce a living digital system.
 2. **Readable at speed.** Each hazard has a unique silhouette, height, colour treatment, and response. Procedural rows always leave a solvable route.
 3. **One more run.** Restarts are immediate, scores are legible, and a persistent personal best provides the initial progression goal.
-4. **Neon with restraint.** Near-black blue-green surfaces carry the scene; bright green is reserved for pathways, feedback, and threats.
+4. **Neon with restraint.** Near-black navy surfaces carry the scene; electric blue identifies pathways and system feedback, violet identifies hazards, and amber/cyan retain their turn, Boost, and Magnet meanings.
 
 ## Core loop
 
@@ -24,7 +24,7 @@ The opening is authored to teach the visual language without a separate tutorial
 | Data barrier | Waist-high horizontal grid with upward arrows | Jump, or avoid its lane |
 | Trace beam | Two posts and a bright overhead bar | Slide, or avoid its lane |
 | Firewall | Full-height grid marked `ACCESS DENIED` | Change lane |
-| Data shard | Shaded mint prism with a bright but bounded white halo | Collect for 100 points |
+| Data shard | Shaded ice-blue prism with a bright but bounded white halo | Collect for 100 points |
 | Magnet | Cyan horseshoe inside a rotating field | Attract nearby shards for 8 seconds |
 | Boost | Amber core and chevrons | Gain 6 seconds of speed and ordinary-obstacle invulnerability |
 | Junction | Closed straight road, amber signs, and long illuminated side corridors | Select an open left/right branch; missing or wrong input is fatal |
@@ -63,7 +63,7 @@ Terrain is not a destructible obstacle. Exact near-edge crossing checks preserve
 
 ## Connection instability and recovery
 
-The first obstacle collision while stable causes a **CONNECTION UNSTABLE** state, not an immediate loss. The screen flashes, an impact shake settles into a subtle tremor, and the HUD displays an amber 10-second recovery countdown alongside a `NEXT HIT LOST` warning. A restrained amber pulse continues throughout recovery, and ten small katakana/binary glyphs rise and fade around the runner as a persistent world-space indicator. Movement, scoring, and speed continue normally. A different obstacle hit during that window terminates the run unless Boost is active; each individual obstacle can resolve only once, so overlapping frames cannot cause an unfair double hit.
+The first obstacle collision while stable causes a **CONNECTION UNSTABLE** state, not an immediate loss. The screen flashes, an impact shake settles into a subtle tremor, and the HUD displays an amber 10-second recovery countdown alongside a `NEXT HIT LOST` warning. A restrained amber pulse continues throughout recovery, and ten small original SIGNAL//18 glyphs rise and fade around the runner as a persistent world-space indicator. Movement, scoring, and speed continue normally. A different obstacle hit during that window terminates the run unless Boost is active; each individual obstacle can resolve only once, so overlapping frames cannot cause an unfair double hit.
 
 After exactly 10 seconds of active gameplay, the tremor and pulse stop, the glyphs disappear, the stable signal treatment returns, and the allowance recharges. Pausing freezes recovery and the glyph stream; restarting or returning to the menu clears them. Reduced-motion mode keeps a steady low-intensity warning and static glyphs but disables camera shake and glyph movement.
 
@@ -82,13 +82,13 @@ The sequence lasts **1.4 seconds** at full motion. World travel, entity animatio
 
 ## Visual direction
 
-The chase camera sits above and behind a **cyberpunk Matrix operative** rendered from the same bundled CC BY 4.0 character in both editions. The source is **“Cyberpunk character” by 4d_Bob**; the local derivative retains its detailed geometry, embedded textures, skeleton, A-pose, and attribution metadata. Nine character meshes include six skinned meshes, totaling **24,500 triangles** and **56 bones**. Rough materials, neutral fill, and a restrained green rim preserve readability without replacing the original texture work with the emissive treatment used by world geometry.
+The chase camera sits above and behind a **cyberpunk Matrix operative** rendered from the same bundled CC BY 4.0 character in both editions. The source is **“Cyberpunk character” by 4d_Bob**; the local derivative retains its detailed geometry, embedded textures, skeleton, A-pose, and attribution metadata. Nine character meshes include six skinned meshes, totaling **24,500 triangles** and **56 bones**. Rough materials, neutral fill, and a restrained blue rim preserve readability without replacing the original texture work with the emissive treatment used by world geometry.
 
 Five generated skeletal clips drive **Idle**, **Run**, **Jump**, **SlideLeft**, and **SlideRight**. The clips animate the head, upper arms, forearms, thighs, and knees; WebGL crossfades between actions while Godot uses `AnimationPlayer` blending. The hidden procedural rig remains as a pose driver and fallback. Its existing body tilt, yaw, lean, and bounce provide presentation transforms independently of the imported skeleton.
 
 Both editions retain the established **2.0625-unit collision height** and **0.145-unit head-radius contract**. Scale, grounding, and centering are calculated from evaluated skinned vertices, converted into runner-local space before changing the model transform. This preserves the collision position and rotation pivot through slides and exact 90° turns rather than baking the runner’s world offset into the asset. During airborne jumps, the legs hold a fore-aft running stride with neutral hips: one thigh rotates 0.72 radians forward, the other 0.72 radians backward, and the trailing knee bends while the leading leg stays nearly extended. The runner slides feet first on a slight diagonal, extending one leg, raising the other knee, and tucking the head forward. Left-lane slides retain the original pose; right-lane slides mirror its body yaw and every articulated limb. Centre-lane slides inherit the most recent outer-lane direction, defaulting deterministically to the left-directed pose. The diagonal pose keeps the knee readable without any slide-specific camera movement. Narrow screens instead use gentle, continuous lane following to keep both outer lanes framed.
 
-A suspended three-lane causeway disappears into green fog. Reusable track sectors carry illuminated seams and dashed lane marks. Solid dark ramps and raised causeway blocks use thin, dim green edge strips and `UP` / `DOWN` markers to reveal their slopes without obscuring the runner; elevated data trails mark optional routes. Procedural towers form a dark architectural canyon while 192 layered streams of katakana/symbol glyphs fall through 3D space at different speeds. Native glyph-strip textures keep the dense rain efficient.
+A suspended three-lane causeway disappears into blue fog. Reusable track sectors carry illuminated seams and dashed lane marks. Solid dark ramps and raised causeway blocks use thin, dim blue edge strips and `UP` / `DOWN` markers to reveal their slopes without obscuring the runner; elevated data trails mark optional routes. Procedural towers form a dark architectural canyon while 192 layered streams of original SIGNAL//18 glyphs fall through 3D space at different speeds. The glyphs are an invented geometric writing system: open registration frames, circuit-like strokes, nodes, and diamonds, with no font dependency. WebGL traces the shared vectors into Canvas textures; deterministic Pillow-generated strips keep the native rain efficient. Individual matching sprites reinforce connection recovery. Electric-blue rain and track lighting contrast with violet obstacle grids, ice-blue shard facets, cyan Magnet fields, and amber Boost/turn cues.
 
 The UI uses monospaced typography, thin one-pixel borders, small system annotations, and generous negative space. Menus intentionally leave most of the animated world visible. A restrained scanline/vignette pass unifies the scene without obscuring hazards.
 
@@ -97,5 +97,5 @@ The UI uses monospaced typography, thin one-pixel borders, small system annotati
 1. **Game feel pass:** coyote time, input buffering, near-miss bonuses, footstep sounds, and a music layer.
 2. **Run variety:** branching elevated sectors, moving sentinels, curved-track illusions, and timed firewall warnings.
 3. **Progression:** unlockable runner palettes, shard-powered abilities, daily seeded runs, and local achievements.
-4. **Content:** additional environment profiles (archive, reactor, core) while preserving the same green-code visual grammar.
+4. **Content:** additional environment profiles (archive, reactor, core) while preserving the same blue-signal visual grammar.
 5. **Release hardening:** on-device performance profiling, object pooling, gamepad navigation, localisation, and export presets for desktop/mobile.

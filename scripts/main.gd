@@ -1030,6 +1030,7 @@ func _run_smoke_test() -> void:
 	assert(player.skeleton.find_bone("l hand_030") >= 0 and player.skeleton.find_bone("r hand_011") >= 0)
 	assert(player.skeleton.find_bone("l foot_049") >= 0 and player.skeleton.find_bone("r foot_053") >= 0)
 	assert(world.glyph_streams.size() == 192)
+	assert(world.rain_maps.size() == 18)
 	_assert_shard_placement() # Authored opening, including its centre barrier arc.
 	_assert_barrier_arc_collectible()
 	_move_lane(-1)
@@ -1600,6 +1601,10 @@ func _run_smoke_test() -> void:
 	assert("CONNECTION UNSTABLE" in hud.status_label.text)
 	assert(hud.flash.color.a > 0.0)
 	assert(player.visible_recovery_glyph_count() >= 6)
+	assert(player.recovery_glyphs.size() == 10)
+	for glyph_data in player.recovery_glyphs:
+		assert(glyph_data.node is Sprite3D)
+		assert(glyph_data.node.texture.get_width() == 128)
 	if not reduced_motion:
 		assert(shake_time > 0.0)
 	for i in 4:
