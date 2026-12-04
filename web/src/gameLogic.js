@@ -18,9 +18,12 @@ export const TURN_BARRIER_OFFSET = 4.65;
 export const TURN_CENTER_OFFSET = 4.65;
 export const POST_TURN_HAZARD_DISTANCE = 75;
 export const POST_TURN_HAZARD_Z = PLAYER_Z - POST_TURN_HAZARD_DISTANCE;
-export const POST_TURN_SAFE_SPAWN_Z = -20;
-export const POST_TURN_RECOVERY_SHARDS = 10;
-export const CAMERA_TURN_DURATION = 0.9;
+export const POST_TURN_SAFE_SPAWN_Z = -8;
+export const POST_TURN_RECOVERY_SHARDS = 16;
+export const POST_TURN_DETAIL_HILL_Z = -51;
+export const POST_TURN_DETAIL_SHARD_Z = -61.5;
+export const POST_TURN_DETAIL_SHARDS_PER_LANE = 4;
+export const CAMERA_TURN_DURATION = 1.15;
 export const POWERUP_Z_OFFSET = -10;
 export const SHARD_HEIGHT = 1.15;
 export const JUMP_VELOCITY = 11.5;
@@ -99,6 +102,24 @@ export function createPostTurnExitRow(rows) {
   return [...exit, ...trail];
 }
 
+/** Fill the space before the first hazard with coherent, non-damaging detail. */
+export function createPostTurnDetailRows(random = Math.random) {
+  const hill = createPattern(10, random).map((entity) => ({
+    ...entity, z: entity.z + POST_TURN_DETAIL_HILL_Z - SPAWN_Z,
+  }));
+  const trails = [];
+  for (let lane = 0; lane < 3; lane += 1) {
+    for (let index = 0; index < POST_TURN_DETAIL_SHARDS_PER_LANE; index += 1) {
+      trails.push({
+        kind: EntityKind.SHARD, lane,
+        z: POST_TURN_DETAIL_SHARD_Z - lane * 0.6 - index * 2.2,
+        y: SHARD_HEIGHT,
+      });
+    }
+  }
+  return [...hill, ...trails];
+}
+
 export function turnPatternForRow(rowIndex) {
   if (rowIndex <= 0 || rowIndex % TURN_ROW_INTERVAL !== 0) return null;
   return 13 + ((rowIndex / TURN_ROW_INTERVAL - 1) % 3);
@@ -109,10 +130,10 @@ export function turnAllows(turn, direction) {
   return turn === 'both' || (turn === 'left' && direction === -1) || (turn === 'right' && direction === 1);
 }
 
-/** Smooth camera-only motion, with zero angular speed at both ends. */
+/** Smooth camera-only motion, with zero speed and acceleration at both ends. */
 export function turnEase(progress) {
   const t = Math.max(0, Math.min(1, progress));
-  return t * t * (3 - 2 * t);
+  return t * t * t * (t * (t * 6 - 15) + 10);
 }
 
 /** Valid input wins; active Boost selects an open branch when input is absent or wrong. */

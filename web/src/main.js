@@ -6,7 +6,7 @@ import {
   DEATH_DURATION, DEATH_SLOW_SCALE, REDUCED_DEATH_DURATION, TURN_INPUT_DISTANCE,
   TURN_BARRIER_OFFSET, TURN_CENTER_OFFSET,
   CAMERA_TURN_DURATION, MAGNET_PULL, MAGNET_RANGE, EntityKind,
-  createPattern, createPostTurnExitRow, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
+  createPattern, createPostTurnDetailRows, createPostTurnExitRow, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
   resolveObstacleHit, resolveTurn, scoreFor, speedForDistance, collidesWith, laneForX,
   hitsRaisedPlatformSide, supportHeightAt, terrainDepth, turnEase, turnPatternForRow, wouldLeaveCauseway,
 } from './gameLogic.js';
@@ -323,8 +323,11 @@ function spawnPattern(postTurnExit = false) {
   const powerup = powerupForRow(rowIndex);
   rowIndex += 1;
   const generated = createPattern(pattern, Math.random, powerup);
-  const rows = postTurnExit ? createPostTurnExitRow(generated) : generated;
-  rowTerrainExtra = Math.max(0, terrainDepth(rows) - 17);
+  const rows = postTurnExit
+    ? [...createPostTurnExitRow(generated), ...createPostTurnDetailRows(Math.random)]
+    : generated;
+  // Additional safe exit detail must not delay the ordinary director cadence.
+  rowTerrainExtra = Math.max(0, terrainDepth(generated) - 17);
   for (const item of rows) {
     spawnEntity(item.kind, item.lane, item.z, item.y, item.length, item.startY, item.turn);
   }
@@ -883,8 +886,12 @@ function installTestHooks() {
             haloOpacity: player.ring.material.opacity,
             powerupHaloOpacity: player.powerupRingMaterial.opacity,
             signGain: world.horizon.material.color.r,
+            glyphGain: Math.max(...world.streams.map((stream) => stream.mesh.material.color.r)),
+            glyphOpacities: [Math.min(...world.streams.map((stream) => stream.mesh.material.opacity)),
+              Math.max(...world.streams.map((stream) => stream.mesh.material.opacity))],
             barricadeLuminance: factory.danger.color.r * 0.2126 + factory.danger.color.g * 0.7152 + factory.danger.color.b * 0.0722,
             terrainLuminance: factory.terrainGlow.color.r * 0.2126 + factory.terrainGlow.color.g * 0.7152 + factory.terrainGlow.color.b * 0.0722,
+            dimLuminance: world.mats.dim.color.r * 0.2126 + world.mats.dim.color.g * 0.7152 + world.mats.dim.color.b * 0.0722,
           },
           runnerScreen: {
             headX: headScreen.x, headY: headScreen.y,

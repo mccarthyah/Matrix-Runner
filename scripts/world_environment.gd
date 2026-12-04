@@ -5,8 +5,9 @@ const CHUNK_LENGTH := 24.0
 const CHUNK_COUNT := 9
 const TRACK_WIDTH := 9.6
 const LANES := [-2.8, 0.0, 2.8]
-const GLOW_STRENGTH := 0.75
-const GLOW_THRESHOLD := 0.5
+const GLOW_STRENGTH := 1.0
+const GLOW_THRESHOLD := 0.2
+const GLYPH_EMISSION := 1.8
 
 var atmosphere: Environment
 var chunks: Array[Node3D] = []
@@ -63,7 +64,7 @@ func _build_environment() -> void:
 	env.ambient_light_color = Color("1b4f87")
 	env.ambient_light_energy = 0.42
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	# Emissive halos, signs, and obstacle trim bloom at 75%, not full white.
+	# Emissive glyphs, halos, signs, and obstacle trim share the neon bloom.
 	env.glow_enabled = true
 	env.glow_intensity = GLOW_STRENGTH
 	env.glow_strength = 1.0
@@ -169,6 +170,10 @@ func _make_code_rain() -> void:
 			var material := StandardMaterial3D.new()
 			material.albedo_texture = texture
 			material.albedo_color = Color(1.0, 1.0, 1.0, opacity)
+			material.emission_enabled = true
+			material.emission = Color.WHITE
+			material.emission_texture = texture
+			material.emission_energy_multiplier = GLYPH_EMISSION
 			material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD

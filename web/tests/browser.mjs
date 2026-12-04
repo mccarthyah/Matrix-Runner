@@ -247,7 +247,7 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
   if (capture) await page.screenshot({ path: `${output}${capture}-complete.png` });
   const result = await page.evaluate(() => ({ snapshot: window.__MATRIX_RUNNER__.getSnapshot(), probe: window.__turnProbe }));
   if (result.snapshot.state === 'running' && result.snapshot.course.turnCount === 1) {
-    assert.ok(result.probe.minTransitionEntities > 0, 'the complete exit exists throughout camera steering');
+    assert.ok(result.probe.minTransitionEntities >= 41, 'the dense complete exit exists throughout camera steering');
     assert.equal(result.probe.minTransitionEntities, result.probe.maxTransitionEntities,
       'no entities pop in or disappear during the camera reveal');
     assert.equal(result.probe.settledExitRowCount, result.probe.maxTransitionEntities,
@@ -306,17 +306,20 @@ try {
     'the brighter white halo remains below white-out intensity');
   assert.ok(visual.shardVisual.ringChannels.every((channel) => channel > 0.85 && channel <= 1.2),
     'all white halo channels remain bright and bounded');
-  assert.equal(visual.glowVisual.strength, 0.75, 'bloom remains at restrained 75% strength');
-  assert.equal(visual.glowVisual.threshold, 0.5, 'colored neon trim clears the controlled glow threshold');
-  assert.equal(visual.glowVisual.radius, 0.6, 'bloom remains a soft local halo');
-  assert.equal(visual.glowVisual.haloOpacity, 0.75, 'the runner halo is translucent rather than fully bright');
-  assert.equal(visual.glowVisual.powerupHaloOpacity, 0.75, 'power-up halos share the restrained opacity');
-  assert.ok(visual.glowVisual.signGain > 1.3 && visual.glowVisual.signGain < 1.4,
-    'holographic signs have a modest HDR lift without a white material');
+  assert.equal(visual.glowVisual.strength, 1.0, 'the complete neon treatment uses full bloom strength');
+  assert.equal(visual.glowVisual.threshold, 0.2, 'colored neon and glyph layers clear the glow threshold');
+  assert.equal(visual.glowVisual.radius, 0.72, 'bloom spreads into a readable neon halo');
+  assert.equal(visual.glowVisual.haloOpacity, 0.85, 'the runner halo is bright but still translucent');
+  assert.equal(visual.glowVisual.powerupHaloOpacity, 0.85, 'power-up halos share the brighter translucent treatment');
+  assert.ok(visual.glowVisual.signGain >= 1.6, 'holographic signs have a strong HDR lift');
+  assert.ok(visual.glowVisual.glyphGain >= 1.8, 'glyph rain explicitly emits into the bloom pipeline');
+  assert.deepEqual(visual.glowVisual.glyphOpacities, [0.14, 0.62], 'faint trails remain subdued behind bright glyph heads');
   assert.ok(visual.glowVisual.barricadeLuminance > visual.glowVisual.threshold,
-    'violet barricade edges now register in bloom');
-  assert.ok(visual.glowVisual.terrainLuminance < visual.glowVisual.threshold,
-    'dim terrain seams remain outside the glow effect');
+    'violet barricade edges register in bloom');
+  assert.ok(visual.glowVisual.terrainLuminance > visual.glowVisual.threshold,
+    'blue terrain trim participates in the neon treatment');
+  assert.ok(visual.glowVisual.dimLuminance < visual.glowVisual.threshold,
+    'dark lane seams still remain outside the glow effect');
   assert.ok(visual.rainStreams >= 160, 'dense multi-layer glyph rain is active');
   assert.equal(visual.signalGlyphs, 18, 'the complete original SIGNAL//18 family is active');
   await page.screenshot({ path: `${output}menu.png` });
@@ -806,13 +809,14 @@ try {
   }
 
   const firstPostTurnRow = leftTurn.probe.recoveryRow;
-  assert.ok(firstPostTurnRow.length > 0);
+  assert.ok(firstPostTurnRow.length >= 41, 'the directed exit is densely populated before steering');
+  assert.equal(firstPostTurnRow.filter((entity) => entity.kind === 'ramp').length, 6, 'a complete three-lane hill fills the mid-exit');
+  assert.equal(firstPostTurnRow.filter((entity) => entity.kind === 'platform').length, 3, 'all elevated platforms are prebuilt with their ramps');
   const nearbyTrail = firstPostTurnRow.filter((entity) => entity.kind === 'shard' && entity.z > -45);
   assert.ok(nearbyTrail.length >= 10, 'the prebuilt exit adds a full nearby centre trail');
   assert.ok(nearbyTrail.every((entity) => entity.lane === 1));
   const reactionDistance = Math.min(...nearbyTrail.map((entity) => PLAYER_Z - entity.z));
-  assert.ok(reactionDistance >= 12 && reactionDistance < 45,
-    `harmless content uses the closer exit spawn, got ${reactionDistance}`);
+  assert.equal(reactionDistance, 12, 'harmless foreground content begins 12 metres from the runner');
   const firstHazard = firstPostTurnRow.find((entity) => ['barrier', 'beam', 'wall'].includes(entity.kind));
   assert.ok(firstHazard, `ordinary hazards remain in the recovery row: ${JSON.stringify(firstPostTurnRow)}`);
   const hazardDistance = PLAYER_Z - firstHazard.z;
@@ -851,11 +855,10 @@ try {
   assert.equal(reactionTurn.probe.maxApproachForwardEntities, 0, 'no director rows appear beyond an unresolved junction');
   assert.ok(reactionTurn.probe.maxTransitionEntities > 0, 'the prebuilt exit is present throughout camera steering');
   assert.equal(reactionTurn.snapshot.state, 'running');
-  assert.ok(reactionTurn.probe.postTurnRowCount > 0, 'the populated exit is ready immediately');
+  assert.ok(reactionTurn.probe.postTurnRowCount >= 41, 'the densely populated exit is ready immediately');
   assert.equal(reactionTurn.probe.postTurnUnsafe, false, 'exit hazards remain at least 75 metres away during the reveal');
   assert.equal(reactionTurn.probe.postTurnHasSafeContent, true, 'the prebuilt exit contains nearby shards or elevation');
-  assert.ok(reactionTurn.probe.reactionDistance >= 12 && reactionTurn.probe.reactionDistance < 45,
-    `the first recovery trail arrives promptly, got ${reactionTurn.probe.reactionDistance}`);
+  assert.equal(reactionTurn.probe.reactionDistance, 12, 'the foreground trail is present immediately after turning');
 
   const missedTurn = await exerciseTurn('left', 0, 'turn-missed-fatal', false, true);
   assert.equal(missedTurn.probe.queued, false);
