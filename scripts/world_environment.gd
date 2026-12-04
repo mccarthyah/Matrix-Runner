@@ -22,6 +22,8 @@ var horizon: Label3D
 var chunks: Array[Node3D] = []
 var glyph_streams: Array[Dictionary] = []
 var rain_maps: Array[Dictionary] = []
+var transition_gates: Array[Node3D] = []
+var transition_gate_material: StandardMaterial3D
 var rng := RandomNumberGenerator.new()
 var elapsed := 0.0
 var reduced_motion := false
@@ -54,6 +56,7 @@ func _ready() -> void:
 	set_area(0)
 
 func set_area(index: int) -> void:
+	clear_area_transition()
 	area_index = posmod(index, AREA_PROFILES.size())
 	area = AREA_PROFILES[area_index]
 	mat_edge.albedo_color = Color(area.accent)
@@ -64,8 +67,65 @@ func set_area(index: int) -> void:
 	mat_window.emission = Color(area.window)
 	atmosphere.background_color = Color(area.background)
 	atmosphere.fog_light_color = Color(area.fog)
-	horizon.text = "%s // %s\nDATA STREAM ONLINE" % [area.code, area.name]
-	horizon.modulate = Color(area.accent) * 1.35
+	_set_horizon(area)
+
+func set_area_transition(index: int, progress: float) -> void:
+	var target: Dictionary = AREA_PROFILES[posmod(index, AREA_PROFILES.size())]
+	var t := smoothstep(0.0, 1.0, clampf(progress, 0.0, 1.0))
+	mat_edge.albedo_color = Color(area.accent).lerp(Color(target.accent), t)
+	mat_edge.emission = mat_edge.albedo_color
+	mat_dim.albedo_color = Color(area.dim).lerp(Color(target.dim), t)
+	mat_dim.emission = mat_dim.albedo_color
+	mat_window.albedo_color = Color(area.window).lerp(Color(target.window), t)
+	mat_window.emission = mat_window.albedo_color
+	atmosphere.background_color = Color(area.background).lerp(Color(target.background), t)
+	atmosphere.fog_light_color = Color(area.fog).lerp(Color(target.fog), t)
+	_set_horizon(area if t < 0.5 else target)
+
+func create_area_transition(index: int, start_at: float, current_distance: float) -> void:
+	clear_area_transition()
+	var target: Dictionary = AREA_PROFILES[index]
+	transition_gate_material = _material(Color(target.accent), Color(target.accent), 1.2, 0.35)
+	for section in 4:
+		var gate := Node3D.new()
+		gate.name = "AreaTransition%d" % section
+		gate.position.z = 4.0 - (start_at - current_distance) - float(section) * 30.0
+		var gate_material := transition_gate_material.duplicate() as StandardMaterial3D
+		gate_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		gate.set_meta("transition_material", gate_material)
+		gate.set_meta("transition_labels", [])
+		for side in [-1, 1]:
+			_box(gate, Vector3(float(side) * 4.65, 2.15, 0), Vector3(0.11, 4.3, 0.11), gate_material)
+		_box(gate, Vector3(0, 4.3, 0), Vector3(9.4, 0.11, 0.11), gate_material)
+		_box(gate, Vector3(0, 0.025, 0), Vector3(9.3, 0.035, 0.2), gate_material)
+		if section == 0 or section == 3:
+			var sign := Label3D.new()
+			sign.text = "%s // %s" % [target.name, "TRANSITION" if section == 0 else "ONLINE"]
+			sign.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
+			sign.font_size = 42
+			sign.pixel_size = 0.009
+			sign.modulate = Color(target.accent) * 1.35
+			sign.outline_size = 0
+			sign.position = Vector3(0, 4.85, 0.04)
+			gate.add_child(sign)
+			var labels: Array = gate.get_meta("transition_labels")
+			labels.append(sign)
+			gate.set_meta("transition_labels", labels)
+		add_child(gate)
+		transition_gates.append(gate)
+
+func clear_area_transition() -> void:
+	for gate in transition_gates:
+		gate.queue_free()
+	transition_gates.clear()
+	transition_gate_material = null
+
+func _set_horizon(profile: Dictionary) -> void:
+	if horizon.get_meta("area_code", "") == profile.code:
+		return
+	horizon.set_meta("area_code", profile.code)
+	horizon.text = "%s // %s\nDATA STREAM ONLINE" % [profile.code, profile.name]
+	horizon.modulate = Color(profile.accent) * 1.35
 
 func _make_materials() -> void:
 	mat_floor = _material(Color("030914"), Color("000a24"), 0.35, 0.72)
@@ -235,6 +295,18 @@ func _make_code_rain() -> void:
 
 func advance(distance: float, delta: float) -> void:
 	elapsed += delta
+	for gate in transition_gates:
+		gate.position.z += distance
+		var fade := clampf((-gate.position.z - 1.0) / 12.0, 0.0, 1.0)
+		gate.visible = fade > 0.01
+		var gate_material: StandardMaterial3D = gate.get_meta("transition_material")
+		var gate_color := gate_material.albedo_color
+		gate_color.a = fade
+		gate_material.albedo_color = gate_color
+		for sign in gate.get_meta("transition_labels", []):
+			var sign_color: Color = sign.modulate
+			sign_color.a = fade * 0.9
+			sign.modulate = sign_color
 	for chunk in chunks:
 		chunk.position.z += distance
 		if chunk.position.z > CHUNK_LENGTH + 12.0:

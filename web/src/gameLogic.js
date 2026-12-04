@@ -10,8 +10,13 @@ export const BOOST_MULTIPLIER = 1.35;
 export const MAGNET_RANGE = 14;
 export const MAGNET_PULL = 12;
 export const POWERUP_ROW_INTERVAL = 10;
-export const TURN_MIN_DISTANCE = 320;
-export const TURN_MAX_DISTANCE = 480;
+export const TURN_MIN_DISTANCE = 640;
+export const TURN_MAX_DISTANCE = 960;
+export const AREA_TRANSITION_LENGTH = 90;
+export const AREA_TRANSITION_LEAD = 120;
+export const AREA_MIN_DISTANCE = 1200;
+export const AREA_MAX_DISTANCE = 1600;
+export const FIRST_AREA_TRANSITION_AT = 900;
 export const TURN_INPUT_DISTANCE = 22;
 export const TURN_BARRIER_OFFSET = 4.65;
 // The amber centre-lane strip sits on the approach side of the junction.
@@ -124,6 +129,15 @@ export function createPostTurnDetailRows(random = Math.random) {
 /** Select another long junction segment after the opening or a successful turn. */
 export function nextTurnDistance(fromDistance, random = Math.random) {
   return fromDistance + TURN_MIN_DISTANCE + random() * (TURN_MAX_DISTANCE - TURN_MIN_DISTANCE);
+}
+
+/** Area changes have their own much slower distance cadence, independent of turns. */
+export function nextAreaDistance(fromDistance, random = Math.random) {
+  return fromDistance + AREA_MIN_DISTANCE + random() * (AREA_MAX_DISTANCE - AREA_MIN_DISTANCE);
+}
+
+export function areaTransitionProgress(distance, startAt) {
+  return Math.max(0, Math.min(1, (distance - startAt) / AREA_TRANSITION_LENGTH));
 }
 
 export function turnAllows(turn, direction) {

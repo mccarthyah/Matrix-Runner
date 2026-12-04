@@ -6,9 +6,10 @@ import {
   DEATH_DURATION, DEATH_SLOW_SCALE, REDUCED_DEATH_DURATION, TURN_INPUT_DISTANCE,
   TURN_BARRIER_OFFSET, TURN_CENTER_OFFSET,
   CAMERA_TURN_DURATION, MAGNET_PULL, MAGNET_RANGE, EntityKind,
-  createPattern, createPostTurnDetailRows, createPostTurnExitRow, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
+  AREA_TRANSITION_LEAD, AREA_TRANSITION_LENGTH, FIRST_AREA_TRANSITION_AT,
+  areaTransitionProgress, createPattern, createPostTurnDetailRows, createPostTurnExitRow, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
   resolveObstacleHit, resolveTurn, scoreFor, speedForDistance, collidesWith, laneForX,
-  hitsRaisedPlatformSide, supportHeightAt, terrainDepth, turnEase, nextTurnDistance, wouldLeaveCauseway,
+  hitsRaisedPlatformSide, supportHeightAt, terrainDepth, turnEase, nextAreaDistance, nextTurnDistance, wouldLeaveCauseway,
 } from './gameLogic.js';
 import { AREA_PROFILES, DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer, loadRunnerModel } from './scene.js';
 import { SynthAudio } from './audio.js';
@@ -51,6 +52,9 @@ let score = 0;
 let speed = BASE_SPEED;
 let nextRowAt = 24;
 let nextTurnAt = Number.POSITIVE_INFINITY;
+let nextAreaAt = Number.POSITIVE_INFINITY;
+let areaTransition = null;
+let areaNotBefore = 0;
 let rowTerrainExtra = 0;
 let rowIndex = 0;
 let elapsed = 0;
@@ -96,7 +100,47 @@ function resetPowerups() {
 }
 
 function updateAreaHUD() {
-  $('area-label').textContent = `${world.area.code} // ${world.area.name}`;
+  if (areaTransition) {
+    const target = AREA_PROFILES[areaTransition.targetIndex];
+    $('area-label').textContent = distance < areaTransition.startAt
+      ? `${target.code} // LINK IN ${Math.ceil(areaTransition.startAt - distance)} M`
+      : `${world.area.name} → ${target.name} // ${Math.round(areaTransition.progress * 100)}%`;
+  } else {
+    $('area-label').textContent = `${world.area.code} // ${world.area.name}`;
+  }
+}
+
+function updateAreaDirector() {
+  if (!areaTransition && Number.isFinite(nextAreaAt) && !hasPendingTurn()
+    && distance >= Math.max(areaNotBefore, nextAreaAt - AREA_TRANSITION_LEAD)) {
+    const startAt = distance <= nextAreaAt ? nextAreaAt : distance + AREA_TRANSITION_LEAD;
+    const targetIndex = (world.areaIndex + 1) % AREA_PROFILES.length;
+    areaTransition = { targetIndex, startAt, progress: 0, started: false };
+    // Reserve the whole straightaway before creating its gates. A junction can
+    // neither spawn nor resolve inside the approach/transition section.
+    if (Number.isFinite(nextTurnAt)) {
+      nextTurnAt = Math.max(nextTurnAt, startAt + AREA_TRANSITION_LENGTH + 180);
+    }
+    world.createAreaTransition(targetIndex, startAt, distance);
+    showToast(`${AREA_PROFILES[targetIndex].name} // TRANSITION AHEAD`, 1.5);
+  }
+  if (!areaTransition) return;
+  areaTransition.progress = areaTransitionProgress(distance, areaTransition.startAt);
+  if (distance >= areaTransition.startAt) {
+    if (!areaTransition.started) {
+      areaTransition.started = true;
+      showToast(`${AREA_PROFILES[areaTransition.targetIndex].name} // LINKING`, 1.2);
+    }
+    world.setAreaTransition(areaTransition.targetIndex, areaTransition.progress);
+  }
+  if (areaTransition.progress >= 1) {
+    const targetIndex = areaTransition.targetIndex;
+    areaTransition = null;
+    world.setArea(targetIndex);
+    nextAreaAt = nextAreaDistance(distance);
+    showToast(`${world.area.name} // ONLINE`, 1.4);
+  }
+  updateAreaHUD();
 }
 
 function resetCourse() {
@@ -109,6 +153,9 @@ function resetCourse() {
   lastTurnDirection = 0;
   lastTurnAutomatic = false;
   activeTurn = null;
+  areaTransition = null;
+  nextAreaAt = Number.POSITIVE_INFINITY;
+  areaNotBefore = 0;
   player.turnYaw = 0;
   world.setArea(0);
   updateAreaHUD();
@@ -138,8 +185,7 @@ function beginTurn(direction, junction, automatic = false) {
   courseRoot.updateMatrixWorld(true);
   courseHeading += angle;
   turnCount += 1;
-  world.setArea(turnCount % AREA_PROFILES.length);
-  updateAreaHUD();
+  areaNotBefore = distance + 180;
   nextTurnAt = nextTurnDistance(distance);
   lastTurnDirection = direction;
   lastTurnAutomatic = automatic;
@@ -151,8 +197,8 @@ function beginTurn(direction, junction, automatic = false) {
   scheduleNextRow();
   world.setForwardLimit(null);
   showToast(automatic
-    ? `${world.area.name} // BOOST ${direction < 0 ? 'LEFT' : 'RIGHT'} AUTO-TURN`
-    : `${world.area.name} // ${direction < 0 ? 'LEFT' : 'RIGHT'} TURN 90°`, 1.4);
+    ? `BOOST // ${direction < 0 ? 'LEFT' : 'RIGHT'} AUTO-TURN`
+    : `${direction < 0 ? 'LEFT' : 'RIGHT'} TURN // 90°`, 1.2);
   audio.play('move');
 }
 
@@ -225,6 +271,7 @@ function startRun() {
   speed = BASE_SPEED;
   nextRowAt = testMode ? Number.POSITIVE_INFINITY : 24;
   nextTurnAt = testMode ? Number.POSITIVE_INFINITY : nextTurnDistance(0);
+  nextAreaAt = testMode ? Number.POSITIVE_INFINITY : FIRST_AREA_TRANSITION_AT;
   rowTerrainExtra = 0;
   rowIndex = 0;
   elapsed = 0;
@@ -328,7 +375,7 @@ function spawnBarrier(lane, z = SPAWN_Z) {
 }
 
 function spawnPattern(postTurnExit = false) {
-  const scheduledTurn = !postTurnExit && distance >= nextTurnAt ? 13 + (turnCount % 3) : null;
+  const scheduledTurn = !postTurnExit && !areaTransition && distance >= nextTurnAt ? 13 + (turnCount % 3) : null;
   if (scheduledTurn !== null) nextTurnAt = Number.POSITIVE_INFINITY;
   let pattern = scheduledTurn ?? Math.floor(Math.random() * STANDARD_PATTERN_COUNT);
   if (scheduledTurn === null && rowIndex < 2) pattern = [0, 6, 7][rowIndex];
@@ -558,6 +605,7 @@ function updateHUD() {
   app.classList.toggle('is-stumbling', unstable);
   $('signal-status').classList.toggle('is-unstable', unstable);
   $('signal-label').textContent = unstable ? `CONNECTION UNSTABLE // ${Math.ceil(stumbleTime)}s` : 'SIGNAL STABLE';
+  updateAreaHUD();
 }
 
 function showToast(text, duration = 1.2) {
@@ -659,6 +707,7 @@ function animate(now) {
     player.tick(delta, speed, elapsed, supportHeight);
     player.updatePowerups(delta, magnetTime > 0, boostTime > 0, progress.reducedMotion);
     updateEntities(travel, delta);
+    if (state === State.RUNNING) updateAreaDirector();
     updateJunctionVisibility();
     recoveryGlyphs.update(delta, stumbleTime > 0, progress.reducedMotion);
     if (state === State.RUNNING && distance >= nextRowAt && !hasPendingTurn()) {
@@ -820,7 +869,13 @@ function installTestHooks() {
       return {
         state, distance, shards, score, speed, stumbleTime, magnetTime, boostTime, smashedObstacles, shakeTime, flashOpacity,
         deathTime, deathScale,
-        area: { index: world.areaIndex, code: world.area.code, name: world.area.name, hud: $('area-label').textContent },
+        area: {
+          index: world.areaIndex, code: world.area.code, name: world.area.name, hud: $('area-label').textContent,
+          transition: areaTransition ? {
+            targetIndex: areaTransition.targetIndex, targetName: AREA_PROFILES[areaTransition.targetIndex].name,
+            startAt: areaTransition.startAt, progress: areaTransition.progress, started: areaTransition.started,
+          } : null,
+        },
         course: {
           heading: courseHeading, cameraHeading, turnCount, lastTurnDirection, lastTurnAutomatic,
           turning: Boolean(activeTurn), turnProgress: activeTurn?.progress ?? 0,
@@ -845,6 +900,12 @@ function installTestHooks() {
         },
         renderer: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
         visual: {
+          areaVisual: {
+            gateCount: world.transitionGates.length,
+            visibleGateCount: world.transitionGates.filter((gate) => gate.visible).length,
+            edgeChannels: [world.mats.edge.color.r, world.mats.edge.color.g, world.mats.edge.color.b],
+            fogChannels: [world.scene.fog.color.r, world.scene.fog.color.g, world.scene.fog.color.b],
+          },
           rainStreams: world.streams.length, signalGlyphs: world.glyphCount,
           runnerHead: player.head.isSkinnedMesh ? 'SkinnedMesh' : player.head.geometry.type,
           runnerHeight: player.height, headRadius: player.headRadius, runnerVisible: player.visual.visible,
@@ -979,9 +1040,15 @@ function installTestHooks() {
     setNextRowAt: (value) => {
       nextRowAt = Math.max(0, Number(value) || 0);
     },
-    getDirectorState: () => ({ nextRowAt, nextTurnAt, rowIndex, distance }),
+    getDirectorState: () => ({
+      nextRowAt, nextTurnAt, nextAreaAt, areaNotBefore,
+      areaTransitionStart: areaTransition?.startAt ?? null, rowIndex, distance,
+    }),
     setNextTurnAt: (value) => {
       nextTurnAt = Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : Number.POSITIVE_INFINITY;
+    },
+    setNextAreaAt: (value) => {
+      nextAreaAt = Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : Number.POSITIVE_INFINITY;
     },
     setStumbleTime: (value) => {
       stumbleTime = Math.max(0, Number(value) || 0);

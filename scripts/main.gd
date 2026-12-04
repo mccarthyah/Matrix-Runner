@@ -22,8 +22,13 @@ const DEATH_SLOW_SCALE := 0.18
 const MAGNET_RANGE := 14.0
 const MAGNET_PULL := 12.0
 const POWERUP_ROW_INTERVAL := 10
-const TURN_MIN_DISTANCE := 320.0
-const TURN_MAX_DISTANCE := 480.0
+const TURN_MIN_DISTANCE := 640.0
+const TURN_MAX_DISTANCE := 960.0
+const AREA_TRANSITION_LENGTH := 90.0
+const AREA_TRANSITION_LEAD := 120.0
+const AREA_MIN_DISTANCE := 1200.0
+const AREA_MAX_DISTANCE := 1600.0
+const FIRST_AREA_TRANSITION_AT := 900.0
 const TURN_INPUT_DISTANCE := 22.0
 const TURN_BARRIER_OFFSET := 4.65
 const TURN_CENTER_OFFSET := 4.65
@@ -75,6 +80,9 @@ var speed := BASE_SPEED
 var elapsed := 0.0
 var next_row_at := 24.0
 var next_turn_at := INF
+var next_area_at := INF
+var area_transition: Dictionary = {}
+var area_not_before := 0.0
 var row_terrain_extra := 0.0
 var row_index := 0
 var total_shards := 0
@@ -166,7 +174,39 @@ func _connect_ui() -> void:
 	hud.motion_toggled.connect(_toggle_motion)
 
 func _update_area_hud() -> void:
-	hud.set_area(world.area.code, world.area.name)
+	if not area_transition.is_empty():
+		var target: Dictionary = world.AREA_PROFILES[int(area_transition.target_index)]
+		if distance < float(area_transition.start_at):
+			hud.set_area(target.code, "LINK IN %d M" % ceili(area_transition.start_at - distance))
+		else:
+			hud.set_area("AREA LINK", "%s → %s // %d%%" % [world.area.name, target.name, roundi(float(area_transition.progress) * 100.0)])
+	else:
+		hud.set_area(world.area.code, world.area.name)
+
+func _update_area_director() -> void:
+	if area_transition.is_empty() and not is_inf(next_area_at) and not _has_pending_turn() and distance >= maxf(area_not_before, next_area_at - AREA_TRANSITION_LEAD):
+		var start_at := next_area_at if distance <= next_area_at else distance + AREA_TRANSITION_LEAD
+		var target_index: int = (world.area_index + 1) % world.AREA_PROFILES.size()
+		area_transition = {"target_index": target_index, "start_at": start_at, "progress": 0.0, "started": false}
+		if not is_inf(next_turn_at):
+			next_turn_at = maxf(next_turn_at, start_at + AREA_TRANSITION_LENGTH + 180.0)
+		world.create_area_transition(target_index, start_at, distance)
+		hud.show_toast("%s // TRANSITION AHEAD" % world.AREA_PROFILES[target_index].name, 1.5)
+	if area_transition.is_empty():
+		return
+	area_transition.progress = clampf((distance - float(area_transition.start_at)) / AREA_TRANSITION_LENGTH, 0.0, 1.0)
+	if distance >= float(area_transition.start_at):
+		if not area_transition.started:
+			area_transition.started = true
+			hud.show_toast("%s // LINKING" % world.AREA_PROFILES[int(area_transition.target_index)].name, 1.2)
+		world.set_area_transition(int(area_transition.target_index), float(area_transition.progress))
+	if float(area_transition.progress) >= 1.0:
+		var target_index := int(area_transition.target_index)
+		area_transition = {}
+		world.set_area(target_index)
+		next_area_at = _next_area_distance(distance)
+		hud.show_toast("%s // ONLINE" % world.area.name, 1.4)
+	_update_area_hud()
 
 func _reset_course() -> void:
 	course_root.transform = Transform3D.IDENTITY
@@ -176,6 +216,9 @@ func _reset_course() -> void:
 	last_turn_direction = 0
 	last_turn_automatic = false
 	active_turn = {}
+	area_transition = {}
+	next_area_at = INF
+	area_not_before = 0.0
 	player.turn_yaw = 0.0
 	world.set_area(0)
 	_update_area_hud()
@@ -202,8 +245,7 @@ func _begin_turn(direction: int, junction: Node3D, automatic: bool = false) -> v
 	course_root.global_transform = rotated
 	course_heading += angle
 	turn_count += 1
-	world.set_area(turn_count % world.AREA_PROFILES.size())
-	_update_area_hud()
+	area_not_before = distance + 180.0
 	next_turn_at = _next_turn_distance(distance)
 	last_turn_direction = direction
 	last_turn_automatic = automatic
@@ -214,8 +256,8 @@ func _begin_turn(direction: int, junction: Node3D, automatic: bool = false) -> v
 	_spawn_pattern(-1, true)
 	_schedule_next_row()
 	world.set_forward_limit(null)
-	var turn_label := "%s // BOOST %s AUTO-TURN" % [world.area.name, "LEFT" if direction < 0 else "RIGHT"] if automatic else "%s // %s TURN 90°" % [world.area.name, "LEFT" if direction < 0 else "RIGHT"]
-	hud.show_toast(turn_label, 1.4)
+	var turn_label := "BOOST // " + ("LEFT" if direction < 0 else "RIGHT") + " AUTO-TURN" if automatic else ("LEFT" if direction < 0 else "RIGHT") + " TURN // 90°"
+	hud.show_toast(turn_label, 1.2)
 	audio.play("move")
 
 func _update_turn(delta: float, travel: float) -> void:
@@ -272,6 +314,7 @@ func start_run() -> void:
 	death_scale = 1.0
 	next_row_at = 24.0
 	next_turn_at = INF if test_mode else _next_turn_distance(0.0)
+	next_area_at = INF if test_mode else FIRST_AREA_TRANSITION_AT
 	row_terrain_extra = 0.0
 	row_index = 0
 	state = State.RUNNING
@@ -392,6 +435,8 @@ func _physics_process(delta: float) -> void:
 			player.update_powerup_effects(delta, magnet_time > 0.0, boost_time > 0.0, reduced_motion)
 			_update_camera(delta)
 			_update_entities(travel, delta)
+			if state == State.RUNNING:
+				_update_area_director()
 			_update_junction_visibility()
 			if state != State.RUNNING:
 				return
@@ -508,7 +553,7 @@ func _spawn_turn(direction: String, z: float = SPAWN_Z) -> Node3D:
 
 func _spawn_pattern(pattern_override: int = -1, post_turn_exit: bool = false) -> void:
 	var first_new_entity := entities.size()
-	var scheduled_turn := 13 + (turn_count % 3) if pattern_override < 0 and not post_turn_exit and distance >= next_turn_at else -1
+	var scheduled_turn := 13 + (turn_count % 3) if pattern_override < 0 and not post_turn_exit and area_transition.is_empty() and distance >= next_turn_at else -1
 	if scheduled_turn >= 0:
 		next_turn_at = INF
 	var pattern := pattern_override if pattern_override >= 0 else (scheduled_turn if scheduled_turn >= 0 else rng.randi_range(0, STANDARD_PATTERN_COUNT - 1))
@@ -600,6 +645,9 @@ func _schedule_next_row() -> void:
 
 func _next_turn_distance(from_distance: float) -> float:
 	return from_distance + rng.randf_range(TURN_MIN_DISTANCE, TURN_MAX_DISTANCE)
+
+func _next_area_distance(from_distance: float) -> float:
+	return from_distance + rng.randf_range(AREA_MIN_DISTANCE, AREA_MAX_DISTANCE)
 
 func _turn_allows(turn: String, direction: int) -> bool:
 	if direction != -1 and direction != 1:
@@ -1554,7 +1602,7 @@ func _run_smoke_test() -> void:
 		assert(saw_boost, "Boost was active at the junction")
 		assert(state == State.RUNNING and not player.shatter_active)
 		assert(turn_count == 1 and last_turn_direction == fixture[2])
-		assert(world.area_index == 1 and hud.area_label.text.contains("THE ARCHIVE"))
+		assert(world.area_index == 0 and hud.area_label.text.contains("NEON CAUSEWAY"), "Turns never switch environments")
 		assert(absf(course_heading - float(fixture[3])) < 0.001)
 		var expected_automatic: bool = fixture[0] != "both" or fixture[1] == 0
 		assert(last_turn_automatic == expected_automatic)
@@ -1576,10 +1624,35 @@ func _run_smoke_test() -> void:
 	rng.seed = 0x4d415452
 	var first_turn_at := _next_turn_distance(100.0)
 	var second_turn_at := _next_turn_distance(first_turn_at)
-	assert(first_turn_at >= 420.0 and first_turn_at <= 580.0)
+	assert(first_turn_at >= 740.0 and first_turn_at <= 1060.0)
 	assert(second_turn_at - first_turn_at >= TURN_MIN_DISTANCE and second_turn_at - first_turn_at <= TURN_MAX_DISTANCE)
 	assert(not is_equal_approx(first_turn_at - 100.0, second_turn_at - first_turn_at))
 	rng.state = saved_rng_state
+	var area_rng_state := rng.state
+	start_run()
+	_clear_entities()
+	next_row_at = 100000.0
+	next_turn_at = INF
+	next_area_at = 120.0
+	_update_area_director()
+	assert(not area_transition.is_empty() and float(area_transition.start_at) == 120.0)
+	assert(world.transition_gates.size() == 4 and world.area_index == 0 and turn_count == 0)
+	var source_edge: Color = world.mat_edge.albedo_color
+	distance = 165.0
+	_update_area_director()
+	assert(area_transition.started and is_equal_approx(float(area_transition.progress), 0.5))
+	assert(world.mat_edge.albedo_color != source_edge and world.area_index == 0)
+	assert(hud.area_label.text.contains("AREA LINK"))
+	world.transition_gates[1].position.z = 0.0
+	world.advance(0.0, 0.0)
+	assert(not world.transition_gates[1].visible, "Near transition gates dissolve before crossing the camera")
+	distance = 210.0
+	_update_area_director()
+	assert(area_transition.is_empty() and world.transition_gates.is_empty())
+	assert(world.area_index == 1 and turn_count == 0, "A straightaway transition changes area without a turn")
+	assert(hud.area_label.text.contains("THE ARCHIVE"))
+	assert(next_area_at - distance >= AREA_MIN_DISTANCE and next_area_at - distance <= AREA_MAX_DISTANCE)
+	rng.state = area_rng_state
 	_clear_entities()
 	_spawn_pattern(0)
 	var filler_count := 0
