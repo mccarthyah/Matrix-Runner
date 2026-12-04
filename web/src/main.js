@@ -8,9 +8,9 @@ import {
   CAMERA_TURN_DURATION, MAGNET_PULL, MAGNET_RANGE, EntityKind,
   createPattern, createPostTurnDetailRows, createPostTurnExitRow, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
   resolveObstacleHit, resolveTurn, scoreFor, speedForDistance, collidesWith, laneForX,
-  hitsRaisedPlatformSide, supportHeightAt, terrainDepth, turnEase, turnPatternForRow, wouldLeaveCauseway,
+  hitsRaisedPlatformSide, supportHeightAt, terrainDepth, turnEase, nextTurnDistance, wouldLeaveCauseway,
 } from './gameLogic.js';
-import { DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer, loadRunnerModel } from './scene.js';
+import { AREA_PROFILES, DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer, loadRunnerModel } from './scene.js';
 import { SynthAudio } from './audio.js';
 import { loadProgress, saveProgress } from './storage.js';
 
@@ -50,6 +50,7 @@ let shards = 0;
 let score = 0;
 let speed = BASE_SPEED;
 let nextRowAt = 24;
+let nextTurnAt = Number.POSITIVE_INFINITY;
 let rowTerrainExtra = 0;
 let rowIndex = 0;
 let elapsed = 0;
@@ -94,6 +95,10 @@ function resetPowerups() {
   app.classList.remove('is-magnetized', 'is-boosting');
 }
 
+function updateAreaHUD() {
+  $('area-label').textContent = `${world.area.code} // ${world.area.name}`;
+}
+
 function resetCourse() {
   courseRoot.position.set(0, 0, 0);
   courseRoot.quaternion.identity();
@@ -105,6 +110,8 @@ function resetCourse() {
   lastTurnAutomatic = false;
   activeTurn = null;
   player.turnYaw = 0;
+  world.setArea(0);
+  updateAreaHUD();
   world.setForwardLimit(null);
   camera.position.set(1.2, 4.8, 12.5);
   camera.lookAt(0, 1.35, -7);
@@ -131,6 +138,9 @@ function beginTurn(direction, junction, automatic = false) {
   courseRoot.updateMatrixWorld(true);
   courseHeading += angle;
   turnCount += 1;
+  world.setArea(turnCount % AREA_PROFILES.length);
+  updateAreaHUD();
+  nextTurnAt = nextTurnDistance(distance);
   lastTurnDirection = direction;
   lastTurnAutomatic = automatic;
   activeTurn = {
@@ -141,8 +151,8 @@ function beginTurn(direction, junction, automatic = false) {
   scheduleNextRow();
   world.setForwardLimit(null);
   showToast(automatic
-    ? `BOOST // ${direction < 0 ? 'LEFT' : 'RIGHT'} AUTO-TURN`
-    : `${direction < 0 ? 'LEFT' : 'RIGHT'} TURN // 90°`, 1.2);
+    ? `${world.area.name} // BOOST ${direction < 0 ? 'LEFT' : 'RIGHT'} AUTO-TURN`
+    : `${world.area.name} // ${direction < 0 ? 'LEFT' : 'RIGHT'} TURN 90°`, 1.4);
   audio.play('move');
 }
 
@@ -214,6 +224,7 @@ function startRun() {
   score = 0;
   speed = BASE_SPEED;
   nextRowAt = testMode ? Number.POSITIVE_INFINITY : 24;
+  nextTurnAt = testMode ? Number.POSITIVE_INFINITY : nextTurnDistance(0);
   rowTerrainExtra = 0;
   rowIndex = 0;
   elapsed = 0;
@@ -317,9 +328,10 @@ function spawnBarrier(lane, z = SPAWN_Z) {
 }
 
 function spawnPattern(postTurnExit = false) {
-  const scheduledTurn = turnPatternForRow(rowIndex);
+  const scheduledTurn = !postTurnExit && distance >= nextTurnAt ? 13 + (turnCount % 3) : null;
+  if (scheduledTurn !== null) nextTurnAt = Number.POSITIVE_INFINITY;
   let pattern = scheduledTurn ?? Math.floor(Math.random() * STANDARD_PATTERN_COUNT);
-  if (rowIndex < 2) pattern = [0, 6, 7][rowIndex];
+  if (scheduledTurn === null && rowIndex < 2) pattern = [0, 6, 7][rowIndex];
   const powerup = powerupForRow(rowIndex);
   rowIndex += 1;
   const generated = createPattern(pattern, Math.random, powerup);
@@ -808,6 +820,7 @@ function installTestHooks() {
       return {
         state, distance, shards, score, speed, stumbleTime, magnetTime, boostTime, smashedObstacles, shakeTime, flashOpacity,
         deathTime, deathScale,
+        area: { index: world.areaIndex, code: world.area.code, name: world.area.name, hud: $('area-label').textContent },
         course: {
           heading: courseHeading, cameraHeading, turnCount, lastTurnDirection, lastTurnAutomatic,
           turning: Boolean(activeTurn), turnProgress: activeTurn?.progress ?? 0,
@@ -966,7 +979,10 @@ function installTestHooks() {
     setNextRowAt: (value) => {
       nextRowAt = Math.max(0, Number(value) || 0);
     },
-    getDirectorState: () => ({ nextRowAt, rowIndex, distance }),
+    getDirectorState: () => ({ nextRowAt, nextTurnAt, rowIndex, distance }),
+    setNextTurnAt: (value) => {
+      nextTurnAt = Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : Number.POSITIVE_INFINITY;
+    },
     setStumbleTime: (value) => {
       stumbleTime = Math.max(0, Number(value) || 0);
       updateHUD();

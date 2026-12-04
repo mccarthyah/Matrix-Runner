@@ -7,13 +7,13 @@ import {
   JUMP_APEX_TIME, MAGNET_DURATION, MAGNET_PULL, MAGNET_RANGE,
   PLAYER_COLLECTION_HEIGHT, POWERUP_ROW_INTERVAL, POWERUP_Z_OFFSET,
   STUMBLE_DURATION, EntityKind, GROUND_SNAP_DISTANCE, RAMP_LENGTH,
-  PATTERN_COUNT, PLATFORM_HEIGHT, STANDARD_PATTERN_COUNT, TERRAIN_POWERUP_Z_OFFSET, TURN_ROW_INTERVAL,
+  PATTERN_COUNT, PLATFORM_HEIGHT, STANDARD_PATTERN_COUNT, TERRAIN_POWERUP_Z_OFFSET, TURN_MIN_DISTANCE, TURN_MAX_DISTANCE,
   SPAWN_Z, POST_TURN_SAFE_SPAWN_Z, POST_TURN_RECOVERY_SHARDS, POST_TURN_HAZARD_DISTANCE,
   POST_TURN_DETAIL_HILL_Z, POST_TURN_DETAIL_SHARDS_PER_LANE,
   CAMERA_TURN_DURATION, TURN_BARRIER_OFFSET, PLAYER_Z,
   clampLane, collidesWith, createPattern, createPostTurnDetailRows, createPostTurnExitRow, deathTimeScale,
   isObstacleKind, isPowerupKind, isTerrainKind, jumpHeightAt,
-  powerupDuration, powerupForRow, resolveTurn, turnAllows, turnEase, turnPatternForRow,
+  powerupDuration, powerupForRow, resolveTurn, turnAllows, turnEase, nextTurnDistance,
   resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
   shardsClearSolids, speedForDistance, stepVertical, hitsRaisedPlatformSide, supportHeightAt, terrainDepth, terrainSurfaceHeightAt,
   wouldLeaveCauseway,
@@ -99,12 +99,13 @@ test('post-turn exit is one atomic populated row with hazards exactly 75 metres 
   for (let pattern = 0; pattern < STANDARD_PATTERN_COUNT; pattern += 1) {
     const original = createPattern(pattern, () => 0.42, EntityKind.MAGNET);
     const snapshot = structuredClone(original);
-    const expected = original.map((entity) => ({ ...entity, z: entity.z + offset }));
+    const expected = original.filter((entity) => !entity.gapFill).map((entity) => ({ ...entity, z: entity.z + offset }));
     const exit = createPostTurnExitRow(original);
     assert.deepEqual(original, snapshot, 'building the exit does not mutate the source pattern');
-    assert.deepEqual(exit.slice(0, original.length), expected, `pattern ${pattern} moves every ordinary element together`);
-    assert.equal(exit.length, original.length + POST_TURN_RECOVERY_SHARDS);
-    const trail = exit.slice(original.length);
+    assert.deepEqual(exit.slice(0, expected.length), expected, `pattern ${pattern} moves every authored ordinary element together`);
+    assert.equal(exit.length, expected.length + POST_TURN_RECOVERY_SHARDS);
+    assert.equal(exit.some((entity) => entity.gapFill), false, 'ordinary fillers do not dilute the dedicated dense exit');
+    const trail = exit.slice(expected.length);
     trail.forEach((entity, index) => {
       assert.equal(entity.kind, EntityKind.SHARD);
       assert.equal(entity.lane, 1, 'the re-centred runner receives a readable centre trail');
@@ -141,7 +142,29 @@ test('post-turn detail densely fills the safe approach without adding hazards', 
   }
 });
 
-test('power-ups alternate less often and never overlap junction rows', () => {
+test('sparse ordinary rows gain a short, safely separated approach trail', () => {
+  for (let pattern = 0; pattern <= 8; pattern += 1) {
+    for (let sample = 0; sample < 100; sample += 1) {
+      const rows = createPattern(pattern);
+      const fillers = rows.filter((entity) => entity.gapFill);
+      assert.equal(fillers.length, 4, `pattern ${pattern} receives four approach shards`);
+      assert.equal(new Set(fillers.map((entity) => entity.lane)).size, 1);
+      fillers.forEach((entity, index) => {
+        assert.equal(entity.kind, EntityKind.SHARD);
+        assert.equal(entity.y, 1.15);
+        assert.ok(Math.abs(entity.z - (SPAWN_Z + 12 - index * 2.2)) < 1e-9);
+      });
+      assert.equal(shardsClearSolids(rows), true, `pattern ${pattern} fillers never intersect solids`);
+      assert.equal(rowHasSolution(rows), true);
+    }
+  }
+  for (let pattern = 9; pattern < PATTERN_COUNT; pattern += 1) {
+    assert.equal(createPattern(pattern).some((entity) => entity.gapFill), false,
+      'terrain and junction layouts retain their authored composition');
+  }
+});
+
+test('power-ups alternate on their own cadence, independently of junction timing', () => {
   assert.equal(POWERUP_ROW_INTERVAL, 10);
   assert.equal(powerupForRow(0), null);
   assert.equal(powerupForRow(5), null);
@@ -150,11 +173,11 @@ test('power-ups alternate less often and never overlap junction rows', () => {
   assert.equal(powerupForRow(20), EntityKind.BOOST);
   assert.equal(powerupForRow(30), EntityKind.MAGNET);
   assert.equal(powerupForRow(60), EntityKind.BOOST);
-  assert.equal(powerupForRow(70), null, 'junction rows reserve the track for turn input');
-  assert.equal(powerupForRow(80), EntityKind.MAGNET, 'a skipped junction does not break the alternation');
-  assert.equal(powerupForRow(90), EntityKind.BOOST);
-  assert.equal(powerupForRow(100), EntityKind.MAGNET);
-  assert.equal(powerupForRow(140), null);
+  assert.equal(powerupForRow(70), EntityKind.MAGNET);
+  assert.equal(powerupForRow(80), EntityKind.BOOST);
+  assert.equal(powerupForRow(90), EntityKind.MAGNET);
+  assert.equal(powerupForRow(100), EntityKind.BOOST);
+  assert.equal(powerupForRow(140), EntityKind.BOOST);
   assert.equal(powerupForRow(150), EntityKind.MAGNET);
   assert.equal(powerupForRow(160), EntityKind.BOOST);
   assert.equal(powerupDuration(EntityKind.MAGNET), MAGNET_DURATION);
@@ -162,14 +185,16 @@ test('power-ups alternate less often and never overlap junction rows', () => {
   assert.equal(powerupDuration(EntityKind.SHARD), 0);
 });
 
-test('director schedules left, right, and two-way 90 degree junctions', () => {
-  assert.equal(TURN_ROW_INTERVAL, 7);
-  assert.equal(turnPatternForRow(0), null);
-  assert.equal(turnPatternForRow(6), null);
-  assert.equal(turnPatternForRow(7), 13);
-  assert.equal(turnPatternForRow(14), 14);
-  assert.equal(turnPatternForRow(21), 15);
-  assert.equal(turnPatternForRow(28), 13);
+test('director randomizes long junction distances and retains all three turn types', () => {
+  assert.equal(TURN_MIN_DISTANCE, 320);
+  assert.equal(TURN_MAX_DISTANCE, 480);
+  assert.equal(nextTurnDistance(100, () => 0), 420);
+  assert.equal(nextTurnDistance(100, () => 1), 580);
+  assert.equal(nextTurnDistance(0, () => 0.5), 400);
+  const values = [0, 0.25, 0.5, 0.75, 0.999];
+  const scheduled = values.map((value) => nextTurnDistance(200, () => value));
+  assert.equal(new Set(scheduled).size, values.length, 'successive segments are not a fixed interval');
+  assert.ok(scheduled.every((value) => value - 200 >= 320 && value - 200 <= 480));
   assert.equal(STANDARD_PATTERN_COUNT, 13);
   for (const [pattern, turn] of [[13, 'left'], [14, 'right'], [15, 'both']]) {
     const rows = createPattern(pattern, Math.random, EntityKind.MAGNET);

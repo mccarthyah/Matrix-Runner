@@ -22,7 +22,8 @@ const DEATH_SLOW_SCALE := 0.18
 const MAGNET_RANGE := 14.0
 const MAGNET_PULL := 12.0
 const POWERUP_ROW_INTERVAL := 10
-const TURN_ROW_INTERVAL := 7
+const TURN_MIN_DISTANCE := 320.0
+const TURN_MAX_DISTANCE := 480.0
 const TURN_INPUT_DISTANCE := 22.0
 const TURN_BARRIER_OFFSET := 4.65
 const TURN_CENTER_OFFSET := 4.65
@@ -73,6 +74,7 @@ var best_score := 0
 var speed := BASE_SPEED
 var elapsed := 0.0
 var next_row_at := 24.0
+var next_turn_at := INF
 var row_terrain_extra := 0.0
 var row_index := 0
 var total_shards := 0
@@ -163,6 +165,9 @@ func _connect_ui() -> void:
 	hud.sound_toggled.connect(_toggle_sound)
 	hud.motion_toggled.connect(_toggle_motion)
 
+func _update_area_hud() -> void:
+	hud.set_area(world.area.code, world.area.name)
+
 func _reset_course() -> void:
 	course_root.transform = Transform3D.IDENTITY
 	course_heading = 0.0
@@ -172,6 +177,8 @@ func _reset_course() -> void:
 	last_turn_automatic = false
 	active_turn = {}
 	player.turn_yaw = 0.0
+	world.set_area(0)
+	_update_area_hud()
 	world.set_forward_limit(null)
 	camera.position = Vector3(1.2, 4.8, 12.5)
 	camera.look_at(Vector3(0, 1.35, -7), Vector3.UP)
@@ -195,6 +202,9 @@ func _begin_turn(direction: int, junction: Node3D, automatic: bool = false) -> v
 	course_root.global_transform = rotated
 	course_heading += angle
 	turn_count += 1
+	world.set_area(turn_count % world.AREA_PROFILES.size())
+	_update_area_hud()
+	next_turn_at = _next_turn_distance(distance)
 	last_turn_direction = direction
 	last_turn_automatic = automatic
 	active_turn = {
@@ -204,8 +214,8 @@ func _begin_turn(direction: int, junction: Node3D, automatic: bool = false) -> v
 	_spawn_pattern(-1, true)
 	_schedule_next_row()
 	world.set_forward_limit(null)
-	var turn_label := "BOOST // " + ("LEFT" if direction < 0 else "RIGHT") + " AUTO-TURN" if automatic else ("LEFT" if direction < 0 else "RIGHT") + " TURN // 90°"
-	hud.show_toast(turn_label, 1.2)
+	var turn_label := "%s // BOOST %s AUTO-TURN" % [world.area.name, "LEFT" if direction < 0 else "RIGHT"] if automatic else "%s // %s TURN 90°" % [world.area.name, "LEFT" if direction < 0 else "RIGHT"]
+	hud.show_toast(turn_label, 1.4)
 	audio.play("move")
 
 func _update_turn(delta: float, travel: float) -> void:
@@ -261,6 +271,7 @@ func start_run() -> void:
 	death_time = 0.0
 	death_scale = 1.0
 	next_row_at = 24.0
+	next_turn_at = INF if test_mode else _next_turn_distance(0.0)
 	row_terrain_extra = 0.0
 	row_index = 0
 	state = State.RUNNING
@@ -497,9 +508,11 @@ func _spawn_turn(direction: String, z: float = SPAWN_Z) -> Node3D:
 
 func _spawn_pattern(pattern_override: int = -1, post_turn_exit: bool = false) -> void:
 	var first_new_entity := entities.size()
-	var scheduled_turn := _turn_pattern_for_row(row_index) if pattern_override < 0 else -1
+	var scheduled_turn := 13 + (turn_count % 3) if pattern_override < 0 and not post_turn_exit and distance >= next_turn_at else -1
+	if scheduled_turn >= 0:
+		next_turn_at = INF
 	var pattern := pattern_override if pattern_override >= 0 else (scheduled_turn if scheduled_turn >= 0 else rng.randi_range(0, STANDARD_PATTERN_COUNT - 1))
-	if pattern_override < 0 and row_index < 2:
+	if pattern_override < 0 and scheduled_turn < 0 and row_index < 2:
 		pattern = [0, 6, 7][row_index]
 	var powerup := _powerup_for_row(row_index)
 	row_index += 1
@@ -553,6 +566,9 @@ func _spawn_pattern(pattern_override: int = -1, post_turn_exit: bool = false) ->
 				_spawn_terrace(lane, SPAWN_Z, lane == a)
 		13, 14, 15:
 			_spawn_turn(["left", "right", "both"][pattern - 13])
+	if pattern <= 8 and not post_turn_exit:
+		var gap_lane: int = [safe, safe, a, (a + 1) % 3, safe, safe, (a + 1) % 3, (a + 2) % 3, (a + 1) % 3][pattern]
+		_spawn_shard_line(gap_lane, SPAWN_Z + 12.0, 4)
 	if powerup >= 0 and pattern < 13:
 		_spawn_powerup(powerup)
 	if post_turn_exit:
@@ -582,10 +598,8 @@ func _schedule_next_row() -> void:
 	var spacing := lerpf(24.0, 17.0, progression) + row_terrain_extra
 	next_row_at = distance + spacing
 
-func _turn_pattern_for_row(row: int) -> int:
-	if row <= 0 or row % TURN_ROW_INTERVAL != 0:
-		return -1
-	return 13 + (int(row / TURN_ROW_INTERVAL) - 1) % 3
+func _next_turn_distance(from_distance: float) -> float:
+	return from_distance + rng.randf_range(TURN_MIN_DISTANCE, TURN_MAX_DISTANCE)
 
 func _turn_allows(turn: String, direction: int) -> bool:
 	if direction != -1 and direction != 1:
@@ -603,10 +617,9 @@ func _resolve_turn(turn: String, selected_direction: int = 0, boost_active: bool
 	}
 
 func _powerup_for_row(row: int) -> int:
-	if row <= 0 or row % POWERUP_ROW_INTERVAL != 0 or _turn_pattern_for_row(row) >= 0:
+	if row <= 0 or row % POWERUP_ROW_INTERVAL != 0:
 		return -1
-	var skipped_junctions := int(row / (POWERUP_ROW_INTERVAL * TURN_ROW_INTERVAL))
-	var pickup_index := int(row / POWERUP_ROW_INTERVAL) - 1 - skipped_junctions
+	var pickup_index := int(row / POWERUP_ROW_INTERVAL) - 1
 	return EntityScript.Kind.MAGNET if pickup_index % 2 == 0 else EntityScript.Kind.BOOST
 
 func _spawn_powerup(powerup: int) -> void:
@@ -1541,6 +1554,7 @@ func _run_smoke_test() -> void:
 		assert(saw_boost, "Boost was active at the junction")
 		assert(state == State.RUNNING and not player.shatter_active)
 		assert(turn_count == 1 and last_turn_direction == fixture[2])
+		assert(world.area_index == 1 and hud.area_label.text.contains("THE ARCHIVE"))
 		assert(absf(course_heading - float(fixture[3])) < 0.001)
 		var expected_automatic: bool = fixture[0] != "both" or fixture[1] == 0
 		assert(last_turn_automatic == expected_automatic)
@@ -1552,15 +1566,28 @@ func _run_smoke_test() -> void:
 	assert(_powerup_for_row(5) == -1)
 	assert(_powerup_for_row(10) == EntityScript.Kind.MAGNET)
 	assert(_powerup_for_row(20) == EntityScript.Kind.BOOST)
-	assert(_powerup_for_row(70) == -1)
-	assert(_powerup_for_row(80) == EntityScript.Kind.MAGNET)
-	assert(_powerup_for_row(90) == EntityScript.Kind.BOOST)
-	assert(_powerup_for_row(140) == -1)
+	assert(_powerup_for_row(70) == EntityScript.Kind.MAGNET)
+	assert(_powerup_for_row(80) == EntityScript.Kind.BOOST)
+	assert(_powerup_for_row(90) == EntityScript.Kind.MAGNET)
+	assert(_powerup_for_row(140) == EntityScript.Kind.BOOST)
 	assert(_powerup_for_row(150) == EntityScript.Kind.MAGNET)
 	assert(_powerup_for_row(160) == EntityScript.Kind.BOOST)
-	assert(_turn_pattern_for_row(7) == 13)
-	assert(_turn_pattern_for_row(14) == 14)
-	assert(_turn_pattern_for_row(21) == 15)
+	var saved_rng_state := rng.state
+	rng.seed = 0x4d415452
+	var first_turn_at := _next_turn_distance(100.0)
+	var second_turn_at := _next_turn_distance(first_turn_at)
+	assert(first_turn_at >= 420.0 and first_turn_at <= 580.0)
+	assert(second_turn_at - first_turn_at >= TURN_MIN_DISTANCE and second_turn_at - first_turn_at <= TURN_MAX_DISTANCE)
+	assert(not is_equal_approx(first_turn_at - 100.0, second_turn_at - first_turn_at))
+	rng.state = saved_rng_state
+	_clear_entities()
+	_spawn_pattern(0)
+	var filler_count := 0
+	for entity in entities:
+		if entity.kind == EntityScript.Kind.SHARD and entity.position.z >= SPAWN_Z + 5.0 and entity.position.z <= SPAWN_Z + 12.1:
+			filler_count += 1
+	assert(filler_count == 4, "Sparse ordinary rows receive four safe approach shards")
+	_clear_entities()
 	assert(_resolve_turn("both", 0).valid == false)
 	assert(_resolve_turn("left", 1, true).valid and _resolve_turn("left", 1, true).direction == -1)
 	assert(_resolve_turn("right", 0, true).automatic and _resolve_turn("right", 0, true).direction == 1)
