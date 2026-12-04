@@ -16,7 +16,8 @@ export const TURN_BARRIER_OFFSET = 4.65;
 // The amber centre-lane strip sits on the approach side of the junction.
 // Preselected turns commit here, 9.3 m before the physical barrier.
 export const TURN_CENTER_OFFSET = 4.65;
-export const POST_TURN_RECOVERY_ROWS = 3;
+export const POST_TURN_HAZARD_DISTANCE = 75;
+export const POST_TURN_HAZARD_Z = PLAYER_Z - POST_TURN_HAZARD_DISTANCE;
 export const POST_TURN_SAFE_SPAWN_Z = -20;
 export const POST_TURN_RECOVERY_SHARDS = 10;
 export const CAMERA_TURN_DURATION = 0.9;
@@ -83,15 +84,19 @@ export function isObstacleKind(kind) {
   return kind === EntityKind.BARRIER || kind === EntityKind.BEAM || kind === EntityKind.WALL;
 }
 
-/** Fill the exit with nearby shards without delaying the normal obstacle cadence. */
-export function addPostTurnRecoveryTrail(rows) {
+/** Build the whole exit before the camera turns so no entity pops into view. */
+export function createPostTurnExitRow(rows) {
+  const offset = POST_TURN_HAZARD_Z - SPAWN_Z;
+  const exit = rows
+    .filter((entity) => entity.kind !== EntityKind.TURN)
+    .map((entity) => ({ ...entity, z: entity.z + offset }));
   const trail = Array.from({ length: POST_TURN_RECOVERY_SHARDS }, (_, index) => ({
     kind: EntityKind.SHARD,
     lane: 1,
     z: POST_TURN_SAFE_SPAWN_Z - index * 2.2,
     y: SHARD_HEIGHT,
   }));
-  return [...rows, ...trail];
+  return [...exit, ...trail];
 }
 
 export function turnPatternForRow(rowIndex) {
