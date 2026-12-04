@@ -5,9 +5,9 @@ const CHUNK_LENGTH := 24.0
 const CHUNK_COUNT := 9
 const TRACK_WIDTH := 9.6
 const LANES := [-2.8, 0.0, 2.8]
-const GLOW_STRENGTH := 1.0
-const GLOW_THRESHOLD := 0.2
-const GLYPH_EMISSION := 1.8
+const GLOW_STRENGTH := 0.85
+const GLOW_THRESHOLD := 0.3
+const GLYPH_EMISSION := 2.2
 
 var atmosphere: Environment
 var chunks: Array[Node3D] = []

@@ -14,12 +14,12 @@ const BLUE = 0x43a5ff;
 const PALE = 0xd5eaff;
 // Broad, color-preserving neon bloom includes the glyph rain as well as trim,
 // signs, and halos. Faint background layers remain below the HDR threshold.
-export const GLOW_STRENGTH = 1.0;
-export const GLOW_THRESHOLD = 0.2;
-export const GLOW_RADIUS = 0.72;
-export const SIGN_HDR_GAIN = 1.6;
-export const GLYPH_HDR_GAIN = 1.8;
-export const HALO_OPACITY = 0.85;
+export const GLOW_STRENGTH = 0.85;
+export const GLOW_THRESHOLD = 0.3;
+export const GLOW_RADIUS = 0.55;
+export const SIGN_HDR_GAIN = 1.35;
+export const GLYPH_HDR_GAIN = 2.2;
+export const HALO_OPACITY = 0.75;
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 const UNIT_SPHERE = new THREE.SphereGeometry(1, 18, 14);
 const RAIN_PLANE = new THREE.PlaneGeometry(1, 1);
@@ -614,14 +614,14 @@ export class Runner {
     this.shadow.rotation.x = -Math.PI / 2;
     this.group.add(this.shadow);
     const ringMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0xff6a32).multiplyScalar(2.4),
+      color: new THREE.Color(0xff6a32).multiplyScalar(1.6),
       transparent: true, opacity: HALO_OPACITY, side: THREE.DoubleSide,
     });
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.745, 40), ringMat);
     this.ring.rotation.x = -Math.PI / 2;
     this.group.add(this.ring);
     this.powerupRingMaterial = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0x59ddff).multiplyScalar(1.6),
+      color: new THREE.Color(0x59ddff).multiplyScalar(1.35),
       transparent: true, opacity: HALO_OPACITY, depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -815,7 +815,7 @@ export class Runner {
       return;
     }
     this.powerupTime += delta;
-    this.powerupRingMaterial.color.setHex(boostActive ? 0xffbd59 : 0x59ddff);
+    this.powerupRingMaterial.color.setHex(boostActive ? 0xffbd59 : 0x59ddff).multiplyScalar(1.35);
     const pulse = reducedMotion ? 1 : 1 + Math.sin(this.powerupTime * (boostActive ? 12 : 6)) * 0.09;
     this.powerupRing.scale.setScalar(pulse);
     if (!reducedMotion) this.powerupRing.rotation.z += delta * (boostActive ? 3.2 : 1.4);
@@ -1040,7 +1040,10 @@ export class EntityFactory {
     // A shaded core and bounded white ring halo keep overlapping arcs
     // luminous without turning the whole column into a white flare.
     this.shard = material(0x9cc9e8, 0x347ebd, 0.6, 0.58);
-    this.shardRing = neon(0xf4f8ff, 1.2);
+    this.shardRing = neon(0xf4f8ff, 1.0);
+    this.shardRing.transparent = true;
+    this.shardRing.opacity = HALO_OPACITY;
+    this.shardRing.depthWrite = false;
     this.shardGeometry = new THREE.OctahedronGeometry(0.43, 0);
     this.ringGeometry = new THREE.TorusGeometry(0.38, 0.025, 8, 32);
     this.powerupRingGeometry = new THREE.TorusGeometry(0.52, 0.035, 8, 40);
