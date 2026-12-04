@@ -41,8 +41,36 @@ const JUMP_TRAIL_KNEE_BEND = -0.68;
 const bodyY = (value) => value * BODY_SCALE;
 
 export async function loadRunnerModel() {
-  const url = new URL('../../assets/models/cyberpunk_runner.glb', import.meta.url);
-  return new GLTFLoader().loadAsync(url.href);
+  const loader = new GLTFLoader();
+  const candidates = [
+    {
+      url: new URL('../../assets/models/cyberpunk_runner_animated.glb', import.meta.url).href,
+      name: 'cyberpunk_runner_animated.glb', authoredAnimation: true,
+    },
+    {
+      url: new URL('../../assets/models/cyberpunk_runner.glb', import.meta.url).href,
+      name: 'cyberpunk_runner.glb', authoredAnimation: false,
+    },
+  ];
+  for (const candidate of candidates) {
+    try {
+      const asset = await loader.loadAsync(candidate.url);
+      const clips = new Set(asset.animations.map((animation) => animation.name));
+      const requiredClips = ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight'];
+      const requiredMeshes = ['CPD_Head_CPD_0', 'CPD_Body_CPD_0', 'CPD_Hood_CPP_0',
+        'CPD_Glasses_CPP_Glasses_0', 'CPD_Hat_CPP_0', 'CPD_Mask_CPD_0', 'CPD_Arm_CPP_0'];
+      if (requiredClips.some((name) => !clips.has(name))
+        || requiredMeshes.some((name) => !asset.scene.getObjectByName(name))) {
+        throw new Error(`${candidate.name} does not satisfy the runner asset contract`);
+      }
+      asset.runnerAssetName = candidate.name;
+      asset.authoredAnimation = candidate.authoredAnimation;
+      return asset;
+    } catch (error) {
+      console.warn(`Runner asset unavailable; trying the next fallback: ${candidate.name}`, error);
+    }
+  }
+  return null;
 }
 
 function material(color, emissive = 0x000000, intensity = 0, roughness = 0.65) {
@@ -524,6 +552,8 @@ export class Runner {
     this.proceduralRoot.visible = false;
 
     this.model = asset.scene;
+    this.assetName = asset.runnerAssetName || 'cyberpunk_runner.glb';
+    this.authoredAnimation = Boolean(asset.authoredAnimation);
     this.model.name = 'Cyberpunk operative — 4d_Bob / CC BY 4.0';
     this.visual.add(this.model);
     this.modelMeshes = [];
@@ -554,6 +584,24 @@ export class Runner {
       mat.envMapIntensity = 0.7;
     }
 
+    this.mixer = new THREE.AnimationMixer(this.model);
+    this.actions = {};
+    for (const name of ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight']) {
+      const clip = asset.animations.find((animation) => animation.name === name);
+      if (!clip) throw new Error(`Cyberpunk runner is missing the ${name} animation`);
+      const action = this.mixer.clipAction(clip);
+      const looping = name === 'Idle' || name === 'Run';
+      action.setLoop(looping ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+      action.clampWhenFinished = true;
+      this.actions[name] = action;
+      this.animationClips.push(name);
+    }
+    this.imported = true;
+    this.playImportedAnimation('Idle', 0);
+    this.mixer.update(0);
+
+    // Normalize against the pose the menu actually renders, not a different
+    // source A-pose. This preserves authored posture without drifting feet.
     const initialBounds = this.importedBounds();
     const initialSize = initialBounds.getSize(new THREE.Vector3());
     const scale = RUNNER_HEIGHT / initialSize.y;
@@ -589,20 +637,6 @@ export class Runner {
     this.fabricMat = Array.isArray(this.torso.material) ? this.torso.material[0] : this.torso.material;
     this.headRadius = HEAD_RADIUS;
 
-    this.mixer = new THREE.AnimationMixer(this.model);
-    this.actions = {};
-    for (const name of ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight']) {
-      const clip = asset.animations.find((animation) => animation.name === name);
-      if (!clip) throw new Error(`Cyberpunk runner is missing the ${name} animation`);
-      const action = this.mixer.clipAction(clip);
-      const looping = name === 'Idle' || name === 'Run';
-      action.setLoop(looping ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
-      action.clampWhenFinished = true;
-      this.actions[name] = action;
-      this.animationClips.push(name);
-    }
-    this.imported = true;
-    this.playImportedAnimation('Idle', 0);
   }
 
   playImportedAnimation(name, fade = 0.1) {
@@ -625,7 +659,9 @@ export class Runner {
       ? (this.slideDirection > 0 ? 'SlideRight' : 'SlideLeft')
       : airborne ? 'Jump' : running ? 'Run' : 'Idle';
     if (name === 'Run') {
-      this.actions.Run.setEffectiveTimeScale((7.5 + speed * 0.12) * 0.8 / (Math.PI * 2));
+      this.actions.Run.setEffectiveTimeScale((7.5 + speed * 0.12) * this.actions.Run.getClip().duration / (Math.PI * 2));
+    } else if (this.authoredAnimation && (name === 'SlideLeft' || name === 'SlideRight')) {
+      this.actions[name].setEffectiveTimeScale(this.actions[name].getClip().duration / 0.78);
     } else {
       this.actions[name].setEffectiveTimeScale(1);
     }
