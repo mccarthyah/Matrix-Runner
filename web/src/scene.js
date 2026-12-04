@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
-  EntityKind, RAMP_LENGTH, JUMP_VELOCITY, LANES, PLATFORM_HEIGHT, PLATFORM_LENGTH, SPAWN_Z,
+  EntityKind, RAMP_LENGTH, JUMP_VELOCITY, LANES, PLAYER_Z, PLATFORM_HEIGHT, PLATFORM_LENGTH, SPAWN_Z,
   TURN_CENTER_OFFSET, isPowerupKind, isTerrainKind, stepVertical,
 } from './gameLogic.js';
 import { SIGNAL_GLYPHS, drawSignalGlyph } from './signalGlyphs.js';
@@ -153,6 +153,8 @@ export class DigitalWorld {
     this.chunks = [];
     this.streams = [];
     this.rainMaps = [];
+    this.transitionGates = [];
+    this.transitionGateMaterial = null;
     this.glyphCount = SIGNAL_GLYPHS.length;
     this.reducedMotion = false;
     this.mats = {
@@ -176,6 +178,7 @@ export class DigitalWorld {
   }
 
   setArea(index) {
+    this.clearAreaTransition();
     this.areaIndex = ((Math.trunc(index) % AREA_PROFILES.length) + AREA_PROFILES.length) % AREA_PROFILES.length;
     this.area = AREA_PROFILES[this.areaIndex];
     const profile = this.area;
@@ -185,6 +188,62 @@ export class DigitalWorld {
     this.mats.dim.color.set(profile.dim).multiplyScalar(1.1);
     this.mats.window.color.set(profile.window).multiplyScalar(1.35);
     this.drawHorizon(profile);
+  }
+
+  setAreaTransition(index, progress) {
+    const targetIndex = ((Math.trunc(index) % AREA_PROFILES.length) + AREA_PROFILES.length) % AREA_PROFILES.length;
+    const target = AREA_PROFILES[targetIndex];
+    const source = this.area;
+    const linear = Math.max(0, Math.min(1, progress));
+    const t = linear * linear * (3 - 2 * linear);
+    const blend = (material, key, gain) => {
+      material.color.set(source[key]).lerp(new THREE.Color(target[key]), t).multiplyScalar(gain);
+    };
+    this.scene.background.set(source.background).lerp(new THREE.Color(target.background), t);
+    this.scene.fog.color.set(source.fog).lerp(new THREE.Color(target.fog), t);
+    blend(this.mats.edge, 'accent', 1.8);
+    blend(this.mats.dim, 'dim', 1.1);
+    blend(this.mats.window, 'window', 1.35);
+    this.drawHorizon(t < 0.5 ? source : target);
+  }
+
+  createAreaTransition(index, startAt, currentDistance) {
+    this.clearAreaTransition();
+    const target = AREA_PROFILES[index];
+    const color = `#${target.accent.toString(16).padStart(6, '0')}`;
+    this.transitionGateMaterial = neon(target.accent, 1.2);
+    for (let section = 0; section < 4; section += 1) {
+      const gate = new THREE.Group();
+      gate.name = `AreaTransition${section}`;
+      gate.position.z = PLAYER_Z - (startAt - currentDistance) - section * 30;
+      const gateMaterial = this.transitionGateMaterial.clone();
+      gateMaterial.transparent = true;
+      gateMaterial.depthWrite = false;
+      gate.userData.transitionMaterial = gateMaterial;
+      gate.userData.transitionLabels = [];
+      for (const side of [-1, 1]) {
+        box(gate, [side * 4.65, 2.15, 0], [0.11, 4.3, 0.11], gateMaterial);
+      }
+      box(gate, [0, 4.3, 0], [9.4, 0.11, 0.11], gateMaterial);
+      box(gate, [0, 0.025, 0], [9.3, 0.035, 0.2], gateMaterial);
+      if (section === 0) gate.userData.transitionLabels.push(label(gate, `${target.name} // TRANSITION`, [0, 4.85, 0.04], [7.2, 0.65], color));
+      if (section === 3) gate.userData.transitionLabels.push(label(gate, `${target.name} // ONLINE`, [0, 4.85, 0.04], [7.2, 0.65], color));
+      this.scene.add(gate);
+      this.transitionGates.push(gate);
+    }
+  }
+
+  clearAreaTransition() {
+    for (const gate of this.transitionGates) {
+      gate.parent?.remove(gate);
+      gate.traverse((object) => {
+        if (object.geometry && object.geometry.type === 'PlaneGeometry') object.geometry.dispose();
+        if (object.material && object.material !== this.transitionGateMaterial) object.material.dispose();
+      });
+    }
+    this.transitionGates = [];
+    this.transitionGateMaterial?.dispose();
+    this.transitionGateMaterial = null;
   }
 
   setupLighting() {
@@ -323,11 +382,13 @@ export class DigitalWorld {
     sign.position.set(0, 9, -155);
     this.scene.add(sign);
     this.horizon = sign;
+    this.horizonProfile = null;
     this.drawHorizon(this.area);
   }
 
   drawHorizon(profile) {
-    if (!this.horizonContext) return;
+    if (!this.horizonContext || this.horizonProfile === profile) return;
+    this.horizonProfile = profile;
     const context = this.horizonContext;
     const accent = `#${profile.accent.toString(16).padStart(6, '0')}`;
     context.clearRect(0, 0, 512, 256);
@@ -343,6 +404,15 @@ export class DigitalWorld {
   }
 
   advance(distance, delta) {
+    for (const gate of this.transitionGates) {
+      gate.position.z += distance;
+      // Dissolve before crossing the camera plane; a near gate must never
+      // become a full-screen white bar or hide the next gameplay row.
+      const fade = THREE.MathUtils.clamp((-gate.position.z - 1) / 12, 0, 1);
+      gate.visible = fade > 0.01;
+      gate.userData.transitionMaterial.opacity = fade;
+      for (const sign of gate.userData.transitionLabels) sign.material.opacity = fade * 0.9;
+    }
     for (const chunk of this.chunks) {
       chunk.position.z += distance;
       if (chunk.position.z > 36) chunk.position.z -= 24 * this.chunks.length;

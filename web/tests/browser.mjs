@@ -114,7 +114,10 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       game.spawn('magnet', 1, -78);
       game.spawn('ramp', 1, -88, 0, 6, 0.85);
     }
-    if (forceDirector) game.setNextRowAt(0);
+    if (forceDirector) {
+      game.setNextRowAt(0);
+      game.setNextAreaAt(0);
+    }
     window.__turnProbe = {
       queued: false, selectedTurn: 0, done: false, approachHidden: false, residentTurnsAtDone: null,
       seededForwardEntities: successfulChoice && !forceDirector ? 5 : 0,
@@ -799,10 +802,10 @@ try {
   assert.ok(leftTurn.probe.maxBodyYaw > 0.05, 'the runner visibly leans into the exact turn');
   assert.ok(Math.abs(leftTurn.snapshot.course.heading - Math.PI * 0.5) < 0.001);
   assert.equal(leftTurn.snapshot.course.lastTurnDirection, -1);
-  assert.equal(leftTurn.snapshot.area.name, 'THE ARCHIVE');
-  assert.equal(leftTurn.snapshot.area.hud, 'ARCHIVE 12 // THE ARCHIVE');
-  assert.ok(leftTurn.probe.nextSegmentLength >= 320 && leftTurn.probe.nextSegmentLength <= 480,
-    `successful turn schedules a fresh 320–480 m segment, got ${leftTurn.probe.nextSegmentLength}`);
+  assert.equal(leftTurn.snapshot.area.name, 'NEON CAUSEWAY');
+  assert.equal(leftTurn.snapshot.area.hud, 'SECTOR 07 // NEON CAUSEWAY');
+  assert.ok(leftTurn.probe.nextSegmentLength >= 640 && leftTurn.probe.nextSegmentLength <= 960,
+    `successful turn schedules a fresh 640–960 m segment, got ${leftTurn.probe.nextSegmentLength}`);
   assert.equal(leftTurn.snapshot.player.lane, 1);
   assert.ok(Math.abs(leftTurn.snapshot.player.x) < 0.001, 'the runner is centred after turning from an outer lane');
   assert.ok(leftTurn.probe.decisionError >= -0.001 && leftTurn.probe.decisionError < 1,
@@ -841,7 +844,7 @@ try {
   assert.equal(followingOrdinaryRow.some((entity) => entity.kind === 'shard' && entity.z > -45), false,
     'the supplemental trail ends after the recovery rows');
 
-  await page.screenshot({ path: `${output}area-archive.png` });
+  await page.screenshot({ path: `${output}turn-left-area-stable.png` });
 
   const rightTurn = await exerciseTurn('right', 1, 'turn-right');
   assert.ok(Math.abs(rightTurn.snapshot.course.heading + Math.PI * 0.5) < 0.001);
@@ -874,6 +877,8 @@ try {
   assert.equal(reactionTurn.probe.postTurnUnsafe, false, 'exit hazards remain at least 75 metres away during the reveal');
   assert.equal(reactionTurn.probe.postTurnHasSafeContent, true, 'the prebuilt exit contains nearby shards or elevation');
   assert.equal(reactionTurn.probe.reactionDistance, 12, 'the foreground trail is present immediately after turning');
+  assert.equal(reactionTurn.snapshot.area.name, 'NEON CAUSEWAY');
+  assert.equal(reactionTurn.snapshot.area.transition, null, 'a due area transition waits for the junction and post-turn straightaway');
 
   const missedTurn = await exerciseTurn('left', 0, 'turn-missed-fatal', false, true);
   assert.equal(missedTurn.probe.queued, false);
@@ -957,9 +962,9 @@ try {
   assert.ok(Math.abs(chainedTurns.course.heading) < 0.001, 'left then right returns to the original world heading');
   assert.equal(chainedTurns.stumbleTime, 0);
   assert.equal(chainedTurns.player.grounded, true);
-  assert.equal(chainedTurns.area.name, 'REACTOR');
-  assert.equal(chainedTurns.area.hud, 'REACTOR 03 // REACTOR');
-  await page.screenshot({ path: `${output}area-reactor.png` });
+  assert.equal(chainedTurns.area.name, 'NEON CAUSEWAY');
+  assert.equal(chainedTurns.area.hud, 'SECTOR 07 // NEON CAUSEWAY');
+  await page.screenshot({ path: `${output}turn-chain-complete.png` });
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
     game.clearEntities();
@@ -970,11 +975,71 @@ try {
     const snap = window.__MATRIX_RUNNER__.getSnapshot();
     return snap.course.turnCount === 3 && !snap.course.turning;
   });
-  const coreArea = await snapshot();
-  assert.equal(coreArea.area.name, 'CORE');
-  assert.equal(coreArea.area.hud, 'CORE 00 // CORE');
-  await page.screenshot({ path: `${output}area-core.png` });
+  const afterThirdTurn = await snapshot();
+  assert.equal(afterThirdTurn.area.name, 'NEON CAUSEWAY');
+  assert.equal(afterThirdTurn.area.hud, 'SECTOR 07 // NEON CAUSEWAY');
+  await page.screenshot({ path: `${output}turns-preserve-area.png` });
   console.log('BROWSER_STAGE: left-right-choice-turns');
+
+  // Area changes occupy their own straightaway and defer nearby junctions.
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setPlayer({ lane: 1, x: 0, y: 0, invulnerable: true, grounded: true });
+    game.setNextTurnAt(100);
+    game.setNextAreaAt(120);
+  });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().area.transition !== null);
+  const transitionApproach = await snapshot();
+  assert.equal(transitionApproach.area.name, 'NEON CAUSEWAY');
+  assert.equal(transitionApproach.area.transition.targetName, 'THE ARCHIVE');
+  assert.equal(transitionApproach.area.transition.startAt, 120);
+  assert.equal(transitionApproach.visual.areaVisual.gateCount, 4);
+  assert.equal(transitionApproach.course.turnCount, 0);
+  const reservedDirector = await page.evaluate(() => window.__MATRIX_RUNNER__.getDirectorState());
+  assert.ok(reservedDirector.nextTurnAt >= 390, 'the transition reserves its approach, 90 m zone, and straightaway buffer');
+  await page.screenshot({ path: `${output}area-transition-approach.png` });
+  await page.waitForFunction(() => {
+    const transition = window.__MATRIX_RUNNER__.getSnapshot().area.transition;
+    return transition?.started && transition.progress >= 0.35 && transition.progress < 0.85;
+  });
+  const transitionMidpoint = await snapshot();
+  assert.equal(transitionMidpoint.area.name, 'NEON CAUSEWAY', 'the old area remains active until the exit gate');
+  assert.equal(transitionMidpoint.visual.areaVisual.gateCount, 4);
+  assert.ok(transitionMidpoint.visual.areaVisual.visibleGateCount >= 1
+    && transitionMidpoint.visual.areaVisual.visibleGateCount < 4, 'near gates dissolve before crossing the camera');
+  assert.notDeepEqual(transitionMidpoint.visual.areaVisual.edgeChannels, transitionApproach.visual.areaVisual.edgeChannels,
+    'structural lighting blends during the straightaway');
+  assert.notDeepEqual(transitionMidpoint.visual.areaVisual.fogChannels, transitionApproach.visual.areaVisual.fogChannels,
+    'fog blends during the straightaway');
+  assert.ok(transitionMidpoint.area.hud.includes('→') && transitionMidpoint.area.hud.includes('%'));
+  await page.screenshot({ path: `${output}area-transition-midpoint.png` });
+  await page.waitForFunction(() => {
+    const area = window.__MATRIX_RUNNER__.getSnapshot().area;
+    return area.name === 'THE ARCHIVE' && area.transition === null;
+  });
+  const transitioned = await snapshot();
+  assert.equal(transitioned.course.turnCount, 0, 'the environment changes without any turn');
+  assert.equal(transitioned.visual.areaVisual.gateCount, 0, 'transition gates clear at completion');
+  assert.equal(transitioned.area.hud, 'ARCHIVE 12 // THE ARCHIVE');
+  const areaDirector = await page.evaluate(() => window.__MATRIX_RUNNER__.getDirectorState());
+  assert.ok(areaDirector.nextAreaAt - areaDirector.distance >= 1200
+    && areaDirector.nextAreaAt - areaDirector.distance <= 1600);
+  await page.screenshot({ path: `${output}area-transition-archive.png` });
+
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.clearEntities();
+    game.spawnTurn('left', -3);
+    game.move(-1);
+  });
+  await page.waitForFunction(() => {
+    const course = window.__MATRIX_RUNNER__.getSnapshot().course;
+    return course.turnCount === 1 && !course.turning;
+  });
+  assert.equal((await snapshot()).area.name, 'THE ARCHIVE', 'turns preserve previously entered areas too');
+  console.log('BROWSER_STAGE: straightaway-area-transition');
 
   // The actual director uses distance thresholds, not special row numbers.
   const directedPowerups = await page.evaluate(() => {

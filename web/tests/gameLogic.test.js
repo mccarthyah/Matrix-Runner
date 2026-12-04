@@ -11,9 +11,10 @@ import {
   SPAWN_Z, POST_TURN_SAFE_SPAWN_Z, POST_TURN_RECOVERY_SHARDS, POST_TURN_HAZARD_DISTANCE,
   POST_TURN_DETAIL_HILL_Z, POST_TURN_DETAIL_SHARDS_PER_LANE,
   CAMERA_TURN_DURATION, TURN_BARRIER_OFFSET, PLAYER_Z,
+  AREA_TRANSITION_LENGTH, AREA_TRANSITION_LEAD, AREA_MIN_DISTANCE, AREA_MAX_DISTANCE, FIRST_AREA_TRANSITION_AT,
   clampLane, collidesWith, createPattern, createPostTurnDetailRows, createPostTurnExitRow, deathTimeScale,
   isObstacleKind, isPowerupKind, isTerrainKind, jumpHeightAt,
-  powerupDuration, powerupForRow, resolveTurn, turnAllows, turnEase, nextTurnDistance,
+  powerupDuration, powerupForRow, resolveTurn, turnAllows, turnEase, areaTransitionProgress, nextAreaDistance, nextTurnDistance,
   resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
   shardsClearSolids, speedForDistance, stepVertical, hitsRaisedPlatformSide, supportHeightAt, terrainDepth, terrainSurfaceHeightAt,
   wouldLeaveCauseway,
@@ -186,20 +187,39 @@ test('power-ups alternate on their own cadence, independently of junction timing
 });
 
 test('director randomizes long junction distances and retains all three turn types', () => {
-  assert.equal(TURN_MIN_DISTANCE, 320);
-  assert.equal(TURN_MAX_DISTANCE, 480);
-  assert.equal(nextTurnDistance(100, () => 0), 420);
-  assert.equal(nextTurnDistance(100, () => 1), 580);
-  assert.equal(nextTurnDistance(0, () => 0.5), 400);
+  assert.equal(TURN_MIN_DISTANCE, 640);
+  assert.equal(TURN_MAX_DISTANCE, 960);
+  assert.equal(nextTurnDistance(100, () => 0), 740);
+  assert.equal(nextTurnDistance(100, () => 1), 1060);
+  assert.equal(nextTurnDistance(0, () => 0.5), 800);
   const values = [0, 0.25, 0.5, 0.75, 0.999];
   const scheduled = values.map((value) => nextTurnDistance(200, () => value));
   assert.equal(new Set(scheduled).size, values.length, 'successive segments are not a fixed interval');
-  assert.ok(scheduled.every((value) => value - 200 >= 320 && value - 200 <= 480));
+  assert.ok(scheduled.every((value) => value - 200 >= 640 && value - 200 <= 960));
   assert.equal(STANDARD_PATTERN_COUNT, 13);
   for (const [pattern, turn] of [[13, 'left'], [14, 'right'], [15, 'both']]) {
     const rows = createPattern(pattern, Math.random, EntityKind.MAGNET);
     assert.deepEqual(rows, [{ kind: EntityKind.TURN, lane: 1, z: -112, turn }]);
   }
+});
+
+test('area transitions use an independent slow cadence and a 90 metre straightaway', () => {
+  assert.equal(FIRST_AREA_TRANSITION_AT, 900);
+  assert.equal(AREA_TRANSITION_LEAD, 120);
+  assert.equal(AREA_TRANSITION_LENGTH, 90);
+  assert.equal(AREA_MIN_DISTANCE, 1200);
+  assert.equal(AREA_MAX_DISTANCE, 1600);
+  assert.equal(nextAreaDistance(100, () => 0), 1300);
+  assert.equal(nextAreaDistance(100, () => 1), 1700);
+  assert.equal(nextAreaDistance(0, () => 0.5), 1400);
+  const scheduled = [0, 0.25, 0.5, 0.75, 0.999].map((value) => nextAreaDistance(500, () => value));
+  assert.equal(new Set(scheduled).size, 5);
+  assert.ok(scheduled.every((value) => value - 500 >= 1200 && value - 500 <= 1600));
+  assert.equal(areaTransitionProgress(99, 100), 0);
+  assert.equal(areaTransitionProgress(100, 100), 0);
+  assert.equal(areaTransitionProgress(145, 100), 0.5);
+  assert.equal(areaTransitionProgress(190, 100), 1);
+  assert.equal(areaTransitionProgress(250, 100), 1);
 });
 
 test('camera-only turn motion eases smoothly after the exact 90-degree course change', () => {
