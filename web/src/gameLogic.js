@@ -32,7 +32,10 @@ export const POST_TURN_DETAIL_SHARDS_PER_LANE = 4;
 export const POST_TURN_CONNECTOR_Z = -77;
 export const POST_TURN_CONNECTOR_SPACING = 4.5;
 export const POST_TURN_CONNECTOR_SHARDS_PER_LANE = 5;
-export const CAMERA_TURN_DURATION = 1.15;
+export const CAMERA_TURN_DURATION = 0.72;
+export const TURN_TRAVEL_SCALE = 0.45;
+export const POST_TURN_REVEAL_MIN_HAZARD_DISTANCE = POST_TURN_HAZARD_DISTANCE
+  - MAX_SPEED * BOOST_MULTIPLIER * CAMERA_TURN_DURATION * TURN_TRAVEL_SCALE;
 export const POWERUP_Z_OFFSET = -10;
 export const SHARD_HEIGHT = 1.15;
 export const JUMP_VELOCITY = 11.5;
@@ -51,14 +54,20 @@ export const JUMP_PAD_RUNWAY_HEIGHT = 4.5;
 export const JUMP_PAD_RUNWAY_NEAR_DISTANCE = 16;
 export const JUMP_PAD_RUNWAY_LENGTH = 30;
 export const JUMP_PAD_RUNWAY_TOP_SHARDS = 7;
+export const JUMP_PAD_BARRIER_HEIGHT = 4.8;
+export const JUMP_PAD_BARRIER_LENGTH = 4.5;
+export const JUMP_PAD_BARRIER_NEAR_TIME = 0.45;
+export const JUMP_PAD_BARRIER_POWERUP_LIFT = 1.5;
 export const JUMP_PAD_ROW_MARGIN = 10;
 export const JUMP_PAD_ARC_TIME_OFFSETS = Object.freeze([0.4, 0.3, 0.2, 0.1, 0, -0.1, -0.2, -0.3, -0.4]);
 export const BASE_PATTERN_COUNT = 13;
 export const JUMP_PAD_PATTERN = 13;
 export const JUMP_PAD_RUNWAY_PATTERN = 14;
-export const STANDARD_PATTERN_COUNT = 15;
-export const TURN_PATTERN_START = 15;
-export const PATTERN_COUNT = 18;
+export const JUMP_PAD_BARRIER_PATTERN = 15;
+export const JUMP_PAD_BARRIER_POWERUP_PATTERN = 16;
+export const STANDARD_PATTERN_COUNT = 17;
+export const TURN_PATTERN_START = 17;
+export const PATTERN_COUNT = 20;
 export const RAMP_LENGTH = 6;
 export const PLATFORM_LENGTH = 4.5;
 export const PLATFORM_HEIGHT = 0.85;
@@ -232,7 +241,7 @@ export function baseRowSpacing(speed) {
 export function jumpPadRowSpacing(pattern, speed) {
   const approach = JUMP_PAD_Z - SPAWN_Z;
   const safeSpeed = Math.max(0, speed);
-  if (pattern === JUMP_PAD_PATTERN) {
+  if (pattern === JUMP_PAD_PATTERN || pattern === JUMP_PAD_BARRIER_PATTERN || pattern === JUMP_PAD_BARRIER_POWERUP_PATTERN) {
     return Math.max(0, safeSpeed * JUMP_PAD_FLIGHT_TIME + JUMP_PAD_ROW_MARGIN - approach);
   }
   if (pattern === JUMP_PAD_RUNWAY_PATTERN) {
@@ -368,7 +377,7 @@ export function resolveObstacleHit(stumbleTime) {
 }
 
 /**
- * Fifteen obstacle/terrain rows plus left, right, and two-way junctions.
+ * Seventeen obstacle/terrain rows plus left, right, and two-way junctions.
  * The returned plain data is shared by the renderer and the rules tests.
  */
 export function createPattern(pattern, random = Math.random, powerup = null, jumpSpeed = JUMP_PAD_REFERENCE_SPEED) {
@@ -421,10 +430,11 @@ export function createPattern(pattern, random = Math.random, powerup = null, jum
     platform(laneIndex, z - 4.5, 1.4, PLATFORM_LENGTH, withShards);
     ramp(laneIndex, z - 9.75, 1.4, 0);
   };
-  const jumpPad = (laneIndex, withRunway) => {
+  const jumpPad = (laneIndex, mode = 'none') => {
     const padZ = JUMP_PAD_Z;
     const launchSpeed = Math.max(1, jumpSpeed);
     const apexZ = padZ - launchSpeed * JUMP_PAD_APEX_TIME;
+    const withRunway = mode === 'runway';
     const runwayNear = padZ - JUMP_PAD_RUNWAY_NEAR_DISTANCE;
     const runwayFar = runwayNear - JUMP_PAD_RUNWAY_LENGTH;
     add(EntityKind.JUMP_PAD, laneIndex, padZ, 0, JUMP_PAD_LENGTH);
@@ -443,6 +453,14 @@ export function createPattern(pattern, random = Math.random, powerup = null, jum
       for (let index = 0; index < JUMP_PAD_RUNWAY_TOP_SHARDS; index += 1) {
         add(EntityKind.SHARD, laneIndex, runwayNear - 4 - index * 3.5,
           JUMP_PAD_RUNWAY_HEIGHT + SHARD_HEIGHT);
+      }
+    } else if (mode === 'barrier' || mode === 'powerup') {
+      const near = padZ - launchSpeed * JUMP_PAD_BARRIER_NEAR_TIME;
+      const centre = near - JUMP_PAD_BARRIER_LENGTH * 0.5;
+      add(EntityKind.RUNWAY, laneIndex, centre, JUMP_PAD_BARRIER_HEIGHT, JUMP_PAD_BARRIER_LENGTH);
+      if (mode === 'powerup') {
+        const topKind = isPowerupKind(powerup) ? powerup : random() < 0.5 ? EntityKind.MAGNET : EntityKind.BOOST;
+        add(topKind, laneIndex, centre, JUMP_PAD_BARRIER_HEIGHT + JUMP_PAD_BARRIER_POWERUP_LIFT);
       }
     }
     shards((laneIndex + 1) % 3, padZ + 4, 5);
@@ -485,14 +503,20 @@ export function createPattern(pattern, random = Math.random, powerup = null, jum
       for (let i = 0; i < 3; i += 1) terrace(i, SPAWN_Z, i === a);
       break;
     case JUMP_PAD_PATTERN:
-      jumpPad(a, false);
+      jumpPad(a);
       break;
     case JUMP_PAD_RUNWAY_PATTERN:
-      jumpPad(a, true);
+      jumpPad(a, 'runway');
       break;
-    case 15:
-    case 16:
+    case JUMP_PAD_BARRIER_PATTERN:
+      jumpPad(a, 'barrier');
+      break;
+    case JUMP_PAD_BARRIER_POWERUP_PATTERN:
+      jumpPad(a, 'powerup');
+      break;
     case 17:
+    case 18:
+    case 19:
       rows.push({ kind: EntityKind.TURN, lane: 1, z: SPAWN_Z, turn: ['left', 'right', 'both'][pattern - TURN_PATTERN_START] });
       break;
     default:
@@ -508,7 +532,8 @@ export function createPattern(pattern, random = Math.random, powerup = null, jum
     for (let index = firstFiller; index < rows.length; index += 1) rows[index].gapFill = true;
   }
 
-  if (isPowerupKind(powerup) && !rows.some((entity) => entity.kind === EntityKind.TURN)) {
+  if (isPowerupKind(powerup) && pattern !== JUMP_PAD_BARRIER_POWERUP_PATTERN
+    && !rows.some((entity) => entity.kind === EntityKind.TURN)) {
     // Terrain rows reserve flat track before their first uphill face.
     const z = SPAWN_Z + (rows.some((entity) => isTerrainKind(entity.kind))
       ? TERRAIN_POWERUP_Z_OFFSET : POWERUP_Z_OFFSET);
