@@ -5,7 +5,10 @@ const CHUNK_LENGTH := 24.0
 const CHUNK_COUNT := 9
 const TRACK_WIDTH := 9.6
 const LANES := [-2.8, 0.0, 2.8]
+const GLOW_STRENGTH := 0.75
+const GLOW_THRESHOLD := 0.5
 
+var atmosphere: Environment
 var chunks: Array[Node3D] = []
 var glyph_streams: Array[Dictionary] = []
 var rain_maps: Array[Dictionary] = []
@@ -60,12 +63,19 @@ func _build_environment() -> void:
 	env.ambient_light_color = Color("1b4f87")
 	env.ambient_light_energy = 0.42
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	# Emissive halos, signs, and obstacle trim bloom at 75%, not full white.
+	env.glow_enabled = true
+	env.glow_intensity = GLOW_STRENGTH
+	env.glow_strength = 1.0
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = GLOW_THRESHOLD
 	env.fog_enabled = true
 	env.fog_light_color = Color("050d22")
 	env.fog_light_energy = 0.55
 	env.fog_density = 0.011
 	env.fog_sky_affect = 1.0
 	environment.environment = env
+	atmosphere = env
 	add_child(environment)
 
 	var key := DirectionalLight3D.new()

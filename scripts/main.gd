@@ -1175,8 +1175,18 @@ func _run_smoke_test() -> void:
 	assert(player.slide_direction == 1)
 	assert(player.visual.rotation.y > 0.95)
 	assert(player.left_knee.rotation.x < player.right_knee.rotation.x - 1.0)
-	# A same-lane shard must be collected exactly once.
+	# Restrained neon bloom reaches halos, signs, and violet obstacle trim.
+	assert(world.atmosphere.glow_enabled)
+	assert(is_equal_approx(world.atmosphere.glow_intensity, 0.75))
+	assert(is_equal_approx(world.atmosphere.glow_hdr_threshold, 0.5))
+	assert(is_equal_approx(player.ring.material_override.albedo_color.a, 0.75))
+	assert(is_equal_approx(player.powerup_ring_mat.albedo_color.a, 0.75))
+	var glowing_barrier := _spawn_entity(EntityScript.Kind.BARRIER, 0, -30.0)
+	assert(is_equal_approx(glowing_barrier.danger_mat.emission_energy_multiplier, 1.8))
+	assert(glowing_barrier.danger_mat.emission == Color("b48cff"))
+	assert(glowing_barrier.visual.get_children().any(func(child): return child is Label3D and child.modulate.r > 1.0))
 	_clear_entities()
+	# A same-lane shard must be collected exactly once.
 	player.lane = 1
 	player.position = Vector3(0, 0, PLAYER_Z)
 	var old_shards := shards

@@ -69,6 +69,7 @@ Set `TEST_URL` to test a different deployed URL, or `CHROME_BIN` to use an insta
 - **Score and progression:** distance earns 10 points per metre; best score and lifetime shard count are saved in `user://matrix_runner.cfg`.
 - **Complete flow:** animated menu, launch prompt, HUD, pause/resume, signal-lost summary, retry, and return to menu.
 - **Matrix-inspired world:** 192 layered streams of original **SIGNAL//18** vector glyphs in both editions, an electric-blue world with violet hazards, recycled neon road sectors, wireframe architecture, fog, circuit seams, and scanlines. The glyph family uses open registration frames, circuit strokes, nodes, and diamonds rather than font characters. WebGL draws the canonical vectors directly; Godot uses deterministically generated textures from the same source.
+- **Restrained neon glow:** both editions use **75% glow strength** with a **0.5 HDR threshold**. Violet barricade trim, holographic signs, shard rings, and player/power-up halos bloom softly while retaining their colors. Signs use a modest 1.35× HDR lift, player and power-up halos use 0.75 opacity, and dim terrain seams remain below the threshold to avoid washing out the course.
 - **Accessibility:** sound toggle, reduced-motion mode, keyboard focus styling, automatic pause on focus loss, and touch controls.
 
 ## Project map
