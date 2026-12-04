@@ -34,6 +34,7 @@ var toast: Label
 var toast_time := 0.0
 var score_label: Label
 var distance_label: Label
+var area_label: Label
 var shard_label: Label
 var magnet_label: Label
 var boost_label: Label
@@ -226,6 +227,9 @@ func _build_menu() -> void:
 	var hint := _label(menu, "NO END. NO EXIT. JUST RUN.", 12, BLUE)
 	_place(hint, Control.PRESET_BOTTOM_RIGHT, Vector2(-366, -46), Vector2(323, 24))
 
+func set_area(code: String, title: String) -> void:
+	area_label.text = "%s // %s" % [code, title]
+
 func _build_game_hud() -> void:
 	game_hud = _fullscreen()
 	game_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -251,6 +255,9 @@ func _build_game_hud() -> void:
 	distance_label = _label(game_hud, "0000 m", 26, PALE, true)
 	_place(distance_label, Control.PRESET_CENTER_TOP, Vector2(-100, 51), Vector2(200, 40))
 	distance_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	area_label = _label(game_hud, "SECTOR 07 // NEON CAUSEWAY", 10, BLUE)
+	_place(area_label, Control.PRESET_CENTER_TOP, Vector2(-180, 94), Vector2(360, 24))
+	area_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var right := Control.new()
 	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	game_hud.add_child(right)

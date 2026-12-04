@@ -10,7 +10,8 @@ export const BOOST_MULTIPLIER = 1.35;
 export const MAGNET_RANGE = 14;
 export const MAGNET_PULL = 12;
 export const POWERUP_ROW_INTERVAL = 10;
-export const TURN_ROW_INTERVAL = 7;
+export const TURN_MIN_DISTANCE = 320;
+export const TURN_MAX_DISTANCE = 480;
 export const TURN_INPUT_DISTANCE = 22;
 export const TURN_BARRIER_OFFSET = 4.65;
 // The amber centre-lane strip sits on the approach side of the junction.
@@ -91,7 +92,7 @@ export function isObstacleKind(kind) {
 export function createPostTurnExitRow(rows) {
   const offset = POST_TURN_HAZARD_Z - SPAWN_Z;
   const exit = rows
-    .filter((entity) => entity.kind !== EntityKind.TURN)
+    .filter((entity) => entity.kind !== EntityKind.TURN && !entity.gapFill)
     .map((entity) => ({ ...entity, z: entity.z + offset }));
   const trail = Array.from({ length: POST_TURN_RECOVERY_SHARDS }, (_, index) => ({
     kind: EntityKind.SHARD,
@@ -120,9 +121,9 @@ export function createPostTurnDetailRows(random = Math.random) {
   return [...hill, ...trails];
 }
 
-export function turnPatternForRow(rowIndex) {
-  if (rowIndex <= 0 || rowIndex % TURN_ROW_INTERVAL !== 0) return null;
-  return 13 + ((rowIndex / TURN_ROW_INTERVAL - 1) % 3);
+/** Select another long junction segment after the opening or a successful turn. */
+export function nextTurnDistance(fromDistance, random = Math.random) {
+  return fromDistance + TURN_MIN_DISTANCE + random() * (TURN_MAX_DISTANCE - TURN_MIN_DISTANCE);
 }
 
 export function turnAllows(turn, direction) {
@@ -149,9 +150,8 @@ export function resolveTurn(turn, selectedDirection = 0, boostActive = false) {
 }
 
 export function powerupForRow(rowIndex) {
-  if (rowIndex <= 0 || rowIndex % POWERUP_ROW_INTERVAL !== 0 || turnPatternForRow(rowIndex) !== null) return null;
-  const skippedJunctions = Math.floor(rowIndex / (POWERUP_ROW_INTERVAL * TURN_ROW_INTERVAL));
-  const pickupIndex = rowIndex / POWERUP_ROW_INTERVAL - 1 - skippedJunctions;
+  if (rowIndex <= 0 || rowIndex % POWERUP_ROW_INTERVAL !== 0) return null;
+  const pickupIndex = rowIndex / POWERUP_ROW_INTERVAL - 1;
   return pickupIndex % 2 === 0 ? EntityKind.MAGNET : EntityKind.BOOST;
 }
 
@@ -384,6 +384,15 @@ export function createPattern(pattern, random = Math.random, powerup = null) {
       break;
     default:
       throw new RangeError(`Unknown pattern: ${pattern}`);
+  }
+
+  // Sparse obstacle rows receive a short approach trail. These marked filler
+  // shards are excluded from turn exits, which have their own dense layout.
+  if (pattern <= 8) {
+    const gapLane = [safe, safe, a, (a + 1) % 3, safe, safe, (a + 1) % 3, (a + 2) % 3, (a + 1) % 3][pattern];
+    const firstFiller = rows.length;
+    shards(gapLane, SPAWN_Z + 12, 4);
+    for (let index = firstFiller; index < rows.length; index += 1) rows[index].gapFill = true;
   }
 
   if (isPowerupKind(powerup) && !rows.some((entity) => entity.kind === EntityKind.TURN)) {

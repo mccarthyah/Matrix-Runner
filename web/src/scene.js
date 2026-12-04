@@ -20,6 +20,12 @@ export const GLOW_RADIUS = 0.55;
 export const SIGN_HDR_GAIN = 1.35;
 export const GLYPH_HDR_GAIN = 2.2;
 export const HALO_OPACITY = 0.75;
+export const AREA_PROFILES = Object.freeze([
+  { name: 'NEON CAUSEWAY', code: 'SECTOR 07', accent: 0x2b8cff, window: 0x1d78d1, dim: 0x164b8c, fog: 0x050d22, background: 0x01040d },
+  { name: 'THE ARCHIVE', code: 'ARCHIVE 12', accent: 0x36d6c8, window: 0x2a9fa5, dim: 0x15505d, fog: 0x061a1d, background: 0x020b0e },
+  { name: 'REACTOR', code: 'REACTOR 03', accent: 0xff9b58, window: 0xd16b35, dim: 0x683720, fog: 0x1b0d09, background: 0x0d0503 },
+  { name: 'CORE', code: 'CORE 00', accent: 0xb48cff, window: 0x8158d1, dim: 0x3f2868, fog: 0x120a20, background: 0x07030f },
+]);
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 const UNIT_SPHERE = new THREE.SphereGeometry(1, 18, 14);
 const RAIN_PLANE = new THREE.PlaneGeometry(1, 1);
@@ -141,6 +147,8 @@ function seededRandom(seed = 0x4d415452) {
 export class DigitalWorld {
   constructor(scene) {
     this.scene = scene;
+    this.areaIndex = 0;
+    this.area = AREA_PROFILES[0];
     this.random = seededRandom();
     this.chunks = [];
     this.streams = [];
@@ -164,6 +172,19 @@ export class DigitalWorld {
     }
     this.createRain();
     this.createHorizon();
+    this.setArea(0);
+  }
+
+  setArea(index) {
+    this.areaIndex = ((Math.trunc(index) % AREA_PROFILES.length) + AREA_PROFILES.length) % AREA_PROFILES.length;
+    this.area = AREA_PROFILES[this.areaIndex];
+    const profile = this.area;
+    this.scene.background.set(profile.background);
+    this.scene.fog.color.set(profile.fog);
+    this.mats.edge.color.set(profile.accent).multiplyScalar(1.8);
+    this.mats.dim.color.set(profile.dim).multiplyScalar(1.1);
+    this.mats.window.color.set(profile.window).multiplyScalar(1.35);
+    this.drawHorizon(profile);
   }
 
   setupLighting() {
@@ -292,25 +313,33 @@ export class DigitalWorld {
     const canvas = document.createElement('canvas');
     canvas.width = 512;
     canvas.height = 256;
-    const context = canvas.getContext('2d');
-    context.textAlign = 'center';
-    context.fillStyle = '#59baff';
-    context.shadowColor = '#2b8cff';
-    context.shadowBlur = 18;
-    context.font = '20px "DejaVu Mono", monospace';
-    context.fillText('S I M U L A T I O N   0 7', 256, 104);
-    context.fillStyle = '#1b4f87';
-    context.font = '12px "DejaVu Mono", monospace';
-    context.fillText('REALITY IS JUST ANOTHER STREAM', 256, 139);
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
+    this.horizonContext = canvas.getContext('2d');
+    this.horizonTexture = new THREE.CanvasTexture(canvas);
+    this.horizonTexture.colorSpace = THREE.SRGBColorSpace;
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(18, 9), new THREE.MeshBasicMaterial({
-      map: texture, color: new THREE.Color(0xffffff).multiplyScalar(SIGN_HDR_GAIN),
+      map: this.horizonTexture, color: new THREE.Color(0xffffff).multiplyScalar(SIGN_HDR_GAIN),
       transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending,
     }));
     sign.position.set(0, 9, -155);
     this.scene.add(sign);
     this.horizon = sign;
+    this.drawHorizon(this.area);
+  }
+
+  drawHorizon(profile) {
+    if (!this.horizonContext) return;
+    const context = this.horizonContext;
+    const accent = `#${profile.accent.toString(16).padStart(6, '0')}`;
+    context.clearRect(0, 0, 512, 256);
+    context.textAlign = 'center';
+    context.fillStyle = accent;
+    context.shadowColor = accent;
+    context.shadowBlur = 18;
+    context.font = '20px "DejaVu Mono", monospace';
+    context.fillText(profile.code.split('').join(' '), 256, 104);
+    context.font = '12px "DejaVu Mono", monospace';
+    context.fillText(`${profile.name} // DATA STREAM`, 256, 139);
+    this.horizonTexture.needsUpdate = true;
   }
 
   advance(distance, delta) {

@@ -115,6 +115,7 @@ kbd { min-width: 20px; padding: 4px 5px; border: 1px solid #21476f; border-radiu
 .source-link:hover { color: var(--blue); }
 
 .hud { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+.hud-area { position: absolute; top: 93px; left: 50%; transform: translateX(-50%); color: var(--blue); font-size: 8px; letter-spacing: .12em; text-align: center; white-space: nowrap; }
 .hud output { display: block; }
 .hud-label { display: block; color: var(--muted); font-size: 9px; letter-spacing: .11em; }
 .hud-score { position: absolute; top: 29px; left: 40px; }
@@ -195,6 +196,7 @@ kbd { min-width: 20px; padding: 4px 5px; border: 1px solid #21476f; border-radiu
   .hud-score { top: 22px; left: 22px; }
   #score { font-size: 25px; }
   .hud-distance { top: 23px; }
+  .hud-area { top: auto; bottom: max(102px, calc(env(safe-area-inset-bottom) + 90px)); font-size: 7px; }
   #distance { font-size: 19px; }
   .hud-speed { top: 78px; right: 22px; width: 120px; }
   .powerup-status { top: 132px; left: 22px; gap: 5px; }

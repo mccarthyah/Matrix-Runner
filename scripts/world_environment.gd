@@ -8,8 +8,17 @@ const LANES := [-2.8, 0.0, 2.8]
 const GLOW_STRENGTH := 0.85
 const GLOW_THRESHOLD := 0.3
 const GLYPH_EMISSION := 2.2
+const AREA_PROFILES := [
+	{"name": "NEON CAUSEWAY", "code": "SECTOR 07", "accent": "2b8cff", "window": "1d78d1", "dim": "164b8c", "fog": "050d22", "background": "01040d"},
+	{"name": "THE ARCHIVE", "code": "ARCHIVE 12", "accent": "36d6c8", "window": "2a9fa5", "dim": "15505d", "fog": "061a1d", "background": "020b0e"},
+	{"name": "REACTOR", "code": "REACTOR 03", "accent": "ff9b58", "window": "d16b35", "dim": "683720", "fog": "1b0d09", "background": "0d0503"},
+	{"name": "CORE", "code": "CORE 00", "accent": "b48cff", "window": "8158d1", "dim": "3f2868", "fog": "120a20", "background": "07030f"},
+]
 
 var atmosphere: Environment
+var area_index := 0
+var area: Dictionary = AREA_PROFILES[0]
+var horizon: Label3D
 var chunks: Array[Node3D] = []
 var glyph_streams: Array[Dictionary] = []
 var rain_maps: Array[Dictionary] = []
@@ -36,6 +45,27 @@ func _ready() -> void:
 		add_child(chunk)
 		chunks.append(chunk)
 	_make_code_rain()
+	horizon = Label3D.new()
+	horizon.font_size = 38
+	horizon.outline_size = 5
+	horizon.position = Vector3(0, 9, -155)
+	horizon.modulate = Color("59baff") * 1.35
+	add_child(horizon)
+	set_area(0)
+
+func set_area(index: int) -> void:
+	area_index = posmod(index, AREA_PROFILES.size())
+	area = AREA_PROFILES[area_index]
+	mat_edge.albedo_color = Color(area.accent)
+	mat_edge.emission = Color(area.accent)
+	mat_dim.albedo_color = Color(area.dim)
+	mat_dim.emission = Color(area.dim)
+	mat_window.albedo_color = Color(area.window)
+	mat_window.emission = Color(area.window)
+	atmosphere.background_color = Color(area.background)
+	atmosphere.fog_light_color = Color(area.fog)
+	horizon.text = "%s // %s\nDATA STREAM ONLINE" % [area.code, area.name]
+	horizon.modulate = Color(area.accent) * 1.35
 
 func _make_materials() -> void:
 	mat_floor = _material(Color("030914"), Color("000a24"), 0.35, 0.72)

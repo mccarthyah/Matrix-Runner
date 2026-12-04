@@ -123,7 +123,7 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       decisionError: null, decisionBarrierGap: null, decisionLane: null, decisionX: null,
       recoveryRow: null, followingOrdinaryRow: null,
       postTurnUnsafe: false, postTurnHasSafeContent: false,
-      minimumHazardReaction: null, previousTurnCount: 0,
+      minimumHazardReaction: null, nextSegmentLength: null, previousTurnCount: 0,
       sawCameraTransition: false, sawWorldFixedBranch: false, sawBoost: false,
       sawShatter: false, sawDeathMask: false, deathMaskAlwaysHeld: true,
       previousCourseHeading: 0, previousCameraHeading: 0, maxCourseStep: 0, maxCameraStep: 0,
@@ -144,6 +144,10 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
         probe.maxApproachForwardEntities = Math.max(probe.maxApproachForwardEntities, forwardRows);
       }
       if (snap.course.turnCount > 0) {
+        if (probe.nextSegmentLength === null) {
+          const director = game.getDirectorState();
+          probe.nextSegmentLength = director.nextTurnAt - snap.distance;
+        }
         if (probe.previousTurnCount === 0 && junction) {
           probe.decisionError = junction.z + 4.65 - playerZ;
           probe.decisionBarrierGap = playerZ - (junction.z - 4.65);
@@ -489,9 +493,12 @@ try {
     game.clearEntities();
     return game.spawnPattern(2);
   });
-  const generatedCentreArc = generatedBarrierRow.filter((entity) => entity.kind === 'shard' && entity.lane === 1);
+  const generatedCentreArc = generatedBarrierRow.filter((entity) => entity.kind === 'shard' && entity.lane === 1 && entity.y > 2);
   assert.deepEqual(generatedCentreArc.map((entity) => entity.y), [...BARRIER_ARC_HEIGHTS]);
   assert.deepEqual(generatedCentreArc.map((entity) => entity.z), BARRIER_ARC_OFFSETS.map((offset) => -112 + offset));
+  const generatedApproachTrail = generatedBarrierRow.filter((entity) => entity.kind === 'shard' && entity.y === 1.15);
+  assert.equal(generatedApproachTrail.length, 4, 'the live sparse row also receives its approach trail');
+  assert.deepEqual(generatedApproachTrail.map((entity) => entity.z), [0, 1, 2, 3].map((index) => SPAWN_Z + 12 - index * 2.2));
 
   // A real rendered barrier arc uses the generated per-shard heights.
   const renderedArcHeights = await page.evaluate(({ offsets, heights }) => {
@@ -792,6 +799,10 @@ try {
   assert.ok(leftTurn.probe.maxBodyYaw > 0.05, 'the runner visibly leans into the exact turn');
   assert.ok(Math.abs(leftTurn.snapshot.course.heading - Math.PI * 0.5) < 0.001);
   assert.equal(leftTurn.snapshot.course.lastTurnDirection, -1);
+  assert.equal(leftTurn.snapshot.area.name, 'THE ARCHIVE');
+  assert.equal(leftTurn.snapshot.area.hud, 'ARCHIVE 12 // THE ARCHIVE');
+  assert.ok(leftTurn.probe.nextSegmentLength >= 320 && leftTurn.probe.nextSegmentLength <= 480,
+    `successful turn schedules a fresh 320–480 m segment, got ${leftTurn.probe.nextSegmentLength}`);
   assert.equal(leftTurn.snapshot.player.lane, 1);
   assert.ok(Math.abs(leftTurn.snapshot.player.x) < 0.001, 'the runner is centred after turning from an outer lane');
   assert.ok(leftTurn.probe.decisionError >= -0.001 && leftTurn.probe.decisionError < 1,
@@ -829,6 +840,8 @@ try {
   assert.equal(PLAYER_Z - ordinaryHazard.z, PLAYER_Z - SPAWN_Z, 'later rows retain their normal spawn distance');
   assert.equal(followingOrdinaryRow.some((entity) => entity.kind === 'shard' && entity.z > -45), false,
     'the supplemental trail ends after the recovery rows');
+
+  await page.screenshot({ path: `${output}area-archive.png` });
 
   const rightTurn = await exerciseTurn('right', 1, 'turn-right');
   assert.ok(Math.abs(rightTurn.snapshot.course.heading + Math.PI * 0.5) < 0.001);
@@ -944,14 +957,32 @@ try {
   assert.ok(Math.abs(chainedTurns.course.heading) < 0.001, 'left then right returns to the original world heading');
   assert.equal(chainedTurns.stumbleTime, 0);
   assert.equal(chainedTurns.player.grounded, true);
-  await page.screenshot({ path: `${output}turn-chain-complete.png` });
+  assert.equal(chainedTurns.area.name, 'REACTOR');
+  assert.equal(chainedTurns.area.hud, 'REACTOR 03 // REACTOR');
+  await page.screenshot({ path: `${output}area-reactor.png` });
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.clearEntities();
+    game.spawnTurn('left', -3);
+    game.move(-1);
+  });
+  await page.waitForFunction(() => {
+    const snap = window.__MATRIX_RUNNER__.getSnapshot();
+    return snap.course.turnCount === 3 && !snap.course.turning;
+  });
+  const coreArea = await snapshot();
+  assert.equal(coreArea.area.name, 'CORE');
+  assert.equal(coreArea.area.hud, 'CORE 00 // CORE');
+  await page.screenshot({ path: `${output}area-core.png` });
   console.log('BROWSER_STAGE: left-right-choice-turns');
 
-  // The actual director schedules turns and less frequent alternating power-ups.
+  // The actual director uses distance thresholds, not special row numbers.
   const directedPowerups = await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
     game.start();
     game.clearEntities();
+    const initialArea = game.getSnapshot().area;
+    game.setNextTurnAt(Number.POSITIVE_INFINITY);
     const fifth = game.spawnDirectedRow(5);
     game.clearEntities();
     const seventh = game.spawnDirectedRow(7);
@@ -959,12 +990,21 @@ try {
     const tenth = game.spawnDirectedRow(10);
     game.clearEntities();
     const twentieth = game.spawnDirectedRow(20);
-    return { fifth, seventh, tenth, twentieth };
+    game.clearEntities();
+    game.setNextTurnAt(0);
+    const thresholdTurn = game.spawnDirectedRow(7);
+    const scheduledState = game.getDirectorState();
+    return { initialArea, fifth, seventh, tenth, twentieth, thresholdTurn,
+      thresholdConsumed: !Number.isFinite(scheduledState.nextTurnAt) };
   });
+  assert.equal(directedPowerups.initialArea.name, 'NEON CAUSEWAY', 'restart resets the area sequence');
+  assert.equal(directedPowerups.initialArea.hud, 'SECTOR 07 // NEON CAUSEWAY');
   assert.equal(directedPowerups.fifth.filter((entity) => isPowerupKind(entity.kind)).length, 0);
-  assert.deepEqual(directedPowerups.seventh.map((entity) => [entity.kind, entity.turn]), [['turn', 'left']]);
+  assert.equal(directedPowerups.seventh.some((entity) => entity.kind === 'turn'), false, 'row seven is now ordinary');
   assert.equal(directedPowerups.tenth.filter((entity) => entity.kind === 'magnet').length, 1);
   assert.equal(directedPowerups.twentieth.filter((entity) => entity.kind === 'boost').length, 1);
+  assert.deepEqual(directedPowerups.thresholdTurn.map((entity) => [entity.kind, entity.turn]), [['turn', 'left']]);
+  assert.equal(directedPowerups.thresholdConsumed, true, 'a scheduled junction consumes its threshold until the turn succeeds');
 
   // Distinct procedural pickup entities are visible before collection.
   await page.evaluate(() => {
@@ -1200,6 +1240,13 @@ try {
   await page.click('#start-button');
   await waitForState('running');
   assert.equal(await page.$eval('#touch-controls', (node) => node.classList.contains('is-hidden')), false, 'mobile touch controls appear');
+  const mobileAreaLayout = await page.evaluate(() => {
+    const area = document.getElementById('area-label').getBoundingClientRect();
+    const controls = document.getElementById('touch-controls').getBoundingClientRect();
+    return { left: area.left, right: area.right, top: area.top, bottom: area.bottom, controlsTop: controls.top };
+  });
+  assert.ok(mobileAreaLayout.left >= 0 && mobileAreaLayout.right <= 390, 'mobile area label fits the viewport');
+  assert.ok(mobileAreaLayout.bottom <= mobileAreaLayout.controlsTop, 'mobile area label clears touch controls');
   await page.screenshot({ path: `${output}mobile-gameplay.png` });
 
   await page.evaluate(() => window.__MATRIX_RUNNER__.setPowerupTimes({ magnet: 8, boost: 6 }));
