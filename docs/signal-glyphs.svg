@@ -2,7 +2,7 @@
 <rect width="1200" height="790" fill="#020713"/>
 <g font-family="monospace">
 <text x="46" y="54" fill="#d5eaff" font-size="25" font-weight="700">SIGNAL//18</text>
-<text x="46" y="82" fill="#6f95bd" font-size="12" letter-spacing="2">ORIGINAL VECTOR GLYPH LANGUAGE / MATRIX RUNNER</text>
+<text x="46" y="82" fill="#6f95bd" font-size="12" letter-spacing="2">ORIGINAL VECTOR GLYPH LANGUAGE / NEONFINITY</text>
 <rect x="33" y="108" width="142" height="164" rx="3" fill="#061329" stroke="#173b68"/>
 <g transform="translate(45 126) scale(1.1)" fill="none" stroke="#59baff" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
 <g stroke-opacity=".58"><path d="M16,32 L16,16 L32,16"/><path d="M68,16 L84,16 L84,32"/><path d="M84,68 L84,84 L68,84"/><path d="M32,84 L16,84 L16,68"/></g>

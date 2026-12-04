@@ -102,7 +102,7 @@ def save_atlas(glyphs: list[dict], frame: list) -> None:
         '<rect width="1200" height="790" fill="#020713"/>',
         '<g font-family="monospace">',
         '<text x="46" y="54" fill="#d5eaff" font-size="25" font-weight="700">SIGNAL//18</text>',
-        '<text x="46" y="82" fill="#6f95bd" font-size="12" letter-spacing="2">ORIGINAL VECTOR GLYPH LANGUAGE / MATRIX RUNNER</text>',
+        '<text x="46" y="82" fill="#6f95bd" font-size="12" letter-spacing="2">ORIGINAL VECTOR GLYPH LANGUAGE / NEONFINITY</text>',
     ]
     frame_markup = "".join(f'<path d="{svg_path(path)}"/>' for path in frame)
     for index, glyph in enumerate(glyphs):

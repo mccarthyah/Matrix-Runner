@@ -4,19 +4,19 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#020713" />
-    <meta name="description" content="Outrun the system in MATRIX // RUNNER, a neon 3D endless runner. Dodge firewalls, follow the signal, and stay in the stream." />
+    <meta name="description" content="Outrun the system in NEONFINITY, a neon 3D endless runner. Dodge firewalls, follow the signal, and stay in the stream." />
     <link rel="icon" type="image/svg+xml" href="../assets/icon.svg" />
-    <title>MATRIX // RUNNER</title>
+    <title>NEONFINITY</title>
   </head>
   <body>
-    <main id="app" aria-label="Matrix Runner game">
+    <main id="app" aria-label="Neonfinity game">
       <canvas id="game-canvas" aria-label="3D endless runner game world"></canvas>
       <div class="world-shade" aria-hidden="true"></div>
       <div class="scanlines" aria-hidden="true"></div>
       <div id="impact-flash" aria-hidden="true"></div>
 
       <section id="loading-screen" class="screen loading-screen" aria-live="polite">
-        <div class="loader-brand">M//R</div>
+        <div class="loader-brand">N//F</div>
         <div class="loader-line"><span></span></div>
         <p>INITIALIZING SIMULATION</p>
         <small>LOADING THE DATA STREAM...</small>
@@ -25,16 +25,16 @@
       <section id="menu-screen" class="screen menu-screen is-hidden" aria-labelledby="game-title">
         <div class="menu-panel">
           <header class="menu-header">
-            <span class="brand">M//R</span>
+            <span class="brand">N//F</span>
             <span class="build-label">WEB EDITION&nbsp; / &nbsp;NODE 01</span>
           </header>
           <div class="menu-content">
             <p class="eyebrow">AN ENDLESS SIGNAL</p>
-            <h1 id="game-title"><span>MATRIX</span><strong>RUNNER</strong></h1>
+            <h1 id="game-title"><span>NEON</span><strong>FINITY</strong></h1>
             <div class="title-rule"></div>
             <p class="menu-copy">The system is everywhere.<br />Your only way out is forward.</p>
             <button id="start-button" class="button button-primary button-wide" type="button">
-              <span>ENTER THE MATRIX</span><span aria-hidden="true">→</span>
+              <span>ENTER NEONFINITY</span><span aria-hidden="true">→</span>
             </button>
             <p class="best-line">PERSONAL BEST&nbsp;&nbsp; <output id="menu-best">000000</output></p>
             <div class="menu-controls" aria-label="Controls">
@@ -122,7 +122,7 @@
             <div><span class="hud-label">DATA SHARDS</span><output id="final-shards">0</output></div>
             <div><span class="hud-label">PERSONAL BEST</span><output id="final-best">0</output></div>
           </div>
-          <button id="retry-button" class="button button-primary button-wide" type="button"><span>RE-ENTER THE MATRIX</span><span aria-hidden="true">→</span></button>
+          <button id="retry-button" class="button button-primary button-wide" type="button"><span>RE-ENTER NEONFINITY</span><span aria-hidden="true">→</span></button>
           <button id="gameover-menu-button" class="button button-wide subtle-button" type="button">RETURN TO MAIN MENU</button>
         </div>
       </section>

@@ -1,5 +1,5 @@
 extends Node3D
-## MATRIX // RUNNER — game state, procedural director, collision and persistence.
+## NEONFINITY — game state, procedural director, collision and persistence.
 
 const WorldScript = preload("res://scripts/world_environment.gd")
 const PlayerScript = preload("res://scripts/player.gd")
@@ -817,6 +817,11 @@ func _move_lane(direction: int) -> void:
 			hud.show_toast(("LEFT" if direction < 0 else "RIGHT") + " PATH // SELECTED", 0.9)
 			audio.play("move")
 			return
+	# Course boundaries are not ordinary obstacles: Boost cannot excuse driving
+	# beyond the causeway. Keep the runner in its current lane on every edge hit.
+	if (direction < 0 and player.lane <= 0) or (direction > 0 and player.lane >= 2):
+		_handle_obstacle_hit()
+		return
 	var previous: int = player.lane
 	player.move(direction)
 	if previous == player.lane:
@@ -994,6 +999,7 @@ func _sample_motion(frames: Array[Dictionary], channel: String) -> float:
 
 func _run_smoke_test() -> void:
 	# Exercises actual game state without requiring a window or input device.
+	assert(ProjectSettings.get_setting("application/config/name") == "NEONFINITY")
 	await get_tree().physics_frame
 	start_run()
 	assert(state == State.RUNNING)
@@ -1279,6 +1285,24 @@ func _run_smoke_test() -> void:
 	await get_tree().physics_frame
 	assert(state == State.RUNNING and stumble_time == 0.0 and not player.shatter_active)
 	assert(player.grounded and is_equal_approx(player.position.y, PLATFORM_HEIGHT))
+
+	# Outward input at either edge is ordinary connection damage, including during Boost.
+	for fixture in [[0, -1, -2.8], [2, 1, 2.8]]:
+		start_run()
+		_clear_entities()
+		next_row_at = 100000.0
+		player.lane = fixture[0]
+		player.position = Vector3(fixture[2], 0, PLAYER_Z)
+		player.invulnerable = false
+		boost_time = BOOST_DURATION
+		_move_lane(fixture[1])
+		assert(state == State.RUNNING and stumble_time > 9.0, "The first causeway-edge attempt causes instability")
+		assert(boost_time > 5.0, "The edge fixture really had Boost active")
+		assert(player.lane == fixture[0] and is_equal_approx(player.position.x, fixture[2]), "Edge damage preserves lane and position")
+		assert(not player.shatter_active)
+		_move_lane(fixture[1])
+		assert(state == State.DYING and player.shatter_active, "A second edge attempt is fatal even during Boost")
+		assert(player.lane == fixture[0] and is_equal_approx(player.position.x, fixture[2]))
 
 	# Valid choices rotate exactly 90 degrees; only the chase camera eases afterward.
 	for fixture in [["left", -1, PI * 0.5, Vector3.LEFT], ["right", 1, -PI * 0.5, Vector3.RIGHT], ["both", 1, -PI * 0.5, Vector3.RIGHT]]:
@@ -1679,5 +1703,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/platform-lane-side-impact/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
+	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/platform-lane-side-impact/causeway-edge-hits/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
 	get_tree().quit(0)

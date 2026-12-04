@@ -77,8 +77,8 @@ button:disabled { opacity: .45; cursor: wait; }
 .build-label { color: var(--muted); font-size: 9px; letter-spacing: .03em; white-space: nowrap; }
 .menu-content { margin: auto 0; }
 .eyebrow { margin: 0 0 19px; color: var(--blue); font-size: 11px; letter-spacing: .1em; }
-h1 { margin: 0; font-size: clamp(48px, 5vw, 64px); line-height: 1.05; letter-spacing: -.065em; }
-h1 span, h1 strong { display: block; }
+h1 { margin: 0; font-size: clamp(48px, 5vw, 64px); line-height: 1.05; letter-spacing: -.065em; white-space: nowrap; }
+h1 span, h1 strong { display: inline; }
 h1 span { color: var(--pale); font-weight: 700; }
 h1 strong { color: var(--blue); font-weight: 700; text-shadow: 0 0 28px rgba(67, 165, 255, .2); }
 .title-rule { width: 50px; height: 3px; margin: 25px 0 20px; background: var(--blue); }

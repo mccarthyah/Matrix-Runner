@@ -8,7 +8,7 @@ import {
   CAMERA_TURN_DURATION, MAGNET_PULL, MAGNET_RANGE, EntityKind,
   createPattern, createPostTurnSafeRows, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
   resolveObstacleHit, resolveTurn, scoreFor, speedForDistance, collidesWith, laneForX,
-  hitsRaisedPlatformSide, supportHeightAt, terrainDepth, turnEase, turnPatternForRow,
+  hitsRaisedPlatformSide, supportHeightAt, terrainDepth, turnEase, turnPatternForRow, wouldLeaveCauseway,
 } from './gameLogic.js';
 import { DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer, loadRunnerModel } from './scene.js';
 import { SynthAudio } from './audio.js';
@@ -588,6 +588,12 @@ function moveLane(direction) {
     audio.play('move');
     return;
   }
+  // Course boundaries are not ordinary obstacles: Boost cannot excuse driving
+  // beyond the causeway. The first attempt destabilizes; a repeated hit is fatal.
+  if (wouldLeaveCauseway(player.lane, direction)) {
+    handleObstacleHit();
+    return;
+  }
   if (!player.move(direction)) return;
   const hitSide = hitsRaisedPlatformSide(entities, player.lane, PLAYER_Z, player.group.position.y);
   if (hitSide && boostTime <= 0 && !player.invulnerable) {
@@ -988,7 +994,7 @@ async function init() {
     lastTime = performance.now();
     requestAnimationFrame(animate);
   } catch (error) {
-    console.error('Unable to initialize Matrix Runner:', error);
+    console.error('Unable to initialize Neonfinity:', error);
     $('loading-screen').classList.add('is-hidden');
     $('error-screen').classList.remove('is-hidden');
   }

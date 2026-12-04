@@ -144,6 +144,11 @@ export function clampLane(lane) {
   return Math.max(0, Math.min(2, Math.trunc(lane)));
 }
 
+/** Outward input at a course edge is a hit, not a silently clamped move. */
+export function wouldLeaveCauseway(lane, direction) {
+  return (direction < 0 && lane <= 0) || (direction > 0 && lane >= LANES.length - 1);
+}
+
 export function laneForX(x) {
   return clampLane(Math.round((x - LANES[0]) / (LANES[1] - LANES[0])));
 }
