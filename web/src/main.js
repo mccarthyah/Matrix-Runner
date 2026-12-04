@@ -4,9 +4,9 @@ import {
   BASE_SPEED, MAX_SPEED, PLAYER_Z, SPAWN_Z, STUMBLE_DURATION,
   BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, BOOST_MULTIPLIER, STANDARD_PATTERN_COUNT,
   DEATH_DURATION, DEATH_SLOW_SCALE, REDUCED_DEATH_DURATION, TURN_INPUT_DISTANCE,
-  TURN_BARRIER_OFFSET, TURN_CENTER_OFFSET, POST_TURN_SAFE_ROWS,
+  TURN_BARRIER_OFFSET, TURN_CENTER_OFFSET, POST_TURN_RECOVERY_ROWS,
   CAMERA_TURN_DURATION, MAGNET_PULL, MAGNET_RANGE, EntityKind,
-  createPattern, createPostTurnSafeRows, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
+  createPattern, addPostTurnRecoveryTrail, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
   resolveObstacleHit, resolveTurn, scoreFor, speedForDistance, collidesWith, laneForX,
   hitsRaisedPlatformSide, supportHeightAt, terrainDepth, turnEase, turnPatternForRow, wouldLeaveCauseway,
 } from './gameLogic.js';
@@ -115,10 +115,10 @@ function resetCourse() {
 function beginTurn(direction, junction, automatic = false) {
   const index = entities.indexOf(junction);
   if (index >= 0) entities.splice(index, 1);
-  // Never carry pre-spawned rows onto the new heading. Two nearby harmless
-  // rows follow immediately; damaging obstacles retain their distant origin.
+  // Never carry pre-spawned rows onto the new heading. Nearby shard trails
+  // supplement the normal director; hazards retain their safe distant origin.
   clearEntities();
-  postTurnGraceRows = POST_TURN_SAFE_ROWS;
+  postTurnGraceRows = POST_TURN_RECOVERY_ROWS;
   nextRowAt = distance;
   player.lane = 1;
   player.group.position.x = 0;
@@ -322,11 +322,11 @@ function spawnPattern() {
   let pattern = scheduledTurn ?? Math.floor(Math.random() * STANDARD_PATTERN_COUNT);
   if (rowIndex < 2) pattern = [0, 6, 7][rowIndex];
   const powerup = powerupForRow(rowIndex);
-  const safeOnly = postTurnGraceRows > 0;
-  if (safeOnly) postTurnGraceRows -= 1;
+  const recoveryRow = postTurnGraceRows > 0;
+  if (recoveryRow) postTurnGraceRows -= 1;
   rowIndex += 1;
   const generated = createPattern(pattern, Math.random, powerup);
-  const rows = safeOnly ? createPostTurnSafeRows(generated) : generated;
+  const rows = recoveryRow ? addPostTurnRecoveryTrail(generated) : generated;
   rowTerrainExtra = Math.max(0, terrainDepth(rows) - 17);
   for (const item of rows) {
     spawnEntity(item.kind, item.lane, item.z, item.y, item.length, item.startY, item.turn);

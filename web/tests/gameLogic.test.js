@@ -8,8 +8,9 @@ import {
   PLAYER_COLLECTION_HEIGHT, POWERUP_ROW_INTERVAL, POWERUP_Z_OFFSET,
   STUMBLE_DURATION, EntityKind, GROUND_SNAP_DISTANCE, RAMP_LENGTH,
   PATTERN_COUNT, PLATFORM_HEIGHT, STANDARD_PATTERN_COUNT, TERRAIN_POWERUP_Z_OFFSET, TURN_ROW_INTERVAL,
-  SPAWN_Z, POST_TURN_SAFE_SPAWN_Z, CAMERA_TURN_DURATION, TURN_BARRIER_OFFSET,
-  clampLane, collidesWith, createPattern, createPostTurnSafeRows, deathTimeScale,
+  SPAWN_Z, POST_TURN_SAFE_SPAWN_Z, POST_TURN_RECOVERY_ROWS, POST_TURN_RECOVERY_SHARDS,
+  CAMERA_TURN_DURATION, TURN_BARRIER_OFFSET, PLAYER_Z,
+  clampLane, collidesWith, createPattern, addPostTurnRecoveryTrail, deathTimeScale,
   isObstacleKind, isPowerupKind, isTerrainKind, jumpHeightAt,
   powerupDuration, powerupForRow, resolveTurn, turnAllows, turnEase, turnPatternForRow,
   resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
@@ -90,23 +91,30 @@ test('all sixteen procedural patterns always have a solution', () => {
   }
 });
 
-test('post-turn rows bring coins and terrain closer without damaging obstacles', () => {
-  assert.ok(POST_TURN_SAFE_SPAWN_Z > SPAWN_Z, 'harmless exit content uses the closer spawn point');
+test('post-turn recovery adds nearby shards while preserving normal rows and hazard distance', () => {
+  assert.equal(POST_TURN_RECOVERY_ROWS, 3, 'three populated recovery rows follow each turn');
+  assert.ok(POST_TURN_SAFE_SPAWN_Z > SPAWN_Z, 'recovery trails use the closer spawn point');
   for (let pattern = 0; pattern < STANDARD_PATTERN_COUNT; pattern += 1) {
     const original = createPattern(pattern, () => 0.42, EntityKind.MAGNET);
     const snapshot = structuredClone(original);
-    const expected = original.filter((entity) => !isObstacleKind(entity.kind));
-    const safe = createPostTurnSafeRows(original);
-    assert.deepEqual(original, snapshot, 'filtering does not mutate the source pattern');
-    assert.equal(safe.length, expected.length, `pattern ${pattern} preserves collectible and terrain counts`);
-    safe.forEach((entity, index) => {
-      assert.deepEqual({ ...entity, z: 0 }, { ...expected[index], z: 0 });
-      assert.ok(Math.abs(entity.z - (expected[index].z + POST_TURN_SAFE_SPAWN_Z - SPAWN_Z)) < 1e-9);
+    const recovery = addPostTurnRecoveryTrail(original);
+    assert.deepEqual(original, snapshot, 'adding recovery detail does not mutate the source pattern');
+    assert.deepEqual(recovery.slice(0, original.length), original, `pattern ${pattern} keeps every ordinary element at its normal position`);
+    assert.equal(recovery.length, original.length + POST_TURN_RECOVERY_SHARDS);
+    const trail = recovery.slice(original.length);
+    trail.forEach((entity, index) => {
+      assert.equal(entity.kind, EntityKind.SHARD);
+      assert.equal(entity.lane, 1, 'the re-centred runner receives a readable centre trail');
+      assert.equal(entity.y, 1.15);
+      assert.ok(Math.abs(entity.z - (POST_TURN_SAFE_SPAWN_Z - index * 2.2)) < 1e-9);
     });
-    assert.ok(safe.length > 0, `pattern ${pattern} leaves useful exit content`);
-    assert.equal(safe.some((entity) => isObstacleKind(entity.kind)), false);
-    assert.equal(safe.some((entity) => entity.kind === EntityKind.TURN), false);
-    assert.ok(safe.some((entity) => entity.kind === EntityKind.SHARD || isTerrainKind(entity.kind)));
+    const hazards = recovery.filter((entity) => isObstacleKind(entity.kind));
+    for (const hazard of hazards) {
+      const reactionDistance = PLAYER_Z - hazard.z;
+      assert.ok(reactionDistance >= 96, `pattern ${pattern} keeps hazards distant`);
+      assert.ok(reactionDistance / (MAX_SPEED * BOOST_MULTIPLIER) > 2, `pattern ${pattern} preserves maximum-Boost reaction time`);
+    }
+    assert.equal(shardsClearSolids(recovery), true, `pattern ${pattern} keeps the added trail clear of solids`);
   }
 });
 
