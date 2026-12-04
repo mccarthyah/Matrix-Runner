@@ -306,6 +306,17 @@ try {
     'the brighter white halo remains below white-out intensity');
   assert.ok(visual.shardVisual.ringChannels.every((channel) => channel > 0.85 && channel <= 1.2),
     'all white halo channels remain bright and bounded');
+  assert.equal(visual.glowVisual.strength, 0.75, 'bloom remains at restrained 75% strength');
+  assert.equal(visual.glowVisual.threshold, 0.5, 'colored neon trim clears the controlled glow threshold');
+  assert.equal(visual.glowVisual.radius, 0.6, 'bloom remains a soft local halo');
+  assert.equal(visual.glowVisual.haloOpacity, 0.75, 'the runner halo is translucent rather than fully bright');
+  assert.equal(visual.glowVisual.powerupHaloOpacity, 0.75, 'power-up halos share the restrained opacity');
+  assert.ok(visual.glowVisual.signGain > 1.3 && visual.glowVisual.signGain < 1.4,
+    'holographic signs have a modest HDR lift without a white material');
+  assert.ok(visual.glowVisual.barricadeLuminance > visual.glowVisual.threshold,
+    'violet barricade edges now register in bloom');
+  assert.ok(visual.glowVisual.terrainLuminance < visual.glowVisual.threshold,
+    'dim terrain seams remain outside the glow effect');
   assert.ok(visual.rainStreams >= 160, 'dense multi-layer glyph rain is active');
   assert.equal(visual.signalGlyphs, 18, 'the complete original SIGNAL//18 family is active');
   await page.screenshot({ path: `${output}menu.png` });

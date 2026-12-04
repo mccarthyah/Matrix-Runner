@@ -1,6 +1,8 @@
 extends Node3D
 ## Procedural gameplay entities. Patterns always leave a solvable route.
 
+const SIGN_HDR_GAIN := 1.35
+
 enum Kind { BARRIER, BEAM, WALL, SHARD, MAGNET, BOOST, RAMP, PLATFORM, TURN }
 
 var kind: Kind = Kind.BARRIER
@@ -34,7 +36,7 @@ func _ready() -> void:
 	add_child(visual)
 	glow_mat = _material(Color("43a5ff"), Color("187dff"), 2.5)
 	terrain_glow_mat = _material(Color("478dca"), Color("245a9b"), 0.65)
-	danger_mat = _material(Color("b48cff"), Color("7847e8"), 2.5)
+	danger_mat = _material(Color("b48cff"), Color("b48cff"), 1.8)
 	dark_mat = _material(Color("030814"), Color("001538"), 0.4)
 	# Shaded ice-blue facets and a bounded white ring preserve pickup clarity.
 	shard_mat = _material(Color("9cc9e8"), Color("347ebd"), 0.6)
@@ -53,6 +55,10 @@ func _material(color: Color, emission: Color, energy: float) -> StandardMaterial
 	m.metallic = 0.35
 	m.roughness = 0.35
 	return m
+
+func _sign_color(color: Color) -> Color:
+	# A modest HDR lift lets unshaded lettering bloom without bleaching its tint.
+	return Color(color.r * SIGN_HDR_GAIN, color.g * SIGN_HDR_GAIN, color.b * SIGN_HDR_GAIN, color.a)
 
 func configure(new_kind: Kind, new_lane: int, z: float, height: float = 1.15, length: float = 0.0, start_height: float = 0.0, new_turn_direction: String = "") -> void:
 	kind = new_kind
@@ -100,7 +106,7 @@ func _build_barrier() -> void:
 		arrow.font = load("res://assets/fonts/DejaVuSansMono.ttf")
 		arrow.font_size = 48
 		arrow.pixel_size = 0.012
-		arrow.modulate = Color("d7c5ff")
+		arrow.modulate = _sign_color(Color("d7c5ff"))
 		arrow.outline_size = 0
 		arrow.position = Vector3(x, 0.51, 0.33)
 		visual.add_child(arrow)
@@ -117,7 +123,7 @@ func _build_beam() -> void:
 	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
 	label.font_size = 42
 	label.pixel_size = 0.009
-	label.modulate = Color("0b071a")
+	label.modulate = _sign_color(Color("0b071a"))
 	label.outline_size = 0
 	label.position = Vector3(0, 1.56, 0.26)
 	visual.add_child(label)
@@ -136,7 +142,7 @@ func _build_wall() -> void:
 	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
 	label.font_size = 40
 	label.pixel_size = 0.009
-	label.modulate = Color("d7c5ff")
+	label.modulate = _sign_color(Color("d7c5ff"))
 	label.outline_size = 0
 	label.position = Vector3(0, 1.6, 0.38)
 	visual.add_child(label)
@@ -175,7 +181,7 @@ func _build_ramp() -> void:
 	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
 	label.font_size = 38
 	label.pixel_size = 0.009
-	label.modulate = Color("8bcaff")
+	label.modulate = _sign_color(Color("8bcaff"))
 	label.outline_size = 0
 	label.position = Vector3(0, section_start_height + 0.22, section_length * 0.5 - 0.35)
 	visual.add_child(label)
@@ -194,7 +200,7 @@ func _build_platform() -> void:
 	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
 	label.font_size = 38
 	label.pixel_size = 0.009
-	label.modulate = Color("8bcaff")
+	label.modulate = _sign_color(Color("8bcaff"))
 	label.outline_size = 0
 	label.position = Vector3(0, height + 0.22, section_length * 0.5 - 0.35)
 	visual.add_child(label)
@@ -249,7 +255,7 @@ func _turn_label(text: String, pos: Vector3, color: Color, parent: Node3D = null
 	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
 	label.font_size = 38
 	label.pixel_size = 0.009
-	label.modulate = color
+	label.modulate = _sign_color(color)
 	label.outline_size = 0
 	label.position = pos
 	(parent if parent != null else visual).add_child(label)
@@ -315,7 +321,7 @@ func _build_powerup(height: float) -> void:
 	label.font = load("res://assets/fonts/DejaVuSansMono-Bold.ttf")
 	label.font_size = 34
 	label.pixel_size = 0.008
-	label.modulate = Color("78e7ff") if kind == Kind.MAGNET else Color("ffd166")
+	label.modulate = _sign_color(Color("78e7ff") if kind == Kind.MAGNET else Color("ffd166"))
 	label.outline_size = 0
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.position = Vector3(0, 0.86, 0.03)

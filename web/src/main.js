@@ -878,6 +878,14 @@ function installTestHooks() {
             ringLuminance: factory.shardRing.color.r * 0.2126 + factory.shardRing.color.g * 0.7152 + factory.shardRing.color.b * 0.0722,
             bloomThreshold: bloom.threshold,
           },
+          glowVisual: {
+            strength: bloom.strength, threshold: bloom.threshold, radius: bloom.radius,
+            haloOpacity: player.ring.material.opacity,
+            powerupHaloOpacity: player.powerupRingMaterial.opacity,
+            signGain: world.horizon.material.color.r,
+            barricadeLuminance: factory.danger.color.r * 0.2126 + factory.danger.color.g * 0.7152 + factory.danger.color.b * 0.0722,
+            terrainLuminance: factory.terrainGlow.color.r * 0.2126 + factory.terrainGlow.color.g * 0.7152 + factory.terrainGlow.color.b * 0.0722,
+          },
           runnerScreen: {
             headX: headScreen.x, headY: headScreen.y,
             centerX: centerScreen.x, centerY: centerScreen.y,

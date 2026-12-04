@@ -11,6 +11,7 @@ const JUMP_VELOCITY := 11.5
 const JUMP_APEX_TIME := JUMP_VELOCITY / GRAVITY
 const SLIDE_DURATION := 0.78
 const RUNNER_HEIGHT := 2.75 * 0.75
+const HALO_OPACITY := 0.75
 const HEAD_RADIUS := 0.145
 const BODY_SCALE := RUNNER_HEIGHT / 2.0625
 const HEAD_Y := 1.86 * BODY_SCALE
@@ -272,11 +273,12 @@ func _build_runner() -> void:
 	ring = MeshInstance3D.new()
 	ring.mesh = torus
 	var ring_mat := StandardMaterial3D.new()
-	ring_mat.albedo_color = Color(1.0, 0.23, 0.08, 0.65)
+	ring_mat.albedo_color = Color(1.0, 0.23, 0.08, HALO_OPACITY)
 	ring_mat.emission_enabled = true
 	ring_mat.emission = Color("ff6a32")
-	ring_mat.emission_energy_multiplier = 0.6
+	ring_mat.emission_energy_multiplier = 2.4
 	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	ring.material_override = ring_mat
 	ring.position.y = 0.04
 	add_child(ring)
@@ -288,7 +290,7 @@ func _build_runner() -> void:
 	powerup_ring = MeshInstance3D.new()
 	powerup_ring.mesh = powerup_torus
 	powerup_ring_mat = StandardMaterial3D.new()
-	powerup_ring_mat.albedo_color = Color(0.35, 0.87, 1.0, 0.72)
+	powerup_ring_mat.albedo_color = Color(0.35, 0.87, 1.0, HALO_OPACITY)
 	powerup_ring_mat.emission_enabled = true
 	powerup_ring_mat.emission = Color("59ddff")
 	powerup_ring_mat.emission_energy_multiplier = 1.8

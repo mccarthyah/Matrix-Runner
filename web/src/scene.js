@@ -12,6 +12,13 @@ import { SIGNAL_GLYPHS, drawSignalGlyph } from './signalGlyphs.js';
 
 const BLUE = 0x43a5ff;
 const PALE = 0xd5eaff;
+// Restrained bloom: luminous trim and holograms glow without flattening their
+// colours or turning the whole scene into a white diffuse wash.
+export const GLOW_STRENGTH = 0.75;
+export const GLOW_THRESHOLD = 0.5;
+export const GLOW_RADIUS = 0.6;
+export const SIGN_HDR_GAIN = 1.35;
+export const HALO_OPACITY = 0.75;
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 const UNIT_SPHERE = new THREE.SphereGeometry(1, 18, 14);
 const RAIN_PLANE = new THREE.PlaneGeometry(1, 1);
@@ -295,7 +302,10 @@ export class DigitalWorld {
     context.fillText('REALITY IS JUST ANOTHER STREAM', 256, 139);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(18, 9), new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(18, 9), new THREE.MeshBasicMaterial({
+      map: texture, color: new THREE.Color(0xffffff).multiplyScalar(SIGN_HDR_GAIN),
+      transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
     sign.position.set(0, 9, -155);
     this.scene.add(sign);
     this.horizon = sign;
@@ -601,12 +611,16 @@ export class Runner {
     this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.64, 32), shadowMat);
     this.shadow.rotation.x = -Math.PI / 2;
     this.group.add(this.shadow);
-    const ringMat = new THREE.MeshBasicMaterial({ color: 0xff6a32, transparent: true, opacity: 0.65, side: THREE.DoubleSide });
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xff6a32).multiplyScalar(2.4),
+      transparent: true, opacity: HALO_OPACITY, side: THREE.DoubleSide,
+    });
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.745, 40), ringMat);
     this.ring.rotation.x = -Math.PI / 2;
     this.group.add(this.ring);
     this.powerupRingMaterial = new THREE.MeshBasicMaterial({
-      color: 0x59ddff, transparent: true, opacity: 0.72, depthWrite: false,
+      color: new THREE.Color(0x59ddff).multiplyScalar(1.6),
+      transparent: true, opacity: HALO_OPACITY, depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
     this.powerupRing = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.035, 8, 48), this.powerupRingMaterial);
@@ -927,7 +941,10 @@ function labelTexture(text, color = '#8bcaff') {
 }
 
 function label(parent, text, position, size, color) {
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(...size), new THREE.MeshBasicMaterial({ map: labelTexture(text, color), transparent: true, depthWrite: false }));
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(...size), new THREE.MeshBasicMaterial({
+    map: labelTexture(text, color), color: new THREE.Color(0xffffff).multiplyScalar(SIGN_HDR_GAIN),
+    transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending,
+  }));
   mesh.position.set(...position);
   parent.add(mesh);
   return mesh;
@@ -935,7 +952,9 @@ function label(parent, text, position, size, color) {
 
 function billboardLabel(parent, text, position, size, color) {
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: labelTexture(text, color), transparent: true, depthWrite: false, depthTest: false, fog: false,
+    map: labelTexture(text, color), color: new THREE.Color(0xffffff).multiplyScalar(SIGN_HDR_GAIN),
+    transparent: true, opacity: 0.9, depthWrite: false, depthTest: false, fog: false,
+    blending: THREE.AdditiveBlending,
   }));
   sprite.position.set(...position);
   sprite.scale.set(size[0], size[1], 1);
@@ -1013,9 +1032,9 @@ export class RecoveryGlyphs {
 export class EntityFactory {
   constructor() {
     this.dark = material(0x030814, 0x001538, 0.5);
-    this.glow = neon(0x2b8cff, 1.8);
+    this.glow = neon(0x2b8cff, 2.4);
     this.terrainGlow = neon(0x478dca, 0.9);
-    this.danger = neon(0xb48cff, 1.7);
+    this.danger = neon(0xb48cff, 1.8);
     // A shaded core and bounded white ring halo keep overlapping arcs
     // luminous without turning the whole column into a white flare.
     this.shard = material(0x9cc9e8, 0x347ebd, 0.6, 0.58);
@@ -1283,7 +1302,10 @@ export function createRenderer(canvas) {
   camera.lookAt(0, 1.35, -7);
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.62, 0.55, 0.7);
+  const bloom = new UnrealBloomPass(
+    new THREE.Vector2(window.innerWidth, window.innerHeight),
+    GLOW_STRENGTH, GLOW_RADIUS, GLOW_THRESHOLD,
+  );
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
   return { renderer, scene, camera, composer, bloom };
