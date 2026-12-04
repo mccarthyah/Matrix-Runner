@@ -45,8 +45,23 @@ const POST_TURN_CONNECTOR_SHARDS_PER_LANE := 5
 const CAMERA_TURN_DURATION := 1.15
 const POWERUP_Z_OFFSET := -10.0
 const SHARD_HEIGHT := 1.15
-const STANDARD_PATTERN_COUNT := 13
-const PATTERN_COUNT := 16
+const JUMP_PAD_VELOCITY := 20.0
+const JUMP_PAD_APEX_TIME := JUMP_PAD_VELOCITY / 30.0
+const JUMP_PAD_FLIGHT_TIME := JUMP_PAD_APEX_TIME * 2.0
+const JUMP_PAD_Z := SPAWN_Z + 12.0
+const JUMP_PAD_LENGTH := 3.2
+const JUMP_PAD_RUNWAY_HEIGHT := 4.5
+const JUMP_PAD_RUNWAY_NEAR_DISTANCE := 16.0
+const JUMP_PAD_RUNWAY_LENGTH := 30.0
+const JUMP_PAD_RUNWAY_TOP_SHARDS := 7
+const JUMP_PAD_ROW_MARGIN := 10.0
+const JUMP_PAD_ARC_TIME_OFFSETS := [0.4, 0.3, 0.2, 0.1, 0.0, -0.1, -0.2, -0.3, -0.4]
+const BASE_PATTERN_COUNT := 13
+const JUMP_PAD_PATTERN := 13
+const JUMP_PAD_RUNWAY_PATTERN := 14
+const STANDARD_PATTERN_COUNT := 15
+const TURN_PATTERN_START := 15
+const PATTERN_COUNT := 18
 const RAMP_LENGTH := 6.0
 const PLATFORM_LENGTH := 4.5
 const PLATFORM_HEIGHT := 0.85
@@ -482,7 +497,8 @@ func _update_camera(delta: float) -> void:
 	var centre := course_root.to_global(Vector3(0, 0, PLAYER_Z))
 	var runner_position := player.global_position
 	var base := centre.lerp(runner_position, lane_follow)
-	var camera_offset := Vector3(0, 5.1 + runner_position.y * 0.14 - base.y, 8.5).rotated(Vector3.UP, camera_heading)
+	var high_arc_lift := maxf(0.0, runner_position.y - 2.0) * 0.55
+	var camera_offset := Vector3(0, 5.1 + runner_position.y * 0.14 + high_arc_lift - base.y, 8.5).rotated(Vector3.UP, camera_heading)
 	camera.position = camera.position.lerp(base + camera_offset, 1.0 - exp(-delta * 4.0))
 	camera.fov = lerpf(camera.fov, 62.0 + inverse_lerp(BASE_SPEED, MAX_SPEED, speed) * 5.0, 1.0 - exp(-delta * 2.0))
 	var offset_x := 0.0
@@ -502,7 +518,7 @@ func _update_camera(delta: float) -> void:
 	else:
 		camera.h_offset = lerpf(camera.h_offset, 0.0, 1.0 - exp(-delta * 12.0))
 		camera.v_offset = lerpf(camera.v_offset, 0.0, 1.0 - exp(-delta * 12.0))
-	var look_offset := Vector3(0, 1.25 + runner_position.y * 0.1 - base.y, -11.0).rotated(Vector3.UP, camera_heading)
+	var look_offset := Vector3(0, 1.25 + runner_position.y * 0.1 + high_arc_lift - base.y, -11.0).rotated(Vector3.UP, camera_heading)
 	camera.look_at(base + look_offset, Vector3.UP)
 
 func _spawn_entity(kind: EntityScript.Kind, lane: int, z: float, height: float = SHARD_HEIGHT, length: float = 0.0, start_height: float = 0.0, turn_direction: String = "") -> Node3D:
@@ -554,12 +570,32 @@ func _spawn_terrace(lane: int, z: float, with_shards: bool = false) -> void:
 func _spawn_turn(direction: String, z: float = SPAWN_Z) -> Node3D:
 	return _spawn_entity(EntityScript.Kind.TURN, 1, z, 0.0, 0.0, 0.0, direction)
 
+func _spawn_jump_pad(lane: int, with_runway: bool) -> void:
+	var pad_z := JUMP_PAD_Z
+	var launch_speed := maxf(1.0, speed)
+	var apex_z := pad_z - launch_speed * JUMP_PAD_APEX_TIME
+	var runway_near := pad_z - JUMP_PAD_RUNWAY_NEAR_DISTANCE
+	var runway_far := runway_near - JUMP_PAD_RUNWAY_LENGTH
+	_spawn_entity(EntityScript.Kind.JUMP_PAD, lane, pad_z, 0.0, JUMP_PAD_LENGTH)
+	for offset in JUMP_PAD_ARC_TIME_OFFSETS:
+		var time: float = JUMP_PAD_APEX_TIME - float(offset)
+		var z := apex_z + float(offset) * launch_speed
+		var height := PlayerScript.jump_height_at(time, JUMP_PAD_VELOCITY)
+		if with_runway and time > JUMP_PAD_APEX_TIME and z <= runway_near and z >= runway_far:
+			height = maxf(height, JUMP_PAD_RUNWAY_HEIGHT)
+		_spawn_entity(EntityScript.Kind.SHARD, lane, z, PLAYER_COLLECTION_HEIGHT + height)
+	if with_runway:
+		_spawn_entity(EntityScript.Kind.RUNWAY, lane, runway_near - JUMP_PAD_RUNWAY_LENGTH * 0.5, JUMP_PAD_RUNWAY_HEIGHT, JUMP_PAD_RUNWAY_LENGTH)
+		for index in JUMP_PAD_RUNWAY_TOP_SHARDS:
+			_spawn_entity(EntityScript.Kind.SHARD, lane, runway_near - 4.0 - float(index) * 3.5, JUMP_PAD_RUNWAY_HEIGHT + SHARD_HEIGHT)
+	_spawn_shard_line((lane + 1) % 3, pad_z + 4.0, 5)
+
 func _spawn_pattern(pattern_override: int = -1, post_turn_exit: bool = false, include_continuation: bool = true) -> void:
 	var first_new_entity := entities.size()
-	var scheduled_turn := 13 + (turn_count % 3) if pattern_override < 0 and not post_turn_exit and area_transition.is_empty() and distance >= next_turn_at else -1
+	var scheduled_turn := TURN_PATTERN_START + (turn_count % 3) if pattern_override < 0 and not post_turn_exit and area_transition.is_empty() and distance >= next_turn_at else -1
 	if scheduled_turn >= 0:
 		next_turn_at = INF
-	var pattern := pattern_override if pattern_override >= 0 else (scheduled_turn if scheduled_turn >= 0 else rng.randi_range(0, STANDARD_PATTERN_COUNT - 1))
+	var pattern := pattern_override if pattern_override >= 0 else (scheduled_turn if scheduled_turn >= 0 else rng.randi_range(0, (BASE_PATTERN_COUNT if post_turn_exit else STANDARD_PATTERN_COUNT) - 1))
 	if pattern_override < 0 and scheduled_turn < 0 and row_index < 2:
 		pattern = [0, 6, 7][row_index]
 	var powerup := _powerup_for_row(row_index)
@@ -567,7 +603,7 @@ func _spawn_pattern(pattern_override: int = -1, post_turn_exit: bool = false, in
 	var a := rng.randi_range(0, 2)
 	var b := (a + rng.randi_range(1, 2)) % 3
 	var safe := 3 - a - b
-	row_terrain_extra = 8.5 if pattern == 12 else 0.0
+	row_terrain_extra = maxf(8.5 if pattern == 12 else 0.0, _jump_pad_terrain_extra(pattern) if not post_turn_exit else 0.0)
 	match pattern:
 		0: # One full firewall; read and change lane.
 			_spawn_entity(EntityScript.Kind.WALL, a, SPAWN_Z)
@@ -612,12 +648,16 @@ func _spawn_pattern(pattern_override: int = -1, post_turn_exit: bool = false, in
 		12: # A two-level terrace climbs twice before returning to ground level.
 			for lane in 3:
 				_spawn_terrace(lane, SPAWN_Z, lane == a)
-		13, 14, 15:
-			_spawn_turn(["left", "right", "both"][pattern - 13])
+		JUMP_PAD_PATTERN:
+			_spawn_jump_pad(a, false)
+		JUMP_PAD_RUNWAY_PATTERN:
+			_spawn_jump_pad(a, true)
+		15, 16, 17:
+			_spawn_turn(["left", "right", "both"][pattern - TURN_PATTERN_START])
 	if pattern <= 8 and not post_turn_exit:
 		var gap_lane: int = [safe, safe, a, (a + 1) % 3, safe, safe, (a + 1) % 3, (a + 2) % 3, (a + 1) % 3][pattern]
 		_spawn_shard_line(gap_lane, SPAWN_Z + 12.0, 4)
-	if powerup >= 0 and pattern < 13:
+	if powerup >= 0 and pattern < TURN_PATTERN_START:
 		_spawn_powerup(powerup)
 	if post_turn_exit:
 		# Move the complete pattern together, preserving obstacle/shard/terrain alignment.
@@ -646,7 +686,7 @@ func _spawn_post_turn_connector() -> void:
 				if entity.lane != lane:
 					continue
 				var separation: float = absf(entity.position.z - z)
-				if entity.kind == EntityScript.Kind.RAMP or entity.kind == EntityScript.Kind.PLATFORM:
+				if entity.kind == EntityScript.Kind.RAMP or entity.kind == EntityScript.Kind.PLATFORM or entity.kind == EntityScript.Kind.JUMP_PAD or entity.kind == EntityScript.Kind.RUNWAY:
 					blocked = separation <= float(entity.section_length) * 0.5 + 0.75
 				elif entity.kind == EntityScript.Kind.MAGNET or entity.kind == EntityScript.Kind.BOOST:
 					blocked = separation < 2.5
@@ -669,10 +709,25 @@ func _spawn_post_turn_details() -> void:
 	for lane in 3:
 		_spawn_shard_line(lane, POST_TURN_DETAIL_SHARD_Z - float(lane) * 0.6, POST_TURN_DETAIL_SHARDS_PER_LANE)
 
-func _schedule_next_row() -> void:
+func _base_row_spacing() -> float:
 	var progression := clampf(inverse_lerp(BASE_SPEED, MAX_SPEED, speed), 0.0, 1.0)
-	var spacing := lerpf(24.0, 17.0, progression) + row_terrain_extra
-	next_row_at = distance + spacing
+	return lerpf(24.0, 17.0, progression)
+
+func _jump_pad_row_spacing(pattern: int) -> float:
+	var approach := JUMP_PAD_Z - SPAWN_Z
+	if pattern == JUMP_PAD_PATTERN:
+		return maxf(0.0, speed * JUMP_PAD_FLIGHT_TIME + JUMP_PAD_ROW_MARGIN - approach)
+	if pattern == JUMP_PAD_RUNWAY_PATTERN:
+		var runway_far := JUMP_PAD_RUNWAY_NEAR_DISTANCE + JUMP_PAD_RUNWAY_LENGTH
+		var drop_time := sqrt(2.0 * JUMP_PAD_RUNWAY_HEIGHT / 30.0)
+		return maxf(0.0, runway_far + speed * drop_time + JUMP_PAD_ROW_MARGIN - approach)
+	return 0.0
+
+func _jump_pad_terrain_extra(pattern: int) -> float:
+	return maxf(0.0, _jump_pad_row_spacing(pattern) - _base_row_spacing())
+
+func _schedule_next_row() -> void:
+	next_row_at = distance + _base_row_spacing() + row_terrain_extra
 
 func _next_turn_distance(from_distance: float) -> float:
 	return from_distance + rng.randf_range(TURN_MIN_DISTANCE, TURN_MAX_DISTANCE)
@@ -702,7 +757,7 @@ func _powerup_for_row(row: int) -> int:
 	return EntityScript.Kind.MAGNET if pickup_index % 2 == 0 else EntityScript.Kind.BOOST
 
 func _spawn_powerup(powerup: int) -> void:
-	var has_terrain := entities.any(func(entity): return is_instance_valid(entity) and (entity.kind == EntityScript.Kind.RAMP or entity.kind == EntityScript.Kind.PLATFORM))
+	var has_terrain := entities.any(func(entity): return is_instance_valid(entity) and (entity.kind == EntityScript.Kind.RAMP or entity.kind == EntityScript.Kind.PLATFORM or entity.kind == EntityScript.Kind.JUMP_PAD or entity.kind == EntityScript.Kind.RUNWAY))
 	var z := SPAWN_Z + (TERRAIN_POWERUP_Z_OFFSET if has_terrain else POWERUP_Z_OFFSET)
 	var preferred := rng.randi_range(0, 2)
 	for avoid_walls in [true, false]:
@@ -737,7 +792,7 @@ func _support_height_at(current_y: float, travel: float = 0.0) -> float:
 	for entity in entities:
 		if not is_instance_valid(entity) or entity.lane != lane:
 			continue
-		if entity.kind != EntityScript.Kind.RAMP and entity.kind != EntityScript.Kind.PLATFORM:
+		if entity.kind != EntityScript.Kind.RAMP and entity.kind != EntityScript.Kind.PLATFORM and entity.kind != EntityScript.Kind.JUMP_PAD and entity.kind != EntityScript.Kind.RUNWAY:
 			continue
 		if absf(entity.position.z + travel - PLAYER_Z) > entity.section_length * 0.5:
 			continue
@@ -748,7 +803,7 @@ func _support_height_at(current_y: float, travel: float = 0.0) -> float:
 
 func _hits_raised_platform_side(lane: int) -> bool:
 	for entity in entities:
-		if not is_instance_valid(entity) or entity.kind != EntityScript.Kind.PLATFORM or entity.lane != lane:
+		if not is_instance_valid(entity) or (entity.kind != EntityScript.Kind.PLATFORM and entity.kind != EntityScript.Kind.RUNWAY) or entity.lane != lane:
 			continue
 		if absf(entity.position.z - PLAYER_Z) > entity.section_length * 0.5:
 			continue
@@ -776,7 +831,7 @@ func _update_entities(travel: float, delta: float) -> void:
 			continue
 		var dz := absf(entity.position.z - PLAYER_Z)
 		var dx := absf(entity.position.x - player.position.x)
-		if entity.kind == EntityScript.Kind.PLATFORM and not entity.passed:
+		if (entity.kind == EntityScript.Kind.PLATFORM or entity.kind == EntityScript.Kind.RUNWAY) and not entity.passed:
 			var near_edge: float = entity.position.z + entity.section_length * 0.5
 			var crossed_near_edge: bool = previous_z + entity.section_length * 0.5 <= PLAYER_Z and near_edge >= PLAYER_Z
 			if crossed_near_edge:
@@ -802,6 +857,15 @@ func _update_entities(travel: float, delta: float) -> void:
 				end_run()
 				hud.show_toast("BARRIER IMPACT // SIGNAL LOST", 1.8)
 				return
+			continue
+		if entity.kind == EntityScript.Kind.JUMP_PAD:
+			var crossed_player: bool = previous_z <= PLAYER_Z and entity.position.z >= PLAYER_Z
+			if crossed_player and not entity.passed:
+				entity.passed = true
+				if dx < 1.02 and player.position.y <= 0.35:
+					player.launch(JUMP_PAD_VELOCITY)
+					hud.show_toast("LAUNCH // HIGH ARC", 1.2)
+					_spawn_pickup_burst(player.position + Vector3(0, 0.2, 0), Color("67ffac"))
 			continue
 		var collectible: bool = entity.kind == EntityScript.Kind.SHARD or entity.kind == EntityScript.Kind.MAGNET or entity.kind == EntityScript.Kind.BOOST
 		if collectible:
@@ -1192,9 +1256,83 @@ func _run_smoke_test() -> void:
 		if pattern >= 9 and pattern <= 12:
 			assert(entities.any(func(entity): return entity.kind == EntityScript.Kind.RAMP))
 			assert(entities.all(func(entity): return entity.kind != EntityScript.Kind.RAMP or (entity.section_start_height >= 0.0 and entity.section_height >= 0.0)))
-		if pattern >= 13:
+		if pattern == JUMP_PAD_PATTERN:
+			assert(entities.filter(func(entity): return entity.kind == EntityScript.Kind.JUMP_PAD).size() == 1)
+			assert(entities.filter(func(entity): return entity.kind == EntityScript.Kind.SHARD and entity.position.y > 5.0).size() == 9)
+			assert(entities.all(func(entity): return entity.kind != EntityScript.Kind.RUNWAY))
+		if pattern == JUMP_PAD_RUNWAY_PATTERN:
+			assert(entities.filter(func(entity): return entity.kind == EntityScript.Kind.JUMP_PAD).size() == 1)
+			assert(entities.filter(func(entity): return entity.kind == EntityScript.Kind.RUNWAY).size() == 1)
+			assert(entities.filter(func(entity): return entity.kind == EntityScript.Kind.SHARD and entity.position.y > 5.0).size() >= 16)
+		if pattern >= TURN_PATTERN_START:
 			assert(entities.size() == 1 and entities[0].kind == EntityScript.Kind.TURN)
-			assert(entities[0].turn_direction == ["left", "right", "both"][pattern - 13])
+			assert(entities[0].turn_direction == ["left", "right", "both"][pattern - TURN_PATTERN_START])
+
+	# A real pad launches without input and collects its full high arc.
+	start_run()
+	_clear_entities()
+	next_row_at = 100000.0
+	next_turn_at = INF
+	next_area_at = INF
+	player.position = Vector3(0, 0, PLAYER_Z)
+	player.lane = 1
+	player.invulnerable = false
+	_spawn_entity(EntityScript.Kind.JUMP_PAD, 1, PLAYER_Z, 0.0, JUMP_PAD_LENGTH)
+	for offset in JUMP_PAD_ARC_TIME_OFFSETS:
+		var time: float = JUMP_PAD_APEX_TIME - float(offset)
+		var height := PlayerScript.jump_height_at(time, JUMP_PAD_VELOCITY)
+		_spawn_entity(EntityScript.Kind.SHARD, 1, PLAYER_Z - speed * time, PLAYER_COLLECTION_HEIGHT + height)
+	var launch_started := false
+	var launch_max_y := 0.0
+	var launch_returned := false
+	for i in 180:
+		await get_tree().physics_frame
+		launch_started = launch_started or (not player.grounded and player.vertical_velocity > 10.0)
+		launch_max_y = maxf(launch_max_y, player.position.y)
+		if launch_started and launch_max_y > 6.0 and player.grounded:
+			launch_returned = true
+			break
+	assert(launch_started and launch_max_y > 6.2, "The native pad automatically reaches its high arc")
+	assert(shards == JUMP_PAD_ARC_TIME_OFFSETS.size(), "The native high arc collects all nine shards")
+	assert(launch_returned and state == State.RUNNING)
+
+	# Its occasional high-barrier variant supports running and a safe final drop.
+	start_run()
+	_clear_entities()
+	next_row_at = 100000.0
+	next_turn_at = INF
+	next_area_at = INF
+	player.position = Vector3(0, 0, PLAYER_Z)
+	player.lane = 1
+	player.invulnerable = false
+	var runway_near := PLAYER_Z - JUMP_PAD_RUNWAY_NEAR_DISTANCE
+	var runway_far := runway_near - JUMP_PAD_RUNWAY_LENGTH
+	_spawn_entity(EntityScript.Kind.JUMP_PAD, 1, PLAYER_Z, 0.0, JUMP_PAD_LENGTH)
+	_spawn_entity(EntityScript.Kind.RUNWAY, 1, runway_near - JUMP_PAD_RUNWAY_LENGTH * 0.5, JUMP_PAD_RUNWAY_HEIGHT, JUMP_PAD_RUNWAY_LENGTH)
+	for offset in JUMP_PAD_ARC_TIME_OFFSETS:
+		var time: float = JUMP_PAD_APEX_TIME - float(offset)
+		var z := PLAYER_Z - speed * time
+		var height := PlayerScript.jump_height_at(time, JUMP_PAD_VELOCITY)
+		if time > JUMP_PAD_APEX_TIME and z <= runway_near and z >= runway_far:
+			height = maxf(height, JUMP_PAD_RUNWAY_HEIGHT)
+		_spawn_entity(EntityScript.Kind.SHARD, 1, z, PLAYER_COLLECTION_HEIGHT + height)
+	for index in JUMP_PAD_RUNWAY_TOP_SHARDS:
+		_spawn_entity(EntityScript.Kind.SHARD, 1, runway_near - 4.0 - float(index) * 3.5, JUMP_PAD_RUNWAY_HEIGHT + SHARD_HEIGHT)
+	var runway_frames := 0
+	var runway_max_y := 0.0
+	var returned_ground := false
+	for i in 300:
+		await get_tree().physics_frame
+		runway_max_y = maxf(runway_max_y, player.position.y)
+		if player.grounded and absf(player.position.y - JUMP_PAD_RUNWAY_HEIGHT) < 0.001:
+			runway_frames += 1
+		if runway_frames > 0 and player.grounded and absf(player.position.y) < 0.001:
+			returned_ground = true
+			break
+	assert(runway_max_y > 6.2 and runway_frames >= 10, "The native runner lands and keeps running on the high barrier")
+	assert(returned_ground and state == State.RUNNING and stumble_time == 0.0, "The native runway clears its near edge and returns safely to ground")
+	assert(shards >= 12, "Native high-arc and runway-top shards are collectible")
+
 	# A barrier must be survivable at jump height.
 	_clear_entities()
 	player.invulnerable = false
@@ -1881,5 +2019,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/platform-lane-side-impact/causeway-edge-hits/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
+	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/jump-pad-high-arc/high-barrier-runway/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/platform-lane-side-impact/causeway-edge-hits/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
 	get_tree().quit(0)

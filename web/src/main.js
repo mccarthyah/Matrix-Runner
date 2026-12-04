@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import {
   BASE_SPEED, MAX_SPEED, PLAYER_Z, SPAWN_Z, STUMBLE_DURATION,
   BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, BOOST_MULTIPLIER, STANDARD_PATTERN_COUNT,
+  BASE_PATTERN_COUNT, TURN_PATTERN_START, JUMP_PAD_VELOCITY,
   DEATH_DURATION, DEATH_SLOW_SCALE, REDUCED_DEATH_DURATION, TURN_INPUT_DISTANCE,
   TURN_BARRIER_OFFSET, TURN_CENTER_OFFSET,
   CAMERA_TURN_DURATION, MAGNET_PULL, MAGNET_RANGE, EntityKind,
@@ -10,6 +11,7 @@ import {
   areaTransitionProgress, createPattern, createPostTurnConnectorRows, createPostTurnDetailRows, createPostTurnExitRow, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
   resolveObstacleHit, resolveTurn, scoreFor, speedForDistance, collidesWith, laneForX,
   hitsRaisedPlatformSide, supportHeightAt, terrainDepth, turnEase, nextAreaDistance, nextTurnDistance, wouldLeaveCauseway,
+  baseRowSpacing, jumpPadTerrainExtra,
 } from './gameLogic.js';
 import { AREA_PROFILES, DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer, loadRunnerModel } from './scene.js';
 import { SynthAudio } from './audio.js';
@@ -375,39 +377,41 @@ function spawnBarrier(lane, z = SPAWN_Z) {
 }
 
 function spawnPattern(postTurnExit = false, includeContinuation = true) {
-  const scheduledTurn = !postTurnExit && !areaTransition && distance >= nextTurnAt ? 13 + (turnCount % 3) : null;
+  const scheduledTurn = !postTurnExit && !areaTransition && distance >= nextTurnAt ? TURN_PATTERN_START + (turnCount % 3) : null;
   if (scheduledTurn !== null) nextTurnAt = Number.POSITIVE_INFINITY;
-  let pattern = scheduledTurn ?? Math.floor(Math.random() * STANDARD_PATTERN_COUNT);
+  let pattern = scheduledTurn ?? Math.floor(Math.random() * (postTurnExit ? BASE_PATTERN_COUNT : STANDARD_PATTERN_COUNT));
   if (scheduledTurn === null && rowIndex < 2) pattern = [0, 6, 7][rowIndex];
   const powerup = powerupForRow(rowIndex);
   rowIndex += 1;
-  const generated = createPattern(pattern, Math.random, powerup);
+  const generated = createPattern(pattern, Math.random, powerup, speed);
   const exitRows = postTurnExit
     ? [...createPostTurnExitRow(generated), ...createPostTurnDetailRows(Math.random)]
     : generated;
   let continuation = null;
+  let continuationPattern = null;
   if (postTurnExit && includeContinuation) {
     // Build the first ordinary row now, not one interval after the camera turn.
     // It remains at the normal origin so subsequent row spacing stays unchanged.
-    const continuationPattern = Math.floor(Math.random() * STANDARD_PATTERN_COUNT);
+    continuationPattern = Math.floor(Math.random() * STANDARD_PATTERN_COUNT);
     const continuationPowerup = powerupForRow(rowIndex);
     rowIndex += 1;
-    continuation = createPattern(continuationPattern, Math.random, continuationPowerup);
+    continuation = createPattern(continuationPattern, Math.random, continuationPowerup, speed);
   }
   const rows = continuation
     ? [...exitRows, ...createPostTurnConnectorRows(exitRows, continuation), ...continuation]
     : exitRows;
   // Additional safe exit detail must not delay the ordinary director cadence.
-  rowTerrainExtra = Math.max(0, terrainDepth(continuation ?? generated) - 17);
+  rowTerrainExtra = Math.max(
+    Math.max(0, terrainDepth(continuation ?? generated) - 17),
+    jumpPadTerrainExtra(continuationPattern ?? pattern, speed),
+  );
   for (const item of rows) {
     spawnEntity(item.kind, item.lane, item.z, item.y, item.length, item.startY, item.turn);
   }
 }
 
 function scheduleNextRow() {
-  const progression = THREE.MathUtils.clamp((speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED), 0, 1);
-  const spacing = THREE.MathUtils.lerp(24, 17, progression) + rowTerrainExtra;
-  nextRowAt = distance + spacing;
+  nextRowAt = distance + baseRowSpacing(speed) + rowTerrainExtra;
 }
 
 function clearEntities() {
@@ -522,7 +526,19 @@ function updateEntities(travel, delta) {
       }
       continue;
     }
-    if (kind === EntityKind.PLATFORM && !entity.userData.checked) {
+    const crossedPlayer = previousZ <= PLAYER_Z && entity.position.z >= PLAYER_Z;
+    if (kind === EntityKind.JUMP_PAD) {
+      if (crossedPlayer && !entity.userData.checked) {
+        entity.userData.checked = true;
+        if (dx < 1.02 && player.launch(JUMP_PAD_VELOCITY)) {
+          audio.play('jump');
+          showToast('LAUNCH // HIGH ARC', 1.2);
+          particles.emit(player.group.position.clone().add(new THREE.Vector3(0, 0.2, 0)), 18, true, 0x67ffac);
+        }
+      }
+      continue;
+    }
+    if ((kind === EntityKind.PLATFORM || kind === EntityKind.RUNWAY) && !entity.userData.checked) {
       const halfLength = entity.userData.length * 0.5;
       const crossedNearEdge = previousZ + halfLength <= PLAYER_Z && entity.position.z + halfLength >= PLAYER_Z;
       if (crossedNearEdge) {
@@ -534,7 +550,6 @@ function updateEntities(travel, delta) {
         }
       }
     }
-    const crossedPlayer = previousZ <= PLAYER_Z && entity.position.z >= PLAYER_Z;
     if (!crossedPlayer) continue;
     if (kind === EntityKind.SHARD || isPowerupKind(kind)) {
       const dy = Math.abs(player.group.position.y + 1.1 - entity.position.y);
@@ -574,7 +589,8 @@ function updateCamera(delta) {
   const centre = courseRoot.localToWorld(new THREE.Vector3(0, 0, PLAYER_Z));
   const runnerPosition = player.group.getWorldPosition(new THREE.Vector3());
   const base = centre.clone().lerp(runnerPosition, laneFollow);
-  const cameraOffset = new THREE.Vector3(0, 5.1 + runnerPosition.y * 0.14 - base.y, 8.5)
+  const highArcLift = Math.max(0, runnerPosition.y - 2) * 0.55;
+  const cameraOffset = new THREE.Vector3(0, 5.1 + runnerPosition.y * 0.14 + highArcLift - base.y, 8.5)
     .applyAxisAngle(new THREE.Vector3(0, 1, 0), cameraHeading);
   camera.position.lerp(base.clone().add(cameraOffset), smoothing);
   camera.fov = THREE.MathUtils.lerp(camera.fov, 62 + ((speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED)) * 5, 1 - Math.exp(-delta * 2));
@@ -592,7 +608,7 @@ function updateCamera(delta) {
     shakeX += (Math.random() - 0.5) * instability * 2;
     shakeY += (Math.random() - 0.5) * instability * 1.5;
   }
-  const lookOffset = new THREE.Vector3(shakeX, 1.25 + runnerPosition.y * 0.1 - base.y + shakeY, -11)
+  const lookOffset = new THREE.Vector3(shakeX, 1.25 + runnerPosition.y * 0.1 + highArcLift - base.y + shakeY, -11)
     .applyAxisAngle(new THREE.Vector3(0, 1, 0), cameraHeading);
   camera.lookAt(base.clone().add(lookOffset));
 }
@@ -997,7 +1013,7 @@ function installTestHooks() {
     slide,
     spawn: (kind, lane = 1, z = PLAYER_Z, height, length, startHeight = 0) => spawnEntity(kind, lane, z, height, length, startHeight),
     spawnTurn: (turn, z = SPAWN_Z) => spawnEntity(EntityKind.TURN, 1, z, 0, 0, 0, turn),
-    spawnPattern: (pattern, powerup = null) => createPattern(pattern, Math.random, powerup).map((item) => {
+    spawnPattern: (pattern, powerup = null) => createPattern(pattern, Math.random, powerup, speed).map((item) => {
       const entity = spawnEntity(item.kind, item.lane, item.z, item.y, item.length, item.startY, item.turn);
       return {
         kind: item.kind, lane: item.lane, y: entity.userData.height ?? entity.position.y, z: entity.position.z,

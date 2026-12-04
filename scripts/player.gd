@@ -442,8 +442,8 @@ func head_world_position() -> Vector3:
 			return skeleton.to_global(skeleton.get_bone_global_pose(bone_index).origin)
 	return head.global_position
 
-static func jump_height_at(time: float) -> float:
-	return JUMP_VELOCITY * time - 0.5 * GRAVITY * time * time
+static func jump_height_at(time: float, velocity: float = JUMP_VELOCITY) -> float:
+	return velocity * time - 0.5 * GRAVITY * time * time
 
 static func step_vertical(y: float, velocity: float, is_grounded: bool, delta: float, support_height: float = 0.0) -> Dictionary:
 	var previous_y := y
@@ -779,6 +779,14 @@ func jump() -> void:
 		grounded = false
 		slide_time = 0.0
 		jumped.emit()
+
+func launch(velocity: float) -> void:
+	if not enabled or position.y > 0.35:
+		return
+	vertical_velocity = velocity
+	grounded = false
+	slide_time = 0.0
+	jumped.emit()
 
 func slide() -> void:
 	if not enabled:

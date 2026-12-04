@@ -36,13 +36,29 @@ export const CAMERA_TURN_DURATION = 1.15;
 export const POWERUP_Z_OFFSET = -10;
 export const SHARD_HEIGHT = 1.15;
 export const JUMP_VELOCITY = 11.5;
+export const JUMP_PAD_VELOCITY = 20;
 export const GRAVITY = 30;
 export const DEATH_DURATION = 1.4;
 export const REDUCED_DEATH_DURATION = 0.75;
 export const DEATH_SLOW_SCALE = 0.18;
 export const JUMP_APEX_TIME = JUMP_VELOCITY / GRAVITY;
-export const STANDARD_PATTERN_COUNT = 13;
-export const PATTERN_COUNT = 16;
+export const JUMP_PAD_APEX_TIME = JUMP_PAD_VELOCITY / GRAVITY;
+export const JUMP_PAD_FLIGHT_TIME = JUMP_PAD_APEX_TIME * 2;
+export const JUMP_PAD_Z = SPAWN_Z + 12;
+export const JUMP_PAD_LENGTH = 3.2;
+export const JUMP_PAD_REFERENCE_SPEED = 24;
+export const JUMP_PAD_RUNWAY_HEIGHT = 4.5;
+export const JUMP_PAD_RUNWAY_NEAR_DISTANCE = 16;
+export const JUMP_PAD_RUNWAY_LENGTH = 30;
+export const JUMP_PAD_RUNWAY_TOP_SHARDS = 7;
+export const JUMP_PAD_ROW_MARGIN = 10;
+export const JUMP_PAD_ARC_TIME_OFFSETS = Object.freeze([0.4, 0.3, 0.2, 0.1, 0, -0.1, -0.2, -0.3, -0.4]);
+export const BASE_PATTERN_COUNT = 13;
+export const JUMP_PAD_PATTERN = 13;
+export const JUMP_PAD_RUNWAY_PATTERN = 14;
+export const STANDARD_PATTERN_COUNT = 15;
+export const TURN_PATTERN_START = 15;
+export const PATTERN_COUNT = 18;
 export const RAMP_LENGTH = 6;
 export const PLATFORM_LENGTH = 4.5;
 export const PLATFORM_HEIGHT = 0.85;
@@ -61,8 +77,8 @@ export const PLAYER_COLLECTION_HEIGHT = 1.1;
 export const BARRIER_ARC_TIME_OFFSETS = Object.freeze([0.2, 0.1, 0, -0.1, -0.2]);
 export const BARRIER_ARC_REFERENCE_SPEED = 24;
 export const BARRIER_ARC_OFFSETS = Object.freeze(BARRIER_ARC_TIME_OFFSETS.map((time) => time * BARRIER_ARC_REFERENCE_SPEED));
-export function jumpHeightAt(time) {
-  return JUMP_VELOCITY * time - 0.5 * GRAVITY * time * time;
+export function jumpHeightAt(time, velocity = JUMP_VELOCITY) {
+  return velocity * time - 0.5 * GRAVITY * time * time;
 }
 export const BARRIER_ARC_HEIGHTS = Object.freeze(BARRIER_ARC_TIME_OFFSETS.map((offset) => (
   PLAYER_COLLECTION_HEIGHT + jumpHeightAt(JUMP_APEX_TIME - offset)
@@ -78,10 +94,13 @@ export const EntityKind = Object.freeze({
   RAMP: 'ramp',
   PLATFORM: 'platform',
   TURN: 'turn',
+  JUMP_PAD: 'jumpPad',
+  RUNWAY: 'runway',
 });
 
 export function isTerrainKind(kind) {
-  return kind === EntityKind.RAMP || kind === EntityKind.PLATFORM;
+  return kind === EntityKind.RAMP || kind === EntityKind.PLATFORM
+    || kind === EntityKind.JUMP_PAD || kind === EntityKind.RUNWAY;
 }
 
 export function isPowerupKind(kind) {
@@ -204,6 +223,30 @@ export function speedForDistance(distance, boostTime = 0) {
   return baseSpeed * (boostTime > 0 ? BOOST_MULTIPLIER : 1);
 }
 
+export function baseRowSpacing(speed) {
+  const progression = Math.max(0, Math.min(1, (speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED)));
+  return 24 + (17 - 24) * progression;
+}
+
+/** Reserve the entire automatic flight and optional runway/drop before the next row. */
+export function jumpPadRowSpacing(pattern, speed) {
+  const approach = JUMP_PAD_Z - SPAWN_Z;
+  const safeSpeed = Math.max(0, speed);
+  if (pattern === JUMP_PAD_PATTERN) {
+    return Math.max(0, safeSpeed * JUMP_PAD_FLIGHT_TIME + JUMP_PAD_ROW_MARGIN - approach);
+  }
+  if (pattern === JUMP_PAD_RUNWAY_PATTERN) {
+    const runwayFar = JUMP_PAD_RUNWAY_NEAR_DISTANCE + JUMP_PAD_RUNWAY_LENGTH;
+    const dropTime = Math.sqrt(2 * JUMP_PAD_RUNWAY_HEIGHT / GRAVITY);
+    return Math.max(0, runwayFar + safeSpeed * dropTime + JUMP_PAD_ROW_MARGIN - approach);
+  }
+  return 0;
+}
+
+export function jumpPadTerrainExtra(pattern, speed) {
+  return Math.max(0, jumpPadRowSpacing(pattern, speed) - baseRowSpacing(speed));
+}
+
 export function scoreFor(distance, shards) {
   return Math.floor(Math.max(0, distance) * 10) + Math.max(0, shards) * 100;
 }
@@ -299,7 +342,7 @@ export function supportHeightAt(entities, lane, z, currentY = 0, travel = 0) {
 
 /** A low lane change into an overlapping raised section meets its vertical side. */
 export function hitsRaisedPlatformSide(entities, lane, z, currentY = 0, travel = 0) {
-  return entities.some((entity) => terrainKind(entity) === EntityKind.PLATFORM
+  return entities.some((entity) => (terrainKind(entity) === EntityKind.PLATFORM || terrainKind(entity) === EntityKind.RUNWAY)
     && inTerrainBand(entity, lane, z, travel)
     && currentY < terrainHeight(entity) - 0.12);
 }
@@ -325,10 +368,10 @@ export function resolveObstacleHit(stumbleTime) {
 }
 
 /**
- * Thirteen obstacle/terrain rows plus left, right, and two-way junctions.
+ * Fifteen obstacle/terrain rows plus left, right, and two-way junctions.
  * The returned plain data is shared by the renderer and the rules tests.
  */
-export function createPattern(pattern, random = Math.random, powerup = null) {
+export function createPattern(pattern, random = Math.random, powerup = null, jumpSpeed = JUMP_PAD_REFERENCE_SPEED) {
   const lane = () => Math.floor(random() * 3);
   const a = lane();
   const b = (a + 1 + Math.floor(random() * 2)) % 3;
@@ -378,6 +421,32 @@ export function createPattern(pattern, random = Math.random, powerup = null) {
     platform(laneIndex, z - 4.5, 1.4, PLATFORM_LENGTH, withShards);
     ramp(laneIndex, z - 9.75, 1.4, 0);
   };
+  const jumpPad = (laneIndex, withRunway) => {
+    const padZ = JUMP_PAD_Z;
+    const launchSpeed = Math.max(1, jumpSpeed);
+    const apexZ = padZ - launchSpeed * JUMP_PAD_APEX_TIME;
+    const runwayNear = padZ - JUMP_PAD_RUNWAY_NEAR_DISTANCE;
+    const runwayFar = runwayNear - JUMP_PAD_RUNWAY_LENGTH;
+    add(EntityKind.JUMP_PAD, laneIndex, padZ, 0, JUMP_PAD_LENGTH);
+    for (const offset of JUMP_PAD_ARC_TIME_OFFSETS) {
+      const time = JUMP_PAD_APEX_TIME - offset;
+      const z = apexZ + offset * launchSpeed;
+      let height = jumpHeightAt(time, JUMP_PAD_VELOCITY);
+      if (withRunway && time > JUMP_PAD_APEX_TIME && z <= runwayNear && z >= runwayFar) {
+        height = Math.max(height, JUMP_PAD_RUNWAY_HEIGHT);
+      }
+      add(EntityKind.SHARD, laneIndex, z, PLAYER_COLLECTION_HEIGHT + height);
+    }
+    if (withRunway) {
+      add(EntityKind.RUNWAY, laneIndex, runwayNear - JUMP_PAD_RUNWAY_LENGTH * 0.5,
+        JUMP_PAD_RUNWAY_HEIGHT, JUMP_PAD_RUNWAY_LENGTH);
+      for (let index = 0; index < JUMP_PAD_RUNWAY_TOP_SHARDS; index += 1) {
+        add(EntityKind.SHARD, laneIndex, runwayNear - 4 - index * 3.5,
+          JUMP_PAD_RUNWAY_HEIGHT + SHARD_HEIGHT);
+      }
+    }
+    shards((laneIndex + 1) % 3, padZ + 4, 5);
+  };
 
   switch (pattern) {
     case 0:
@@ -415,10 +484,16 @@ export function createPattern(pattern, random = Math.random, powerup = null) {
     case 12: // A two-level terrace climbs twice before returning to ground level.
       for (let i = 0; i < 3; i += 1) terrace(i, SPAWN_Z, i === a);
       break;
-    case 13:
-    case 14:
+    case JUMP_PAD_PATTERN:
+      jumpPad(a, false);
+      break;
+    case JUMP_PAD_RUNWAY_PATTERN:
+      jumpPad(a, true);
+      break;
     case 15:
-      rows.push({ kind: EntityKind.TURN, lane: 1, z: SPAWN_Z, turn: ['left', 'right', 'both'][pattern - 13] });
+    case 16:
+    case 17:
+      rows.push({ kind: EntityKind.TURN, lane: 1, z: SPAWN_Z, turn: ['left', 'right', 'both'][pattern - TURN_PATTERN_START] });
       break;
     default:
       throw new RangeError(`Unknown pattern: ${pattern}`);

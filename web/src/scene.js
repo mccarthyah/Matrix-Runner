@@ -935,6 +935,14 @@ export class Runner {
     return true;
   }
 
+  launch(velocity) {
+    if (!this.enabled || this.group.position.y > 0.35) return false;
+    this.verticalVelocity = velocity;
+    this.grounded = false;
+    this.slideTime = 0;
+    return true;
+  }
+
   slide() {
     if (!this.enabled) return false;
     if (!this.grounded && this.group.position.y > 0.02) {
@@ -1149,6 +1157,7 @@ export class EntityFactory {
     this.powerupCoreGeometry = new THREE.OctahedronGeometry(0.32, 0);
     this.magnetGlow = neon(0x59ddff, 2.1);
     this.boostGlow = neon(0xffbd59, 2.1);
+    this.jumpPadGlow = neon(0x67ffac, 1.35);
     this.platformTop = material(0x070d1c, 0x001338, 0.35, 0.82);
   }
 
@@ -1170,6 +1179,8 @@ export class EntityFactory {
     if (kind === EntityKind.RAMP) this.ramp(group, startHeight, sectionHeight, sectionLength);
     if (kind === EntityKind.PLATFORM) this.platform(group, sectionHeight, sectionLength);
     if (kind === EntityKind.TURN) this.turn(group, turn);
+    if (kind === EntityKind.JUMP_PAD) this.jumpPad(group, sectionLength);
+    if (kind === EntityKind.RUNWAY) this.runway(group, sectionHeight, sectionLength);
     return group;
   }
 
@@ -1225,6 +1236,36 @@ export class EntityFactory {
       box(group, [0, height + 0.025, z], [2.35, 0.045, 0.075], this.terrainGlow);
     }
     label(group, '↑  DATA', [0, height + 0.22, length * 0.5 - 0.35], [1.55, 0.45]);
+  }
+
+  jumpPad(group, length) {
+    box(group, [0, 0.035, 0], [2.35, 0.07, length], this.platformTop);
+    for (const x of [-1.14, 1.14]) box(group, [x, 0.09, 0], [0.055, 0.055, length], this.jumpPadGlow);
+    for (const z of [-0.9, 0, 0.9]) {
+      for (const side of [-1, 1]) {
+        const chevron = box(group, [side * 0.27, 0.105, z], [0.72, 0.035, 0.13], this.jumpPadGlow);
+        chevron.rotation.y = side * Math.PI * 0.25;
+      }
+    }
+    label(group, 'LAUNCH', [0, 0.34, length * 0.5 - 0.1], [1.7, 0.55], '#8fffc1');
+  }
+
+  runway(group, height, length) {
+    // A tall firewall whose broad illuminated top is a real running surface.
+    box(group, [0, (height - 0.08) * 0.5, 0], [2.35, height + 0.08, length], this.dark);
+    const near = length * 0.5 + 0.015;
+    for (const x of [-1.08, -0.54, 0, 0.54, 1.08]) {
+      box(group, [x, height * 0.5, near], [0.035, height, 0.04], this.danger);
+    }
+    for (let y = 0.35; y < height; y += 0.7) {
+      box(group, [0, y, near], [2.25, 0.035, 0.04], this.danger);
+    }
+    for (const x of [-1.15, 1.15, 0]) {
+      box(group, [x, height + 0.02, 0], [0.045, 0.035, length], x === 0 ? this.jumpPadGlow : this.terrainGlow);
+    }
+    for (const x of [-1.15, 1.15]) box(group, [x, height + 0.09, 0], [0.06, 0.16, length], this.platformTop);
+    label(group, 'HIGH\nBARRIER', [0, height * 0.52, near + 0.035], [1.75, 1.0], '#d7c5ff');
+    label(group, 'RUNWAY  →', [0, height + 0.42, length * 0.5 - 0.7], [1.8, 0.5], '#8fffc1');
   }
 
   turn(group, direction) {
