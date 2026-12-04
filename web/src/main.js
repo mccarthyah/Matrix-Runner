@@ -7,7 +7,7 @@ import {
   TURN_BARRIER_OFFSET, TURN_CENTER_OFFSET,
   CAMERA_TURN_DURATION, MAGNET_PULL, MAGNET_RANGE, EntityKind,
   AREA_TRANSITION_LEAD, AREA_TRANSITION_LENGTH, FIRST_AREA_TRANSITION_AT,
-  areaTransitionProgress, createPattern, createPostTurnDetailRows, createPostTurnExitRow, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
+  areaTransitionProgress, createPattern, createPostTurnConnectorRows, createPostTurnDetailRows, createPostTurnExitRow, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
   resolveObstacleHit, resolveTurn, scoreFor, speedForDistance, collidesWith, laneForX,
   hitsRaisedPlatformSide, supportHeightAt, terrainDepth, turnEase, nextAreaDistance, nextTurnDistance, wouldLeaveCauseway,
 } from './gameLogic.js';
@@ -374,7 +374,7 @@ function spawnBarrier(lane, z = SPAWN_Z) {
   }
 }
 
-function spawnPattern(postTurnExit = false) {
+function spawnPattern(postTurnExit = false, includeContinuation = true) {
   const scheduledTurn = !postTurnExit && !areaTransition && distance >= nextTurnAt ? 13 + (turnCount % 3) : null;
   if (scheduledTurn !== null) nextTurnAt = Number.POSITIVE_INFINITY;
   let pattern = scheduledTurn ?? Math.floor(Math.random() * STANDARD_PATTERN_COUNT);
@@ -382,11 +382,23 @@ function spawnPattern(postTurnExit = false) {
   const powerup = powerupForRow(rowIndex);
   rowIndex += 1;
   const generated = createPattern(pattern, Math.random, powerup);
-  const rows = postTurnExit
+  const exitRows = postTurnExit
     ? [...createPostTurnExitRow(generated), ...createPostTurnDetailRows(Math.random)]
     : generated;
+  let continuation = null;
+  if (postTurnExit && includeContinuation) {
+    // Build the first ordinary row now, not one interval after the camera turn.
+    // It remains at the normal origin so subsequent row spacing stays unchanged.
+    const continuationPattern = Math.floor(Math.random() * STANDARD_PATTERN_COUNT);
+    const continuationPowerup = powerupForRow(rowIndex);
+    rowIndex += 1;
+    continuation = createPattern(continuationPattern, Math.random, continuationPowerup);
+  }
+  const rows = continuation
+    ? [...exitRows, ...createPostTurnConnectorRows(exitRows, continuation), ...continuation]
+    : exitRows;
   // Additional safe exit detail must not delay the ordinary director cadence.
-  rowTerrainExtra = Math.max(0, terrainDepth(generated) - 17);
+  rowTerrainExtra = Math.max(0, terrainDepth(continuation ?? generated) - 17);
   for (const item of rows) {
     spawnEntity(item.kind, item.lane, item.z, item.y, item.length, item.startY, item.turn);
   }
@@ -997,7 +1009,7 @@ function installTestHooks() {
     spawnDirectedRow: (row, postTurnExit = false) => {
       rowIndex = Math.max(0, Math.trunc(row));
       const before = entities.length;
-      spawnPattern(postTurnExit);
+      spawnPattern(postTurnExit, false);
       return entities.slice(before).map((entity) => ({
         kind: entity.userData.kind, lane: entity.userData.lane,
         y: entity.userData.height ?? entity.position.y, z: entity.position.z,
