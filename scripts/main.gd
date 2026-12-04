@@ -26,8 +26,9 @@ const TURN_ROW_INTERVAL := 7
 const TURN_INPUT_DISTANCE := 22.0
 const TURN_BARRIER_OFFSET := 4.65
 const TURN_CENTER_OFFSET := 4.65
-const POST_TURN_SAFE_ROWS := 2
-const POST_TURN_SAFE_SPAWN_Z := -48.0
+const POST_TURN_RECOVERY_ROWS := 3
+const POST_TURN_SAFE_SPAWN_Z := -20.0
+const POST_TURN_RECOVERY_SHARDS := 10
 const CAMERA_TURN_DURATION := 0.9
 const POWERUP_Z_OFFSET := -10.0
 const SHARD_HEIGHT := 1.15
@@ -175,10 +176,10 @@ func _reset_course() -> void:
 
 func _begin_turn(direction: int, junction: Node3D, automatic: bool = false) -> void:
 	entities.erase(junction)
-	# Never carry pre-spawned rows onto the new heading. Two nearby harmless
-	# rows follow immediately; damaging obstacles retain their distant origin.
+	# Never carry pre-spawned rows onto the new heading. Nearby shard trails
+	# supplement the normal director; hazards retain their safe distant origin.
 	_clear_entities()
-	post_turn_grace_rows = POST_TURN_SAFE_ROWS
+	post_turn_grace_rows = POST_TURN_RECOVERY_ROWS
 	next_row_at = distance
 	player.lane = 1
 	player.position.x = 0.0
@@ -494,9 +495,8 @@ func _spawn_turn(direction: String, z: float = SPAWN_Z) -> Node3D:
 	return _spawn_entity(EntityScript.Kind.TURN, 1, z, 0.0, 0.0, 0.0, direction)
 
 func _spawn_pattern(pattern_override: int = -1) -> void:
-	var first_new_entity := entities.size()
-	var safe_only := post_turn_grace_rows > 0
-	if safe_only:
+	var recovery_row := post_turn_grace_rows > 0
+	if recovery_row:
 		post_turn_grace_rows -= 1
 	var scheduled_turn := _turn_pattern_for_row(row_index) if pattern_override < 0 else -1
 	var pattern := pattern_override if pattern_override >= 0 else (scheduled_turn if scheduled_turn >= 0 else rng.randi_range(0, STANDARD_PATTERN_COUNT - 1))
@@ -556,16 +556,9 @@ func _spawn_pattern(pattern_override: int = -1) -> void:
 			_spawn_turn(["left", "right", "both"][pattern - 13])
 	if powerup >= 0 and pattern < 13:
 		_spawn_powerup(powerup)
-	if safe_only:
-		var spawn_offset := POST_TURN_SAFE_SPAWN_Z - SPAWN_Z
-		for index in range(entities.size() - 1, first_new_entity - 1, -1):
-			var entity := entities[index]
-			var damaging: bool = entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL
-			if damaging or entity.kind == EntityScript.Kind.TURN:
-				entities.remove_at(index)
-				entity.queue_free()
-			else:
-				entity.position.z += spawn_offset
+	if recovery_row:
+		# Add close, harmless detail without suppressing or postponing normal rows.
+		_spawn_shard_line(1, POST_TURN_SAFE_SPAWN_Z, POST_TURN_RECOVERY_SHARDS)
 
 func _turn_pattern_for_row(row: int) -> int:
 	if row <= 0 or row % TURN_ROW_INTERVAL != 0:
@@ -1374,33 +1367,35 @@ func _run_smoke_test() -> void:
 		assert(player.grounded and absf(player.position.y) < 0.001)
 		for seeded in seeded_entities:
 			assert(not is_instance_valid(seeded), "No pre-spawned gameplay element survives the turn")
-		assert(not entities.is_empty(), "Harmless exit content starts immediately after steering")
-		for entity in entities:
-			assert(entity.kind != EntityScript.Kind.BARRIER and entity.kind != EntityScript.Kind.BEAM and entity.kind != EntityScript.Kind.WALL)
+		assert(not entities.is_empty(), "Populated recovery content starts immediately after steering")
 		assert(entities.any(func(entity): return entity.kind == EntityScript.Kind.SHARD or entity.kind == EntityScript.Kind.RAMP or entity.kind == EntityScript.Kind.PLATFORM))
 		if fixture[0] == "left":
-			_clear_entities() # Isolate the second of the two harmless director rows.
+			_clear_entities() # Isolate a directed recovery row and its ordinary successor.
+			post_turn_grace_rows = 1
 			_spawn_pattern(4)
 			assert(not entities.is_empty())
 			var nearest_safe := INF
-			for entity in entities:
-				assert(entity.kind != EntityScript.Kind.BARRIER and entity.kind != EntityScript.Kind.BEAM and entity.kind != EntityScript.Kind.WALL)
-				nearest_safe = minf(nearest_safe, PLAYER_Z - entity.position.z)
-			assert(nearest_safe >= 28.0 and nearest_safe < 70.0, "Coins use the closer exit spawn")
-			_spawn_pattern(4) # The third row restores ordinary damaging obstacles.
+			var nearby_shards := 0
 			var first_hazard: Node3D = null
 			for entity in entities:
-				if entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL:
+				if entity.kind == EntityScript.Kind.SHARD and entity.position.z > -70.0:
+					nearby_shards += 1
+					assert(entity.lane == 1, "Recovery shards form a centre-lane trail")
+					nearest_safe = minf(nearest_safe, PLAYER_Z - entity.position.z)
+				if first_hazard == null and (entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL):
 					first_hazard = entity
-					break
-			assert(first_hazard != null)
+			assert(nearby_shards >= POST_TURN_RECOVERY_SHARDS, "Recovery rows add nearby elements")
+			assert(nearest_safe >= 12.0 and nearest_safe < 45.0, "Coins use the closer exit spawn")
+			assert(first_hazard != null, "Normal obstacles are not postponed until after recovery")
 			var hazard_distance := PLAYER_Z - first_hazard.position.z
-			assert(hazard_distance >= 96.0, "Later hazards retain their distant spawn")
+			assert(hazard_distance >= 96.0, "Returning hazards retain their distant spawn")
 			assert(hazard_distance / (MAX_SPEED * BOOST_MULTIPLIER) > 2.0)
 			assert(post_turn_grace_rows == 0)
+			_spawn_pattern(4)
+			assert(post_turn_grace_rows == 0, "The ordinary director continues after recovery")
 
 	# An overdue director releases nothing during steering, then immediately
-	# releases nearby coins/terrain without damaging obstacles.
+	# releases nearby recovery shards while ordinary hazards remain distant.
 	start_run()
 	_clear_entities()
 	next_row_at = 0.0
@@ -1434,7 +1429,7 @@ func _run_smoke_test() -> void:
 				if is_instance_valid(entity) and entity.kind != EntityScript.Kind.TURN:
 					current_rows += 1
 					released_reaction = minf(released_reaction, PLAYER_Z - entity.position.z)
-					if entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL:
+					if (entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL) and PLAYER_Z - entity.position.z < MAX_SPEED * BOOST_MULTIPLIER * 2.0:
 						released_damaging += 1
 					if entity.kind == EntityScript.Kind.SHARD or entity.kind == EntityScript.Kind.RAMP or entity.kind == EntityScript.Kind.PLATFORM:
 						released_safe_content = true
@@ -1446,10 +1441,10 @@ func _run_smoke_test() -> void:
 	assert(transition_rows == 0, "No gameplay row appears during the camera transition")
 	assert(state == State.RUNNING and turn_count == 1 and last_turn_direction == 1)
 	assert(released_rows > 0, "The director resumes after the turn transition")
-	assert(released_damaging == 0, "The first released row cannot hurt the runner")
+	assert(released_damaging == 0, "The first released row cannot hurt the runner immediately")
 	assert(released_safe_content, "The first released row contains coins or elevation")
-	assert(released_reaction >= 28.0 and released_reaction < 70.0,
-		"The first harmless row uses the closer exit spawn")
+	assert(released_reaction >= 12.0 and released_reaction < 45.0,
+		"The first recovery trail uses the closer exit spawn")
 
 	# Missing and wrong input remain fatal without Boost.
 	for fixture in [["missed", "left", 0, false], ["wrong", "left", 1, false]]:
@@ -1501,7 +1496,7 @@ func _run_smoke_test() -> void:
 		var expected_automatic: bool = fixture[0] != "both" or fixture[1] == 0
 		assert(last_turn_automatic == expected_automatic)
 		assert(player.lane == 1 and absf(player.position.x) < 0.001)
-		assert(entities.all(func(entity): return entity.kind != EntityScript.Kind.BARRIER and entity.kind != EntityScript.Kind.BEAM and entity.kind != EntityScript.Kind.WALL))
+		assert(entities.all(func(entity): return (entity.kind != EntityScript.Kind.BARRIER and entity.kind != EntityScript.Kind.BEAM and entity.kind != EntityScript.Kind.WALL) or PLAYER_Z - entity.position.z >= 96.0))
 
 	# Procedural power-ups alternate less often and use the real native spawn path.
 	assert(_powerup_for_row(0) == -1)
