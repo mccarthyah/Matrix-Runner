@@ -1,7 +1,7 @@
 extends Node3D
 ## Procedural gameplay entities. Patterns always leave a solvable route.
 
-const SIGN_HDR_GAIN := 1.35
+const SIGN_HDR_GAIN := 1.6
 
 enum Kind { BARRIER, BEAM, WALL, SHARD, MAGNET, BOOST, RAMP, PLATFORM, TURN }
 

@@ -28,9 +28,12 @@ const TURN_BARRIER_OFFSET := 4.65
 const TURN_CENTER_OFFSET := 4.65
 const POST_TURN_HAZARD_DISTANCE := 75.0
 const POST_TURN_HAZARD_Z := PLAYER_Z - POST_TURN_HAZARD_DISTANCE
-const POST_TURN_SAFE_SPAWN_Z := -20.0
-const POST_TURN_RECOVERY_SHARDS := 10
-const CAMERA_TURN_DURATION := 0.9
+const POST_TURN_SAFE_SPAWN_Z := -8.0
+const POST_TURN_RECOVERY_SHARDS := 16
+const POST_TURN_DETAIL_HILL_Z := -51.0
+const POST_TURN_DETAIL_SHARD_Z := -61.5
+const POST_TURN_DETAIL_SHARDS_PER_LANE := 4
+const CAMERA_TURN_DURATION := 1.15
 const POWERUP_Z_OFFSET := -10.0
 const SHARD_HEIGHT := 1.15
 const STANDARD_PATTERN_COUNT := 13
@@ -212,7 +215,7 @@ func _update_turn(delta: float, travel: float) -> void:
 	active_turn.elapsed += delta
 	var linear_progress := minf(1.0, float(active_turn.elapsed) / CAMERA_TURN_DURATION)
 	var t := linear_progress
-	var progress := t * t * (3.0 - 2.0 * t)
+	var progress := t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 	active_turn.progress = progress
 	camera_heading = lerpf(float(active_turn.camera_start), float(active_turn.camera_target), progress)
 	var junction: Node3D = active_turn.entity
@@ -563,6 +566,16 @@ func _spawn_pattern(pattern_override: int = -1, post_turn_exit: bool = false) ->
 			else:
 				entity.position.z += spawn_offset
 		_spawn_shard_line(1, POST_TURN_SAFE_SPAWN_Z, POST_TURN_RECOVERY_SHARDS)
+		_spawn_post_turn_details()
+
+func _spawn_post_turn_details() -> void:
+	# Fill the whole safe approach before the first hazard, without moving that
+	# hazard closer or adding any new damaging obstacle to the exit.
+	var shard_lane := rng.randi_range(0, 2)
+	for lane in 3:
+		_spawn_hill(lane, POST_TURN_DETAIL_HILL_Z, 1.1, lane == shard_lane)
+	for lane in 3:
+		_spawn_shard_line(lane, POST_TURN_DETAIL_SHARD_Z - float(lane) * 0.6, POST_TURN_DETAIL_SHARDS_PER_LANE)
 
 func _schedule_next_row() -> void:
 	var progression := clampf(inverse_lerp(BASE_SPEED, MAX_SPEED, speed), 0.0, 1.0)
@@ -1175,12 +1188,15 @@ func _run_smoke_test() -> void:
 	assert(player.slide_direction == 1)
 	assert(player.visual.rotation.y > 0.95)
 	assert(player.left_knee.rotation.x < player.right_knee.rotation.x - 1.0)
-	# Restrained neon bloom reaches halos, signs, and violet obstacle trim.
+	# Full neon bloom reaches glyphs, halos, signs, and violet obstacle trim.
 	assert(world.atmosphere.glow_enabled)
-	assert(is_equal_approx(world.atmosphere.glow_intensity, 0.75))
-	assert(is_equal_approx(world.atmosphere.glow_hdr_threshold, 0.5))
-	assert(is_equal_approx(player.ring.material_override.albedo_color.a, 0.75))
-	assert(is_equal_approx(player.powerup_ring_mat.albedo_color.a, 0.75))
+	assert(is_equal_approx(world.atmosphere.glow_intensity, 1.0))
+	assert(is_equal_approx(world.atmosphere.glow_hdr_threshold, 0.2))
+	assert(is_equal_approx(player.ring.material_override.albedo_color.a, 0.85))
+	assert(is_equal_approx(player.powerup_ring_mat.albedo_color.a, 0.85))
+	var glowing_rain: StandardMaterial3D = world.rain_maps[0].materials[2]
+	assert(glowing_rain.emission_enabled and glowing_rain.emission_texture != null)
+	assert(is_equal_approx(glowing_rain.emission_energy_multiplier, 1.8))
 	var glowing_barrier := _spawn_entity(EntityScript.Kind.BARRIER, 0, -30.0)
 	assert(is_equal_approx(glowing_barrier.danger_mat.emission_energy_multiplier, 1.8))
 	assert(glowing_barrier.danger_mat.emission == Color("b48cff"))
@@ -1383,7 +1399,7 @@ func _run_smoke_test() -> void:
 			if turn_count == 1 and active_turn.is_empty() and settled_exit_count < 0:
 				settled_exit_count = entities.filter(func(entity): return entity.kind != EntityScript.Kind.TURN).size()
 		assert(saw_world_fixed_branch and saw_camera_transition and saw_barrier_retracted)
-		assert(transition_min > 0 and transition_min == transition_max, "No entities pop in or disappear during the camera reveal")
+		assert(transition_min >= 41 and transition_min == transition_max, "The dense exit is prebuilt with no pop-in during the camera reveal")
 		assert(settled_exit_count == transition_max, "Settling reveals the same prebuilt exit without adding entities")
 		assert(largest_course_step > 1.5, "The course rotates exactly 90 degrees at once")
 		assert(largest_camera_step < 0.2, "Only the camera eases through smaller angles")
@@ -1407,7 +1423,9 @@ func _run_smoke_test() -> void:
 		if fixture[0] == "left":
 			_clear_entities() # Isolate a directed exit row and its ordinary successor.
 			_spawn_pattern(4, true)
-			assert(not entities.is_empty())
+			assert(entities.size() >= 41, "The directed exit is densely populated before steering")
+			assert(entities.filter(func(entity): return entity.kind == EntityScript.Kind.RAMP).size() == 6)
+			assert(entities.filter(func(entity): return entity.kind == EntityScript.Kind.PLATFORM).size() == 3)
 			var nearest_safe := INF
 			var nearby_shards := 0
 			var first_hazard: Node3D = null
@@ -1419,7 +1437,7 @@ func _run_smoke_test() -> void:
 				if first_hazard == null and (entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL):
 					first_hazard = entity
 			assert(nearby_shards >= POST_TURN_RECOVERY_SHARDS, "The exit adds nearby elements")
-			assert(nearest_safe >= 12.0 and nearest_safe < 45.0, "Coins use the closer exit spawn")
+			assert(is_equal_approx(nearest_safe, 12.0), "Harmless foreground content begins 12 metres away")
 			assert(first_hazard != null, "Normal obstacles are not postponed until after recovery")
 			assert(is_equal_approx(PLAYER_Z - first_hazard.position.z, POST_TURN_HAZARD_DISTANCE), "Exit hazards spawn exactly 75 metres away")
 			_spawn_pattern(4)
@@ -1474,8 +1492,7 @@ func _run_smoke_test() -> void:
 	assert(released_rows > 0, "The prebuilt exit remains present at settling")
 	assert(released_damaging == 0, "The first released row cannot hurt the runner immediately")
 	assert(released_safe_content, "The first released row contains coins or elevation")
-	assert(released_reaction >= 12.0 and released_reaction < 45.0,
-		"The first recovery trail uses the closer exit spawn")
+	assert(is_equal_approx(released_reaction, 12.0), "The foreground trail is present immediately after turning")
 
 	# Missing and wrong input remain fatal without Boost.
 	for fixture in [["missed", "left", 0, false], ["wrong", "left", 1, false]]:

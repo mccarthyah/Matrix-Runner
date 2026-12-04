@@ -9,8 +9,9 @@ import {
   STUMBLE_DURATION, EntityKind, GROUND_SNAP_DISTANCE, RAMP_LENGTH,
   PATTERN_COUNT, PLATFORM_HEIGHT, STANDARD_PATTERN_COUNT, TERRAIN_POWERUP_Z_OFFSET, TURN_ROW_INTERVAL,
   SPAWN_Z, POST_TURN_SAFE_SPAWN_Z, POST_TURN_RECOVERY_SHARDS, POST_TURN_HAZARD_DISTANCE,
+  POST_TURN_DETAIL_HILL_Z, POST_TURN_DETAIL_SHARDS_PER_LANE,
   CAMERA_TURN_DURATION, TURN_BARRIER_OFFSET, PLAYER_Z,
-  clampLane, collidesWith, createPattern, createPostTurnExitRow, deathTimeScale,
+  clampLane, collidesWith, createPattern, createPostTurnDetailRows, createPostTurnExitRow, deathTimeScale,
   isObstacleKind, isPowerupKind, isTerrainKind, jumpHeightAt,
   powerupDuration, powerupForRow, resolveTurn, turnAllows, turnEase, turnPatternForRow,
   resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
@@ -123,6 +124,23 @@ test('post-turn exit is one atomic populated row with hazards exactly 75 metres 
   }
 });
 
+test('post-turn detail densely fills the safe approach without adding hazards', () => {
+  const details = createPostTurnDetailRows(() => 0.32);
+  assert.equal(details.some((entity) => isObstacleKind(entity.kind) || entity.kind === EntityKind.TURN), false);
+  assert.equal(details.filter((entity) => entity.kind === EntityKind.RAMP).length, 6);
+  assert.equal(details.filter((entity) => entity.kind === EntityKind.PLATFORM).length, 3);
+  assert.ok(details.filter((entity) => entity.kind === EntityKind.SHARD).length >= 12 + 4);
+  const trailEnd = POST_TURN_SAFE_SPAWN_Z - (POST_TURN_RECOVERY_SHARDS - 1) * 2.2;
+  assert.ok(details.every((entity) => entity.z < trailEnd), 'detail continues beyond the close trail without overlap');
+  assert.ok(details.every((entity) => PLAYER_Z - entity.z < POST_TURN_HAZARD_DISTANCE));
+  assert.equal(details.filter((entity) => entity.kind === EntityKind.PLATFORM)
+    .every((entity) => entity.z === POST_TURN_DETAIL_HILL_Z), true);
+  for (let lane = 0; lane < 3; lane += 1) {
+    assert.ok(details.filter((entity) => entity.kind === EntityKind.SHARD && entity.lane === lane).length
+      >= POST_TURN_DETAIL_SHARDS_PER_LANE);
+  }
+});
+
 test('power-ups alternate less often and never overlap junction rows', () => {
   assert.equal(POWERUP_ROW_INTERVAL, 10);
   assert.equal(powerupForRow(0), null);
@@ -161,12 +179,14 @@ test('director schedules left, right, and two-way 90 degree junctions', () => {
 
 test('camera-only turn motion eases smoothly after the exact 90-degree course change', () => {
   assert.equal(TURN_BARRIER_OFFSET, 4.65);
-  assert.ok(CAMERA_TURN_DURATION >= 0.75);
+  assert.ok(CAMERA_TURN_DURATION >= 1.1 && CAMERA_TURN_DURATION <= 1.25);
   assert.equal(turnEase(0), 0);
   assert.equal(turnEase(1), 1);
   assert.equal(turnEase(-1), 0);
   assert.equal(turnEase(2), 1);
   assert.ok(Math.abs(turnEase(0.5) - 0.5) < 0.0001);
+  assert.ok(turnEase(0.1) < 0.01 && 1 - turnEase(0.9) < 0.01,
+    'smootherstep softens both acceleration and deceleration');
   let previous = 0;
   let largestStep = 0;
   for (let frame = 1; frame <= 120; frame += 1) {

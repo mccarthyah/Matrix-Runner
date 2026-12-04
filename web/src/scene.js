@@ -12,13 +12,14 @@ import { SIGNAL_GLYPHS, drawSignalGlyph } from './signalGlyphs.js';
 
 const BLUE = 0x43a5ff;
 const PALE = 0xd5eaff;
-// Restrained bloom: luminous trim and holograms glow without flattening their
-// colours or turning the whole scene into a white diffuse wash.
-export const GLOW_STRENGTH = 0.75;
-export const GLOW_THRESHOLD = 0.5;
-export const GLOW_RADIUS = 0.6;
-export const SIGN_HDR_GAIN = 1.35;
-export const HALO_OPACITY = 0.75;
+// Broad, color-preserving neon bloom includes the glyph rain as well as trim,
+// signs, and halos. Faint background layers remain below the HDR threshold.
+export const GLOW_STRENGTH = 1.0;
+export const GLOW_THRESHOLD = 0.2;
+export const GLOW_RADIUS = 0.72;
+export const SIGN_HDR_GAIN = 1.6;
+export const GLYPH_HDR_GAIN = 1.8;
+export const HALO_OPACITY = 0.85;
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 const UNIT_SPHERE = new THREE.SphereGeometry(1, 18, 14);
 const RAIN_PLANE = new THREE.PlaneGeometry(1, 1);
@@ -262,7 +263,8 @@ export class DigitalWorld {
       texture.offset.y = this.random();
       this.rainMaps.push({ texture, speed: 0.045 + this.random() * 0.065 });
       materials.push([0.14, 0.32, 0.62].map((opacity) => new THREE.MeshBasicMaterial({
-        map: texture, transparent: true, opacity, depthWrite: false, fog: false,
+        map: texture, color: new THREE.Color(0xffffff).multiplyScalar(GLYPH_HDR_GAIN),
+        transparent: true, opacity, depthWrite: false, fog: false,
         side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
       })));
     }
