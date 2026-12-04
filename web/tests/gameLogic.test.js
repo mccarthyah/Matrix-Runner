@@ -10,9 +10,10 @@ import {
   PATTERN_COUNT, PLATFORM_HEIGHT, STANDARD_PATTERN_COUNT, TERRAIN_POWERUP_Z_OFFSET, TURN_MIN_DISTANCE, TURN_MAX_DISTANCE,
   SPAWN_Z, POST_TURN_SAFE_SPAWN_Z, POST_TURN_RECOVERY_SHARDS, POST_TURN_HAZARD_DISTANCE,
   POST_TURN_DETAIL_HILL_Z, POST_TURN_DETAIL_SHARDS_PER_LANE,
+  POST_TURN_CONNECTOR_Z, POST_TURN_CONNECTOR_SPACING, POST_TURN_CONNECTOR_SHARDS_PER_LANE,
   CAMERA_TURN_DURATION, TURN_BARRIER_OFFSET, PLAYER_Z,
   AREA_TRANSITION_LENGTH, AREA_TRANSITION_LEAD, AREA_MIN_DISTANCE, AREA_MAX_DISTANCE, FIRST_AREA_TRANSITION_AT,
-  clampLane, collidesWith, createPattern, createPostTurnDetailRows, createPostTurnExitRow, deathTimeScale,
+  clampLane, collidesWith, createPattern, createPostTurnConnectorRows, createPostTurnDetailRows, createPostTurnExitRow, deathTimeScale,
   isObstacleKind, isPowerupKind, isTerrainKind, jumpHeightAt,
   powerupDuration, powerupForRow, resolveTurn, turnAllows, turnEase, areaTransitionProgress, nextAreaDistance, nextTurnDistance,
   resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
@@ -140,6 +141,45 @@ test('post-turn detail densely fills the safe approach without adding hazards', 
   for (let lane = 0; lane < 3; lane += 1) {
     assert.ok(details.filter((entity) => entity.kind === EntityKind.SHARD && entity.lane === lane).length
       >= POST_TURN_DETAIL_SHARDS_PER_LANE);
+  }
+});
+
+test('post-turn connectors fill the handoff with safe, evenly spaced shards', () => {
+  const connectors = createPostTurnConnectorRows([], []);
+  assert.equal(connectors.length, 3 * POST_TURN_CONNECTOR_SHARDS_PER_LANE);
+  for (let lane = 0; lane < 3; lane += 1) {
+    const trail = connectors.filter((entity) => entity.lane === lane);
+    assert.equal(trail.length, POST_TURN_CONNECTOR_SHARDS_PER_LANE);
+    trail.forEach((entity, index) => {
+      assert.equal(entity.kind, EntityKind.SHARD);
+      assert.equal(entity.y, 1.15);
+      assert.equal(entity.postTurnConnector, true);
+      assert.ok(Math.abs(entity.z - (POST_TURN_CONNECTOR_Z - lane * 0.7 - index * POST_TURN_CONNECTOR_SPACING)) < 1e-9);
+      assert.ok(entity.z < PLAYER_Z - 70 && entity.z > SPAWN_Z + 10, 'connector remains between exit detail and the ordinary origin');
+    });
+  }
+});
+
+test('post-turn connectors skip every occupied lane and preserve solid clearance', () => {
+  const blockers = [
+    { kind: EntityKind.WALL, lane: 0, z: -77 },
+    { kind: EntityKind.RAMP, lane: 1, z: -84, length: RAMP_LENGTH, startY: 0, y: 0.85 },
+    { kind: EntityKind.SHARD, lane: 2, z: -95, y: 1.15 },
+    { kind: EntityKind.MAGNET, lane: 2, z: -77, y: 1.1 },
+    { kind: EntityKind.PLATFORM, lane: 0, z: -95, length: 4.5, y: PLATFORM_HEIGHT },
+  ];
+  const connectors = createPostTurnConnectorRows(blockers.slice(0, 3), blockers.slice(3));
+  assert.ok(connectors.length > 0 && connectors.length < 15);
+  for (const connector of connectors) {
+    for (const blocker of blockers) {
+      if (connector.lane !== blocker.lane) continue;
+      const separation = Math.abs(connector.z - blocker.z);
+      if (isObstacleKind(blocker.kind)) assert.ok(separation >= 2);
+      if (isPowerupKind(blocker.kind)) assert.ok(separation >= 2.5);
+      if (isTerrainKind(blocker.kind)) assert.ok(separation > blocker.length * 0.5 + 0.75 - 1e-9);
+      if (blocker.kind === EntityKind.SHARD) assert.ok(separation >= 1.4);
+      if (isObstacleKind(blocker.kind)) assert.equal(shardIntersectsSolid(connector, blocker), false);
+    }
   }
 });
 

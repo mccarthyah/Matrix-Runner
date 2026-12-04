@@ -94,8 +94,16 @@ async function waitForState(state) {
   await page.waitForFunction((expected) => window.__MATRIX_RUNNER__?.getSnapshot().state === expected, { timeout: 90_000 }, state);
 }
 
+function assertPrebuiltTurnMix(probe) {
+  assert.equal(probe.prebuiltRegularMix, true, 'the ordinary continuation exists at its normal origin before steering');
+  assert.ok(probe.continuationShardCount >= 4, 'the prebuilt continuation includes a regular approach trail');
+  assert.ok(probe.connectorShardCount >= 3, 'harmless connector shards bridge into the regular mix');
+  assert.ok(probe.nextDirectorLead >= 15 && probe.nextDirectorLead <= 32.5,
+    `the next director row resumes its ordinary interval plus authored terrain depth, got ${probe.nextDirectorLead}`);
+}
+
 async function exerciseTurn(turn, choice, capture, boosted = false, fatal = false, forceDirector = false) {
-    await page.evaluate(({ turn, choice, boosted, forceDirector, capture, playerZ, hazardDistance }) => {
+    await page.evaluate(({ turn, choice, boosted, forceDirector, capture, playerZ, hazardDistance, spawnZ }) => {
     const game = window.__MATRIX_RUNNER__;
     game.start();
     game.clearEntities();
@@ -125,7 +133,8 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       reactionDistance: null, postTurnRowCount: 0, settledExitRowCount: null,
       decisionError: null, decisionBarrierGap: null, decisionLane: null, decisionX: null,
       recoveryRow: null, followingOrdinaryRow: null,
-      postTurnUnsafe: false, postTurnHasSafeContent: false,
+      postTurnUnsafe: false, postTurnHasSafeContent: false, prebuiltRegularMix: false, connectorShardCount: 0,
+      continuationShardCount: 0, nextDirectorLead: null,
       minimumHazardReaction: null, nextSegmentLength: null, previousTurnCount: 0,
       sawCameraTransition: false, sawWorldFixedBranch: false, sawBoost: false,
       sawShatter: false, sawDeathMask: false, deathMaskAlwaysHeld: true,
@@ -167,6 +176,14 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
         }
         probe.postTurnUnsafe = probe.postTurnUnsafe || hazardReactions.some((reaction) => reaction < hazardDistance - 0.01);
         probe.postTurnHasSafeContent = probe.postTurnHasSafeContent || gameplayRows.some((entity) => ['shard', 'ramp', 'platform'].includes(entity.kind));
+        if (probe.previousTurnCount === 0) {
+          probe.prebuiltRegularMix = gameplayRows.some((entity) => entity.z <= spawnZ + 0.01);
+          probe.connectorShardCount = gameplayRows.filter((entity) => entity.kind === 'shard'
+            && entity.z <= playerZ - 72 && entity.z >= playerZ - 101).length;
+          probe.continuationShardCount = gameplayRows.filter((entity) => entity.kind === 'shard'
+            && entity.z < playerZ - 98 && entity.z >= spawnZ - 12).length;
+          probe.nextDirectorLead = game.getDirectorState().nextRowAt - snap.distance;
+        }
         if (snap.course.turning) {
           probe.maxTransitionEntities = Math.max(probe.maxTransitionEntities, gameplayRows.length);
           probe.minTransitionEntities = probe.minTransitionEntities === null
@@ -232,17 +249,24 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       requestAnimationFrame(observe);
     };
     requestAnimationFrame(observe);
-  }, { turn, choice, boosted, forceDirector, capture, playerZ: PLAYER_Z, hazardDistance: POST_TURN_HAZARD_DISTANCE });
+  }, { turn, choice, boosted, forceDirector, capture, playerZ: PLAYER_Z, hazardDistance: POST_TURN_HAZARD_DISTANCE, spawnZ: SPAWN_Z });
   if (capture) {
     await page.waitForFunction(() => window.__MATRIX_RUNNER__.getEntities().some((entity) => entity.kind === 'turn' && entity.z > -12));
     await page.screenshot({ path: `${output}${capture}.png` });
+    if (capture === 'turn-left') {
+      await page.waitForFunction(() => {
+        const course = window.__MATRIX_RUNNER__.getSnapshot().course;
+        return course.turnCount === 1 && course.turning && course.turnProgress >= 0.72;
+      });
+      await page.screenshot({ path: `${output}post-turn-handoff.png` });
+    }
     if (fatal) {
       await page.waitForFunction(() => {
         const snapshot = window.__MATRIX_RUNNER__.getSnapshot();
         return snapshot.state === 'dying' && snapshot.deathTime > 0.08 && snapshot.visual.shatter.active;
       });
       await page.screenshot({ path: `${output}${capture}-impact.png` });
-    } else {
+    } else if (capture !== 'turn-left') {
       await page.waitForFunction(() => {
         const course = window.__MATRIX_RUNNER__.getSnapshot().course;
         return course.turning && course.turnProgress > 0.2 && course.turnProgress < 0.85;
@@ -819,6 +843,7 @@ try {
   assert.equal(leftTurn.probe.seededForwardEntities, 5, 'fixture includes obstacles and pickups beyond the turn');
   assert.equal(leftTurn.probe.postTurnUnsafe, false, 'hazards never come closer than 75 metres during the reveal');
   assert.equal(leftTurn.probe.postTurnHasSafeContent, true, 'nearby shards populate the immediate exit row');
+  assertPrebuiltTurnMix(leftTurn.probe);
   if (leftTurn.probe.minimumHazardReaction !== null) {
     assert.ok(Math.abs(leftTurn.probe.minimumHazardReaction - POST_TURN_HAZARD_DISTANCE) < 0.01,
       'live post-turn hazards stay exactly 75 metres away until the camera settles');
@@ -854,6 +879,7 @@ try {
   assert.equal(rightTurn.probe.seededForwardEntities, 5);
   assert.equal(rightTurn.probe.postTurnUnsafe, false);
   assert.equal(rightTurn.probe.postTurnHasSafeContent, true);
+  assertPrebuiltTurnMix(rightTurn.probe);
   assert.ok(Math.abs(rightTurn.snapshot.player.x) < 0.001 && rightTurn.snapshot.player.lane === 1);
 
   const choiceTurn = await exerciseTurn('both', -1, 'turn-choice');
@@ -864,6 +890,7 @@ try {
   assert.equal(choiceTurn.probe.seededForwardEntities, 5);
   assert.equal(choiceTurn.probe.postTurnUnsafe, false);
   assert.equal(choiceTurn.probe.postTurnHasSafeContent, true);
+  assertPrebuiltTurnMix(choiceTurn.probe);
   assert.ok(Math.abs(choiceTurn.snapshot.player.x) < 0.001 && choiceTurn.snapshot.player.lane === 1);
 
   // Force the director to be overdue throughout a junction approach. The one
@@ -873,7 +900,8 @@ try {
   assert.equal(reactionTurn.probe.maxApproachForwardEntities, 0, 'no director rows appear beyond an unresolved junction');
   assert.ok(reactionTurn.probe.maxTransitionEntities > 0, 'the prebuilt exit is present throughout camera steering');
   assert.equal(reactionTurn.snapshot.state, 'running');
-  assert.ok(reactionTurn.probe.postTurnRowCount >= 41, 'the densely populated exit is ready immediately');
+  assert.ok(reactionTurn.probe.postTurnRowCount >= 48, 'the dense exit, connector, and regular continuation are ready immediately');
+  assertPrebuiltTurnMix(reactionTurn.probe);
   assert.equal(reactionTurn.probe.postTurnUnsafe, false, 'exit hazards remain at least 75 metres away during the reveal');
   assert.equal(reactionTurn.probe.postTurnHasSafeContent, true, 'the prebuilt exit contains nearby shards or elevation');
   assert.equal(reactionTurn.probe.reactionDistance, 12, 'the foreground trail is present immediately after turning');
@@ -915,6 +943,7 @@ try {
   assert.equal(boostedTurn.probe.seededForwardEntities, 5);
   assert.equal(boostedTurn.probe.postTurnUnsafe, false);
   assert.equal(boostedTurn.probe.postTurnHasSafeContent, true);
+  assertPrebuiltTurnMix(boostedTurn.probe);
   assert.ok(boostedTurn.snapshot.player.lane === 1 && Math.abs(boostedTurn.snapshot.player.x) < 0.001);
 
   const boostedWrongTurn = await exerciseTurn('left', 1, null, true);

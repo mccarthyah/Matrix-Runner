@@ -39,6 +39,9 @@ const POST_TURN_RECOVERY_SHARDS := 16
 const POST_TURN_DETAIL_HILL_Z := -51.0
 const POST_TURN_DETAIL_SHARD_Z := -61.5
 const POST_TURN_DETAIL_SHARDS_PER_LANE := 4
+const POST_TURN_CONNECTOR_Z := -77.0
+const POST_TURN_CONNECTOR_SPACING := 4.5
+const POST_TURN_CONNECTOR_SHARDS_PER_LANE := 5
 const CAMERA_TURN_DURATION := 1.15
 const POWERUP_Z_OFFSET := -10.0
 const SHARD_HEIGHT := 1.15
@@ -551,7 +554,7 @@ func _spawn_terrace(lane: int, z: float, with_shards: bool = false) -> void:
 func _spawn_turn(direction: String, z: float = SPAWN_Z) -> Node3D:
 	return _spawn_entity(EntityScript.Kind.TURN, 1, z, 0.0, 0.0, 0.0, direction)
 
-func _spawn_pattern(pattern_override: int = -1, post_turn_exit: bool = false) -> void:
+func _spawn_pattern(pattern_override: int = -1, post_turn_exit: bool = false, include_continuation: bool = true) -> void:
 	var first_new_entity := entities.size()
 	var scheduled_turn := 13 + (turn_count % 3) if pattern_override < 0 and not post_turn_exit and area_transition.is_empty() and distance >= next_turn_at else -1
 	if scheduled_turn >= 0:
@@ -628,6 +631,34 @@ func _spawn_pattern(pattern_override: int = -1, post_turn_exit: bool = false) ->
 				entity.position.z += spawn_offset
 		_spawn_shard_line(1, POST_TURN_SAFE_SPAWN_Z, POST_TURN_RECOVERY_SHARDS)
 		_spawn_post_turn_details()
+		if include_continuation:
+			# The regular mix is present before steering, at its normal spawn origin.
+			_spawn_pattern(rng.randi_range(0, STANDARD_PATTERN_COUNT - 1), false, false)
+			_spawn_post_turn_connector()
+
+func _spawn_post_turn_connector() -> void:
+	var blockers := entities.duplicate()
+	for lane in 3:
+		for index in POST_TURN_CONNECTOR_SHARDS_PER_LANE:
+			var z := POST_TURN_CONNECTOR_Z - float(lane) * 0.7 - float(index) * POST_TURN_CONNECTOR_SPACING
+			var blocked := false
+			for entity in blockers:
+				if entity.lane != lane:
+					continue
+				var separation: float = absf(entity.position.z - z)
+				if entity.kind == EntityScript.Kind.RAMP or entity.kind == EntityScript.Kind.PLATFORM:
+					blocked = separation <= float(entity.section_length) * 0.5 + 0.75
+				elif entity.kind == EntityScript.Kind.MAGNET or entity.kind == EntityScript.Kind.BOOST:
+					blocked = separation < 2.5
+				elif entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL:
+					blocked = separation < 2.0
+				elif entity.kind == EntityScript.Kind.SHARD:
+					blocked = separation < 1.4
+				if blocked:
+					break
+			if not blocked:
+				var shard := _spawn_entity(EntityScript.Kind.SHARD, lane, z)
+				shard.set_meta("post_turn_connector", true)
 
 func _spawn_post_turn_details() -> void:
 	# Fill the whole safe approach before the first hazard, without moving that
@@ -1455,7 +1486,7 @@ func _run_smoke_test() -> void:
 						continue
 					transition_count += 1
 					if entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL:
-						assert(absf(PLAYER_Z - entity.position.z - POST_TURN_HAZARD_DISTANCE) < 0.01, "Exit hazards stay at 75 metres throughout the reveal")
+						assert(PLAYER_Z - entity.position.z >= POST_TURN_HAZARD_DISTANCE - 0.01, "No exit or continuation hazard comes closer than 75 metres during the reveal")
 				transition_min = transition_count if transition_min < 0 else mini(transition_min, transition_count)
 				transition_max = maxi(transition_max, transition_count)
 			if turn_count == 1 and active_turn.is_empty() and settled_exit_count < 0:
@@ -1484,7 +1515,7 @@ func _run_smoke_test() -> void:
 		assert(entities.any(func(entity): return entity.kind == EntityScript.Kind.SHARD or entity.kind == EntityScript.Kind.RAMP or entity.kind == EntityScript.Kind.PLATFORM))
 		if fixture[0] == "left":
 			_clear_entities() # Isolate a directed exit row and its ordinary successor.
-			_spawn_pattern(4, true)
+			_spawn_pattern(4, true, false)
 			assert(entities.size() >= 41, "The directed exit is densely populated before steering")
 			assert(entities.filter(func(entity): return entity.kind == EntityScript.Kind.RAMP).size() == 6)
 			assert(entities.filter(func(entity): return entity.kind == EntityScript.Kind.PLATFORM).size() == 3)
@@ -1603,6 +1634,9 @@ func _run_smoke_test() -> void:
 		assert(state == State.RUNNING and not player.shatter_active)
 		assert(turn_count == 1 and last_turn_direction == fixture[2])
 		assert(world.area_index == 0 and hud.area_label.text.contains("NEON CAUSEWAY"), "Turns never switch environments")
+		assert(entities.size() >= 48, "The exit, connector, and regular continuation are prebuilt together")
+		assert(entities.any(func(entity): return entity.position.z <= SPAWN_Z + 0.01), "The first regular continuation is prebuilt at its normal origin")
+		assert(entities.filter(func(entity): return entity.has_meta("post_turn_connector")).size() >= 6, "Shard connectors bridge the exit into the regular mix")
 		assert(absf(course_heading - float(fixture[3])) < 0.001)
 		var expected_automatic: bool = fixture[0] != "both" or fixture[1] == 0
 		assert(last_turn_automatic == expected_automatic)

@@ -29,6 +29,9 @@ export const POST_TURN_RECOVERY_SHARDS = 16;
 export const POST_TURN_DETAIL_HILL_Z = -51;
 export const POST_TURN_DETAIL_SHARD_Z = -61.5;
 export const POST_TURN_DETAIL_SHARDS_PER_LANE = 4;
+export const POST_TURN_CONNECTOR_Z = -77;
+export const POST_TURN_CONNECTOR_SPACING = 4.5;
+export const POST_TURN_CONNECTOR_SHARDS_PER_LANE = 5;
 export const CAMERA_TURN_DURATION = 1.15;
 export const POWERUP_Z_OFFSET = -10;
 export const SHARD_HEIGHT = 1.15;
@@ -124,6 +127,27 @@ export function createPostTurnDetailRows(random = Math.random) {
     }
   }
   return [...hill, ...trails];
+}
+
+/** Bridge the dense exit to a continuation row already built at the normal origin. */
+export function createPostTurnConnectorRows(exitRows, continuationRows) {
+  const blockers = [...exitRows, ...continuationRows];
+  const rows = [];
+  for (let lane = 0; lane < 3; lane += 1) {
+    for (let index = 0; index < POST_TURN_CONNECTOR_SHARDS_PER_LANE; index += 1) {
+      const z = POST_TURN_CONNECTOR_Z - lane * 0.7 - index * POST_TURN_CONNECTOR_SPACING;
+      const blocked = blockers.some((entity) => {
+        if (entity.lane !== lane) return false;
+        const separation = Math.abs(entity.z - z);
+        if (isTerrainKind(entity.kind)) return separation <= (entity.length ?? PLATFORM_LENGTH) * 0.5 + 0.75;
+        if (isPowerupKind(entity.kind)) return separation < 2.5;
+        if (isObstacleKind(entity.kind)) return separation < 2;
+        return entity.kind === EntityKind.SHARD && separation < 1.4;
+      });
+      if (!blocked) rows.push({ kind: EntityKind.SHARD, lane, z, y: SHARD_HEIGHT, postTurnConnector: true });
+    }
+  }
+  return rows;
 }
 
 /** Select another long junction segment after the opening or a successful turn. */
