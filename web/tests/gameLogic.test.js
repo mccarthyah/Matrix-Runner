@@ -8,9 +8,9 @@ import {
   PLAYER_COLLECTION_HEIGHT, POWERUP_ROW_INTERVAL, POWERUP_Z_OFFSET,
   STUMBLE_DURATION, EntityKind, GROUND_SNAP_DISTANCE, RAMP_LENGTH,
   PATTERN_COUNT, PLATFORM_HEIGHT, STANDARD_PATTERN_COUNT, TERRAIN_POWERUP_Z_OFFSET, TURN_ROW_INTERVAL,
-  SPAWN_Z, POST_TURN_SAFE_SPAWN_Z, POST_TURN_RECOVERY_ROWS, POST_TURN_RECOVERY_SHARDS,
+  SPAWN_Z, POST_TURN_SAFE_SPAWN_Z, POST_TURN_RECOVERY_SHARDS, POST_TURN_HAZARD_DISTANCE,
   CAMERA_TURN_DURATION, TURN_BARRIER_OFFSET, PLAYER_Z,
-  clampLane, collidesWith, createPattern, addPostTurnRecoveryTrail, deathTimeScale,
+  clampLane, collidesWith, createPattern, createPostTurnExitRow, deathTimeScale,
   isObstacleKind, isPowerupKind, isTerrainKind, jumpHeightAt,
   powerupDuration, powerupForRow, resolveTurn, turnAllows, turnEase, turnPatternForRow,
   resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
@@ -91,30 +91,35 @@ test('all sixteen procedural patterns always have a solution', () => {
   }
 });
 
-test('post-turn recovery adds nearby shards while preserving normal rows and hazard distance', () => {
-  assert.equal(POST_TURN_RECOVERY_ROWS, 3, 'three populated recovery rows follow each turn');
-  assert.ok(POST_TURN_SAFE_SPAWN_Z > SPAWN_Z, 'recovery trails use the closer spawn point');
+test('post-turn exit is one atomic populated row with hazards exactly 75 metres away', () => {
+  assert.equal(POST_TURN_HAZARD_DISTANCE, 75);
+  assert.ok(POST_TURN_SAFE_SPAWN_Z > PLAYER_Z - POST_TURN_HAZARD_DISTANCE, 'safe shards are closer than hazards');
+  const offset = PLAYER_Z - POST_TURN_HAZARD_DISTANCE - SPAWN_Z;
   for (let pattern = 0; pattern < STANDARD_PATTERN_COUNT; pattern += 1) {
     const original = createPattern(pattern, () => 0.42, EntityKind.MAGNET);
     const snapshot = structuredClone(original);
-    const recovery = addPostTurnRecoveryTrail(original);
-    assert.deepEqual(original, snapshot, 'adding recovery detail does not mutate the source pattern');
-    assert.deepEqual(recovery.slice(0, original.length), original, `pattern ${pattern} keeps every ordinary element at its normal position`);
-    assert.equal(recovery.length, original.length + POST_TURN_RECOVERY_SHARDS);
-    const trail = recovery.slice(original.length);
+    const expected = original.map((entity) => ({ ...entity, z: entity.z + offset }));
+    const exit = createPostTurnExitRow(original);
+    assert.deepEqual(original, snapshot, 'building the exit does not mutate the source pattern');
+    assert.deepEqual(exit.slice(0, original.length), expected, `pattern ${pattern} moves every ordinary element together`);
+    assert.equal(exit.length, original.length + POST_TURN_RECOVERY_SHARDS);
+    const trail = exit.slice(original.length);
     trail.forEach((entity, index) => {
       assert.equal(entity.kind, EntityKind.SHARD);
       assert.equal(entity.lane, 1, 'the re-centred runner receives a readable centre trail');
       assert.equal(entity.y, 1.15);
       assert.ok(Math.abs(entity.z - (POST_TURN_SAFE_SPAWN_Z - index * 2.2)) < 1e-9);
     });
-    const hazards = recovery.filter((entity) => isObstacleKind(entity.kind));
+    const hazards = exit.filter((entity) => isObstacleKind(entity.kind));
     for (const hazard of hazards) {
-      const reactionDistance = PLAYER_Z - hazard.z;
-      assert.ok(reactionDistance >= 96, `pattern ${pattern} keeps hazards distant`);
-      assert.ok(reactionDistance / (MAX_SPEED * BOOST_MULTIPLIER) > 2, `pattern ${pattern} preserves maximum-Boost reaction time`);
+      assert.equal(PLAYER_Z - hazard.z, POST_TURN_HAZARD_DISTANCE, `pattern ${pattern} places hazards at 75 metres`);
     }
-    assert.equal(shardsClearSolids(recovery), true, `pattern ${pattern} keeps the added trail clear of solids`);
+    assert.equal(shardsClearSolids(exit), true, `pattern ${pattern} preserves collectible alignment and clearance`);
+  }
+  for (let pattern = STANDARD_PATTERN_COUNT; pattern < PATTERN_COUNT; pattern += 1) {
+    const exit = createPostTurnExitRow(createPattern(pattern, () => 0.42));
+    assert.equal(exit.some((entity) => entity.kind === EntityKind.TURN), false, 'an exit never contains another junction');
+    assert.equal(exit.length, POST_TURN_RECOVERY_SHARDS);
   }
 });
 

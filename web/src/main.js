@@ -4,9 +4,9 @@ import {
   BASE_SPEED, MAX_SPEED, PLAYER_Z, SPAWN_Z, STUMBLE_DURATION,
   BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, BOOST_MULTIPLIER, STANDARD_PATTERN_COUNT,
   DEATH_DURATION, DEATH_SLOW_SCALE, REDUCED_DEATH_DURATION, TURN_INPUT_DISTANCE,
-  TURN_BARRIER_OFFSET, TURN_CENTER_OFFSET, POST_TURN_RECOVERY_ROWS,
+  TURN_BARRIER_OFFSET, TURN_CENTER_OFFSET,
   CAMERA_TURN_DURATION, MAGNET_PULL, MAGNET_RANGE, EntityKind,
-  createPattern, addPostTurnRecoveryTrail, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
+  createPattern, createPostTurnExitRow, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
   resolveObstacleHit, resolveTurn, scoreFor, speedForDistance, collidesWith, laneForX,
   hitsRaisedPlatformSide, supportHeightAt, terrainDepth, turnEase, turnPatternForRow, wouldLeaveCauseway,
 } from './gameLogic.js';
@@ -50,7 +50,6 @@ let shards = 0;
 let score = 0;
 let speed = BASE_SPEED;
 let nextRowAt = 24;
-let postTurnGraceRows = 0;
 let rowTerrainExtra = 0;
 let rowIndex = 0;
 let elapsed = 0;
@@ -105,7 +104,6 @@ function resetCourse() {
   lastTurnDirection = 0;
   lastTurnAutomatic = false;
   activeTurn = null;
-  postTurnGraceRows = 0;
   player.turnYaw = 0;
   world.setForwardLimit(null);
   camera.position.set(1.2, 4.8, 12.5);
@@ -115,11 +113,9 @@ function resetCourse() {
 function beginTurn(direction, junction, automatic = false) {
   const index = entities.indexOf(junction);
   if (index >= 0) entities.splice(index, 1);
-  // Never carry pre-spawned rows onto the new heading. Nearby shard trails
-  // supplement the normal director; hazards retain their safe distant origin.
+  // Never carry pre-spawned rows onto the new heading. The complete exit is
+  // built before the camera swings, with its hazards exactly 75 metres away.
   clearEntities();
-  postTurnGraceRows = POST_TURN_RECOVERY_ROWS;
-  nextRowAt = distance;
   player.lane = 1;
   player.group.position.x = 0;
   // The route turns exactly 90 degrees now; only the camera eases afterward.
@@ -141,6 +137,8 @@ function beginTurn(direction, junction, automatic = false) {
     entity: junction, direction, elapsed: 0, progress: 0,
     cameraStart: cameraHeading, cameraTarget: courseHeading,
   };
+  spawnPattern(true);
+  scheduleNextRow();
   world.setForwardLimit(null);
   showToast(automatic
     ? `BOOST // ${direction < 0 ? 'LEFT' : 'RIGHT'} AUTO-TURN`
@@ -164,9 +162,10 @@ function updateTurn(delta, travel) {
 
   if (linearProgress >= 1) {
     cameraHeading = turn.cameraTarget;
-    entityRoot.attach(turn.entity);
-    turn.entity.userData.worldFixed = false;
-    entities.push(turn.entity);
+    // The junction is behind the runner once the reveal completes. Remove it
+    // now rather than relying on a later travel frame to clean it up.
+    turn.entity.parent?.remove(turn.entity);
+    turn.entity.userData.ownedGeometry?.dispose();
     activeTurn = null;
     player.turnYaw = 0;
   }
@@ -317,20 +316,24 @@ function spawnBarrier(lane, z = SPAWN_Z) {
   }
 }
 
-function spawnPattern() {
+function spawnPattern(postTurnExit = false) {
   const scheduledTurn = turnPatternForRow(rowIndex);
   let pattern = scheduledTurn ?? Math.floor(Math.random() * STANDARD_PATTERN_COUNT);
   if (rowIndex < 2) pattern = [0, 6, 7][rowIndex];
   const powerup = powerupForRow(rowIndex);
-  const recoveryRow = postTurnGraceRows > 0;
-  if (recoveryRow) postTurnGraceRows -= 1;
   rowIndex += 1;
   const generated = createPattern(pattern, Math.random, powerup);
-  const rows = recoveryRow ? addPostTurnRecoveryTrail(generated) : generated;
+  const rows = postTurnExit ? createPostTurnExitRow(generated) : generated;
   rowTerrainExtra = Math.max(0, terrainDepth(rows) - 17);
   for (const item of rows) {
     spawnEntity(item.kind, item.lane, item.z, item.y, item.length, item.startY, item.turn);
   }
+}
+
+function scheduleNextRow() {
+  const progression = THREE.MathUtils.clamp((speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED), 0, 1);
+  const spacing = THREE.MathUtils.lerp(24, 17, progression) + rowTerrainExtra;
+  nextRowAt = distance + spacing;
 }
 
 function clearEntities() {
@@ -628,7 +631,9 @@ function animate(now) {
     magnetTime = Math.max(0, magnetTime - delta);
     boostTime = Math.max(0, boostTime - delta);
     speed = speedForDistance(distance, boostTime);
-    const travel = speed * delta;
+    // The exit is already built during the camera swing. Hold course movement
+    // until it settles, keeping the 75-metre reaction distance and avoiding pop-in.
+    const travel = activeTurn ? 0 : speed * delta;
     distance += travel;
     score = scoreFor(distance, shards);
     world.advance(travel, delta);
@@ -643,9 +648,7 @@ function animate(now) {
     recoveryGlyphs.update(delta, stumbleTime > 0, progress.reducedMotion);
     if (state === State.RUNNING && distance >= nextRowAt && !hasPendingTurn()) {
       spawnPattern();
-      const progression = THREE.MathUtils.clamp((speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED), 0, 1);
-      const spacing = THREE.MathUtils.lerp(24, 17, progression) + rowTerrainExtra;
-      nextRowAt = distance + spacing;
+      scheduleNextRow();
     }
     particles.trail(delta, player);
     particles.tick(delta);
@@ -901,10 +904,10 @@ function installTestHooks() {
         ...(entity.userData.turn === undefined ? {} : { turn: entity.userData.turn }),
       };
     }),
-    spawnDirectedRow: (row) => {
+    spawnDirectedRow: (row, postTurnExit = false) => {
       rowIndex = Math.max(0, Math.trunc(row));
       const before = entities.length;
-      spawnPattern();
+      spawnPattern(postTurnExit);
       return entities.slice(before).map((entity) => ({
         kind: entity.userData.kind, lane: entity.userData.lane,
         y: entity.userData.height ?? entity.position.y, z: entity.position.z,
@@ -947,10 +950,7 @@ function installTestHooks() {
     setNextRowAt: (value) => {
       nextRowAt = Math.max(0, Number(value) || 0);
     },
-    getDirectorState: () => ({ postTurnGraceRows, nextRowAt, rowIndex, distance }),
-    setPostTurnGraceRows: (value) => {
-      postTurnGraceRows = Math.max(0, Math.trunc(Number(value) || 0));
-    },
+    getDirectorState: () => ({ nextRowAt, rowIndex, distance }),
     setStumbleTime: (value) => {
       stumbleTime = Math.max(0, Number(value) || 0);
       updateHUD();

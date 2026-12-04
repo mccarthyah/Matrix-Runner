@@ -26,7 +26,8 @@ const TURN_ROW_INTERVAL := 7
 const TURN_INPUT_DISTANCE := 22.0
 const TURN_BARRIER_OFFSET := 4.65
 const TURN_CENTER_OFFSET := 4.65
-const POST_TURN_RECOVERY_ROWS := 3
+const POST_TURN_HAZARD_DISTANCE := 75.0
+const POST_TURN_HAZARD_Z := PLAYER_Z - POST_TURN_HAZARD_DISTANCE
 const POST_TURN_SAFE_SPAWN_Z := -20.0
 const POST_TURN_RECOVERY_SHARDS := 10
 const CAMERA_TURN_DURATION := 0.9
@@ -69,7 +70,6 @@ var best_score := 0
 var speed := BASE_SPEED
 var elapsed := 0.0
 var next_row_at := 24.0
-var post_turn_grace_rows := 0
 var row_terrain_extra := 0.0
 var row_index := 0
 var total_shards := 0
@@ -168,7 +168,6 @@ func _reset_course() -> void:
 	last_turn_direction = 0
 	last_turn_automatic = false
 	active_turn = {}
-	post_turn_grace_rows = 0
 	player.turn_yaw = 0.0
 	world.set_forward_limit(null)
 	camera.position = Vector3(1.2, 4.8, 12.5)
@@ -176,11 +175,9 @@ func _reset_course() -> void:
 
 func _begin_turn(direction: int, junction: Node3D, automatic: bool = false) -> void:
 	entities.erase(junction)
-	# Never carry pre-spawned rows onto the new heading. Nearby shard trails
-	# supplement the normal director; hazards retain their safe distant origin.
+	# Never carry pre-spawned rows onto the new heading. The complete exit is
+	# built before the camera swings, with its hazards exactly 75 metres away.
 	_clear_entities()
-	post_turn_grace_rows = POST_TURN_RECOVERY_ROWS
-	next_row_at = distance
 	player.lane = 1
 	player.position.x = 0.0
 	# The route turns exactly 90 degrees now; only the camera eases afterward.
@@ -201,6 +198,8 @@ func _begin_turn(direction: int, junction: Node3D, automatic: bool = false) -> v
 		"entity": junction, "direction": direction, "elapsed": 0.0, "progress": 0.0,
 		"camera_start": camera_heading, "camera_target": course_heading,
 	}
+	_spawn_pattern(-1, true)
+	_schedule_next_row()
 	world.set_forward_limit(null)
 	var turn_label := "BOOST // " + ("LEFT" if direction < 0 else "RIGHT") + " AUTO-TURN" if automatic else ("LEFT" if direction < 0 else "RIGHT") + " TURN // 90°"
 	hud.show_toast(turn_label, 1.2)
@@ -221,8 +220,8 @@ func _update_turn(delta: float, travel: float) -> void:
 	player.turn_yaw = -float(active_turn.direction) * sin(progress * PI) * 0.24
 	if linear_progress >= 1.0:
 		camera_heading = active_turn.camera_target
-		junction.reparent(entity_root, true)
-		entities.append(junction)
+		# The completed junction is already behind the runner at settling.
+		junction.queue_free()
 		active_turn = {}
 		player.turn_yaw = 0.0
 
@@ -368,7 +367,8 @@ func _physics_process(delta: float) -> void:
 			boost_time = maxf(0.0, boost_time - delta)
 			var base_speed := minf(MAX_SPEED, BASE_SPEED + distance * 0.0075)
 			speed = base_speed * (BOOST_MULTIPLIER if boost_time > 0.0 else 1.0)
-			var travel := speed * delta
+			# Reveal the prebuilt exit without moving its hazards toward the runner.
+			var travel := 0.0 if not active_turn.is_empty() else speed * delta
 			distance += travel
 			score = int(distance * 10.0) + shards * 100
 			world.advance(travel, delta)
@@ -384,9 +384,7 @@ func _physics_process(delta: float) -> void:
 			player.update_recovery_glyphs(delta, stumble_time > 0.0, reduced_motion)
 			if distance >= next_row_at and not _has_pending_turn():
 				_spawn_pattern()
-				var progression := clampf(inverse_lerp(BASE_SPEED, MAX_SPEED, speed), 0.0, 1.0)
-				var spacing := lerpf(24.0, 17.0, progression) + row_terrain_extra
-				next_row_at = distance + spacing
+				_schedule_next_row()
 			hud.update_stats(score, int(distance), shards, speed, stumble_time, magnet_time, boost_time)
 		State.DYING:
 			death_time += delta
@@ -494,10 +492,8 @@ func _spawn_terrace(lane: int, z: float, with_shards: bool = false) -> void:
 func _spawn_turn(direction: String, z: float = SPAWN_Z) -> Node3D:
 	return _spawn_entity(EntityScript.Kind.TURN, 1, z, 0.0, 0.0, 0.0, direction)
 
-func _spawn_pattern(pattern_override: int = -1) -> void:
-	var recovery_row := post_turn_grace_rows > 0
-	if recovery_row:
-		post_turn_grace_rows -= 1
+func _spawn_pattern(pattern_override: int = -1, post_turn_exit: bool = false) -> void:
+	var first_new_entity := entities.size()
 	var scheduled_turn := _turn_pattern_for_row(row_index) if pattern_override < 0 else -1
 	var pattern := pattern_override if pattern_override >= 0 else (scheduled_turn if scheduled_turn >= 0 else rng.randi_range(0, STANDARD_PATTERN_COUNT - 1))
 	if pattern_override < 0 and row_index < 2:
@@ -556,9 +552,22 @@ func _spawn_pattern(pattern_override: int = -1) -> void:
 			_spawn_turn(["left", "right", "both"][pattern - 13])
 	if powerup >= 0 and pattern < 13:
 		_spawn_powerup(powerup)
-	if recovery_row:
-		# Add close, harmless detail without suppressing or postponing normal rows.
+	if post_turn_exit:
+		# Move the complete pattern together, preserving obstacle/shard/terrain alignment.
+		var spawn_offset := POST_TURN_HAZARD_Z - SPAWN_Z
+		for index in range(entities.size() - 1, first_new_entity - 1, -1):
+			var entity := entities[index]
+			if entity.kind == EntityScript.Kind.TURN:
+				entities.remove_at(index)
+				entity.queue_free()
+			else:
+				entity.position.z += spawn_offset
 		_spawn_shard_line(1, POST_TURN_SAFE_SPAWN_Z, POST_TURN_RECOVERY_SHARDS)
+
+func _schedule_next_row() -> void:
+	var progression := clampf(inverse_lerp(BASE_SPEED, MAX_SPEED, speed), 0.0, 1.0)
+	var spacing := lerpf(24.0, 17.0, progression) + row_terrain_extra
+	next_row_at = distance + spacing
 
 func _turn_pattern_for_row(row: int) -> int:
 	if row <= 0 or row % TURN_ROW_INTERVAL != 0:
@@ -1327,6 +1336,9 @@ func _run_smoke_test() -> void:
 		var saw_camera_transition := false
 		var saw_world_fixed_branch := false
 		var saw_barrier_retracted := false
+		var transition_min := -1
+		var transition_max := 0
+		var settled_exit_count := -1
 		var decision_recorded := false
 		var decision_error := 0.0
 		var decision_barrier_gap := 0.0
@@ -1349,7 +1361,20 @@ func _run_smoke_test() -> void:
 				saw_world_fixed_branch = saw_world_fixed_branch or active_entity.get_parent() == self
 				saw_barrier_retracted = saw_barrier_retracted or not active_entity.turn_barrier.visible
 				saw_camera_transition = saw_camera_transition or (active_turn.progress > 0.05 and active_turn.progress < 0.95)
+				var transition_count := 0
+				for entity in entities:
+					if entity.kind == EntityScript.Kind.TURN:
+						continue
+					transition_count += 1
+					if entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL:
+						assert(absf(PLAYER_Z - entity.position.z - POST_TURN_HAZARD_DISTANCE) < 0.01, "Exit hazards stay at 75 metres throughout the reveal")
+				transition_min = transition_count if transition_min < 0 else mini(transition_min, transition_count)
+				transition_max = maxi(transition_max, transition_count)
+			if turn_count == 1 and active_turn.is_empty() and settled_exit_count < 0:
+				settled_exit_count = entities.filter(func(entity): return entity.kind != EntityScript.Kind.TURN).size()
 		assert(saw_world_fixed_branch and saw_camera_transition and saw_barrier_retracted)
+		assert(transition_min > 0 and transition_min == transition_max, "No entities pop in or disappear during the camera reveal")
+		assert(settled_exit_count == transition_max, "Settling reveals the same prebuilt exit without adding entities")
 		assert(largest_course_step > 1.5, "The course rotates exactly 90 degrees at once")
 		assert(largest_camera_step < 0.2, "Only the camera eases through smaller angles")
 		assert(state == State.RUNNING and stumble_time == 0.0)
@@ -1367,35 +1392,31 @@ func _run_smoke_test() -> void:
 		assert(player.grounded and absf(player.position.y) < 0.001)
 		for seeded in seeded_entities:
 			assert(not is_instance_valid(seeded), "No pre-spawned gameplay element survives the turn")
-		assert(not entities.is_empty(), "Populated recovery content starts immediately after steering")
+		assert(not entities.is_empty(), "Populated exit content remains present after steering")
 		assert(entities.any(func(entity): return entity.kind == EntityScript.Kind.SHARD or entity.kind == EntityScript.Kind.RAMP or entity.kind == EntityScript.Kind.PLATFORM))
 		if fixture[0] == "left":
-			_clear_entities() # Isolate a directed recovery row and its ordinary successor.
-			post_turn_grace_rows = 1
-			_spawn_pattern(4)
+			_clear_entities() # Isolate a directed exit row and its ordinary successor.
+			_spawn_pattern(4, true)
 			assert(not entities.is_empty())
 			var nearest_safe := INF
 			var nearby_shards := 0
 			var first_hazard: Node3D = null
 			for entity in entities:
-				if entity.kind == EntityScript.Kind.SHARD and entity.position.z > -70.0:
+				if entity.kind == EntityScript.Kind.SHARD and entity.position.z > -45.0:
 					nearby_shards += 1
 					assert(entity.lane == 1, "Recovery shards form a centre-lane trail")
 					nearest_safe = minf(nearest_safe, PLAYER_Z - entity.position.z)
 				if first_hazard == null and (entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL):
 					first_hazard = entity
-			assert(nearby_shards >= POST_TURN_RECOVERY_SHARDS, "Recovery rows add nearby elements")
+			assert(nearby_shards >= POST_TURN_RECOVERY_SHARDS, "The exit adds nearby elements")
 			assert(nearest_safe >= 12.0 and nearest_safe < 45.0, "Coins use the closer exit spawn")
 			assert(first_hazard != null, "Normal obstacles are not postponed until after recovery")
-			var hazard_distance := PLAYER_Z - first_hazard.position.z
-			assert(hazard_distance >= 96.0, "Returning hazards retain their distant spawn")
-			assert(hazard_distance / (MAX_SPEED * BOOST_MULTIPLIER) > 2.0)
-			assert(post_turn_grace_rows == 0)
+			assert(is_equal_approx(PLAYER_Z - first_hazard.position.z, POST_TURN_HAZARD_DISTANCE), "Exit hazards spawn exactly 75 metres away")
 			_spawn_pattern(4)
-			assert(post_turn_grace_rows == 0, "The ordinary director continues after recovery")
+			assert(entities.any(func(entity): return (entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL) and is_equal_approx(entity.position.z, SPAWN_Z)), "Later rows retain their normal spawn distance")
 
-	# An overdue director releases nothing during steering, then immediately
-	# releases nearby recovery shards while ordinary hazards remain distant.
+	# An overdue director still builds one complete exit before steering. The
+	# camera reveals those same entities without a second spawn at settling.
 	start_run()
 	_clear_entities()
 	next_row_at = 0.0
@@ -1429,7 +1450,7 @@ func _run_smoke_test() -> void:
 				if is_instance_valid(entity) and entity.kind != EntityScript.Kind.TURN:
 					current_rows += 1
 					released_reaction = minf(released_reaction, PLAYER_Z - entity.position.z)
-					if (entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL) and PLAYER_Z - entity.position.z < MAX_SPEED * BOOST_MULTIPLIER * 2.0:
+					if (entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL) and PLAYER_Z - entity.position.z < POST_TURN_HAZARD_DISTANCE - 0.01:
 						released_damaging += 1
 					if entity.kind == EntityScript.Kind.SHARD or entity.kind == EntityScript.Kind.RAMP or entity.kind == EntityScript.Kind.PLATFORM:
 						released_safe_content = true
@@ -1438,9 +1459,9 @@ func _run_smoke_test() -> void:
 				break
 	assert(queued_turn, "The forced-director fixture really selects the junction")
 	assert(approach_forward_rows == 0, "No director row appears beyond an unresolved junction")
-	assert(transition_rows == 0, "No gameplay row appears during the camera transition")
+	assert(transition_rows > 0, "The complete exit is present during the camera transition")
 	assert(state == State.RUNNING and turn_count == 1 and last_turn_direction == 1)
-	assert(released_rows > 0, "The director resumes after the turn transition")
+	assert(released_rows > 0, "The prebuilt exit remains present at settling")
 	assert(released_damaging == 0, "The first released row cannot hurt the runner immediately")
 	assert(released_safe_content, "The first released row contains coins or elevation")
 	assert(released_reaction >= 12.0 and released_reaction < 45.0,
@@ -1496,7 +1517,7 @@ func _run_smoke_test() -> void:
 		var expected_automatic: bool = fixture[0] != "both" or fixture[1] == 0
 		assert(last_turn_automatic == expected_automatic)
 		assert(player.lane == 1 and absf(player.position.x) < 0.001)
-		assert(entities.all(func(entity): return (entity.kind != EntityScript.Kind.BARRIER and entity.kind != EntityScript.Kind.BEAM and entity.kind != EntityScript.Kind.WALL) or PLAYER_Z - entity.position.z >= 96.0))
+		assert(entities.all(func(entity): return (entity.kind != EntityScript.Kind.BARRIER and entity.kind != EntityScript.Kind.BEAM and entity.kind != EntityScript.Kind.WALL) or PLAYER_Z - entity.position.z >= POST_TURN_HAZARD_DISTANCE - 0.01))
 
 	# Procedural power-ups alternate less often and use the real native spawn path.
 	assert(_powerup_for_row(0) == -1)
