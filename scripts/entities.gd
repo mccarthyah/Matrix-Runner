@@ -4,7 +4,7 @@ extends Node3D
 const SIGN_HDR_GAIN := 1.35
 const SHARD_HALO_OPACITY := 0.75
 
-enum Kind { BARRIER, BEAM, WALL, SHARD, MAGNET, BOOST, RAMP, PLATFORM, TURN }
+enum Kind { BARRIER, BEAM, WALL, SHARD, MAGNET, BOOST, RAMP, PLATFORM, TURN, JUMP_PAD, RUNWAY }
 
 var kind: Kind = Kind.BARRIER
 var lane := 1
@@ -29,6 +29,7 @@ var shard_mat: StandardMaterial3D
 var shard_ring_mat: StandardMaterial3D
 var magnet_mat: StandardMaterial3D
 var boost_mat: StandardMaterial3D
+var jump_mat: StandardMaterial3D
 var platform_mat: StandardMaterial3D
 
 func _ready() -> void:
@@ -45,6 +46,7 @@ func _ready() -> void:
 	shard_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	magnet_mat = _material(Color("78e7ff"), Color("32cfff"), 2.8)
 	boost_mat = _material(Color("ffd166"), Color("ff9f38"), 2.8)
+	jump_mat = _material(Color("8fffc1"), Color("67ffac"), 1.35)
 	platform_mat = _material(Color("070d1c"), Color("001338"), 0.35)
 	platform_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
@@ -93,6 +95,10 @@ func configure(new_kind: Kind, new_lane: int, z: float, height: float = 1.15, le
 			_build_platform()
 		Kind.TURN:
 			_build_turn()
+		Kind.JUMP_PAD:
+			_build_jump_pad()
+		Kind.RUNWAY:
+			_build_runway()
 
 func _build_barrier() -> void:
 	# Low data firewall: jump it.
@@ -206,6 +212,33 @@ func _build_platform() -> void:
 	label.outline_size = 0
 	label.position = Vector3(0, height + 0.22, section_length * 0.5 - 0.35)
 	visual.add_child(label)
+
+func _build_jump_pad() -> void:
+	_box(Vector3(0, 0.035, 0), Vector3(2.35, 0.07, section_length), platform_mat)
+	for x in [-1.14, 1.14]:
+		_box(Vector3(x, 0.09, 0), Vector3(0.055, 0.055, section_length), jump_mat)
+	for z in [-0.9, 0.0, 0.9]:
+		for side in [-1, 1]:
+			var chevron := _box(Vector3(side * 0.27, 0.105, z), Vector3(0.72, 0.035, 0.13), jump_mat)
+			chevron.rotation.y = side * PI * 0.25
+	_turn_label("LAUNCH", Vector3(0, 0.34, section_length * 0.5 - 0.1), Color("8fffc1"))
+
+func _build_runway() -> void:
+	# A tall firewall whose broad illuminated top is a real running surface.
+	_box(Vector3(0, (section_height - 0.08) * 0.5, 0), Vector3(2.35, section_height + 0.08, section_length), dark_mat)
+	var near := section_length * 0.5 + 0.015
+	for x in [-1.08, -0.54, 0.0, 0.54, 1.08]:
+		_box(Vector3(x, section_height * 0.5, near), Vector3(0.035, section_height, 0.04), danger_mat)
+	var y := 0.35
+	while y < section_height:
+		_box(Vector3(0, y, near), Vector3(2.25, 0.035, 0.04), danger_mat)
+		y += 0.7
+	for x in [-1.15, 0.0, 1.15]:
+		_box(Vector3(x, section_height + 0.02, 0), Vector3(0.045, 0.035, section_length), jump_mat if x == 0.0 else terrain_glow_mat)
+	for x in [-1.15, 1.15]:
+		_box(Vector3(x, section_height + 0.09, 0), Vector3(0.06, 0.16, section_length), platform_mat)
+	_turn_label("HIGH\nBARRIER", Vector3(0, section_height * 0.52, near + 0.035), Color("d7c5ff"))
+	_turn_label("RUNWAY  →", Vector3(0, section_height + 0.42, section_length * 0.5 - 0.7), Color("8fffc1"))
 
 func _build_turn() -> void:
 	# The straight road ends here; fixed side corridors are the only routes onward.

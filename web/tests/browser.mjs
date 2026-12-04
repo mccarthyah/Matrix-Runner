@@ -6,9 +6,11 @@ import puppeteer from 'puppeteer-core';
 import Chromium, { inflate, setupLambdaEnvironment } from '@sparticuz/chromium';
 import {
   BARRIER_ARC_HEIGHTS, BARRIER_ARC_OFFSETS, RAMP_LENGTH,
-  BOOST_MULTIPLIER, JUMP_APEX_TIME, MAX_SPEED, PLAYER_Z, SPAWN_Z, PLATFORM_HEIGHT, PLATFORM_LENGTH,
-  POST_TURN_HAZARD_DISTANCE,
-  isPowerupKind, speedForDistance,
+  BOOST_MULTIPLIER, JUMP_APEX_TIME, MAX_SPEED, BASE_SPEED, PLAYER_Z, SPAWN_Z, PLATFORM_HEIGHT, PLATFORM_LENGTH,
+  JUMP_PAD_APEX_TIME, JUMP_PAD_VELOCITY, JUMP_PAD_ARC_TIME_OFFSETS, JUMP_PAD_LENGTH,
+  JUMP_PAD_RUNWAY_HEIGHT, JUMP_PAD_RUNWAY_NEAR_DISTANCE, JUMP_PAD_RUNWAY_LENGTH, JUMP_PAD_RUNWAY_TOP_SHARDS,
+  JUMP_PAD_PATTERN, JUMP_PAD_RUNWAY_PATTERN, PLAYER_COLLECTION_HEIGHT, POST_TURN_HAZARD_DISTANCE,
+  isPowerupKind, speedForDistance, baseRowSpacing, jumpPadRowSpacing,
 } from '../src/gameLogic.js';
 
 const baseURL = process.env.TEST_URL || 'http://127.0.0.1:4173/?test=1';
@@ -98,8 +100,15 @@ function assertPrebuiltTurnMix(probe) {
   assert.equal(probe.prebuiltRegularMix, true, 'the ordinary continuation exists at its normal origin before steering');
   assert.ok(probe.continuationShardCount >= 4, 'the prebuilt continuation includes a regular approach trail');
   assert.ok(probe.connectorShardCount >= 3, 'harmless connector shards bridge into the regular mix');
-  assert.ok(probe.nextDirectorLead >= 15 && probe.nextDirectorLead <= 32.5,
-    `the next director row resumes its ordinary interval plus authored terrain depth, got ${probe.nextDirectorLead}`);
+  const speed = probe.continuationSpeed ?? MAX_SPEED;
+  let maximumLead = baseRowSpacing(speed) + 8.5;
+  if (probe.continuationKind === 'jumpPad') {
+    maximumLead = Math.max(baseRowSpacing(speed), jumpPadRowSpacing(JUMP_PAD_PATTERN, speed));
+  } else if (probe.continuationKind === 'runway') {
+    maximumLead = Math.max(baseRowSpacing(speed) + 30.6, jumpPadRowSpacing(JUMP_PAD_RUNWAY_PATTERN, speed));
+  }
+  assert.ok(probe.nextDirectorLead >= 15 && probe.nextDirectorLead <= maximumLead + 0.01,
+    `the next director row resumes its pattern-specific safe interval, got ${probe.nextDirectorLead} <= ${maximumLead}`);
 }
 
 async function exerciseTurn(turn, choice, capture, boosted = false, fatal = false, forceDirector = false) {
@@ -134,7 +143,7 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       decisionError: null, decisionBarrierGap: null, decisionLane: null, decisionX: null,
       recoveryRow: null, followingOrdinaryRow: null,
       postTurnUnsafe: false, postTurnHasSafeContent: false, prebuiltRegularMix: false, connectorShardCount: 0,
-      continuationShardCount: 0, nextDirectorLead: null,
+      continuationShardCount: 0, nextDirectorLead: null, continuationKind: null, continuationSpeed: null,
       minimumHazardReaction: null, nextSegmentLength: null, previousTurnCount: 0,
       sawCameraTransition: false, sawWorldFixedBranch: false, sawBoost: false,
       sawShatter: false, sawDeathMask: false, deathMaskAlwaysHeld: true,
@@ -183,6 +192,9 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
           probe.continuationShardCount = gameplayRows.filter((entity) => entity.kind === 'shard'
             && entity.z < playerZ - 98 && entity.z >= spawnZ - 12).length;
           probe.nextDirectorLead = game.getDirectorState().nextRowAt - snap.distance;
+          probe.continuationKind = gameplayRows.some((entity) => entity.kind === 'runway') ? 'runway'
+            : gameplayRows.some((entity) => entity.kind === 'jumpPad') ? 'jumpPad' : null;
+          probe.continuationSpeed = snap.speed;
         }
         if (snap.course.turning) {
           probe.maxTransitionEntities = Math.max(probe.maxTransitionEntities, gameplayRows.length);
@@ -600,6 +612,113 @@ try {
   });
   await page.waitForFunction((old) => window.__MATRIX_RUNNER__.getSnapshot().shards === old + 1, { timeout: 10_000 }, oldShards);
   console.log('BROWSER_STAGE: ballistic-arc-and-shards');
+
+  // A jump pad launches automatically through its complete nine-shard high arc.
+  await page.evaluate(({ offsets, apexTime, launchVelocity, runSpeed, padLength, collectionHeight }) => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setNextRowAt(1e9);
+    game.setNextTurnAt(Number.POSITIVE_INFINITY);
+    game.setNextAreaAt(Number.POSITIVE_INFINITY);
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false, grounded: true, verticalVelocity: 0 });
+    const padZ = 4;
+    game.spawn('jumpPad', 1, padZ, 0, padLength);
+    offsets.forEach((offset) => {
+      const time = apexTime - offset;
+      game.spawn('shard', 1, padZ - runSpeed * time,
+        collectionHeight + launchVelocity * time - 15 * time * time);
+    });
+    window.__jumpPadProbe = { launched: false, maxY: 0, returned: false, done: false, apexScreen: null };
+    const probe = window.__jumpPadProbe;
+    const observe = () => {
+      const snap = game.getSnapshot();
+      if (!snap.player.grounded && snap.player.verticalVelocity > 10) probe.launched = true;
+      probe.maxY = Math.max(probe.maxY, snap.player.y);
+      if (probe.maxY > 6 && !probe.apexScreen) probe.apexScreen = snap.visual.runnerScreen;
+      if (probe.launched && probe.maxY > 6 && snap.player.grounded) {
+        probe.returned = true;
+        probe.done = true;
+        return;
+      }
+      requestAnimationFrame(observe);
+    };
+    requestAnimationFrame(observe);
+  }, { offsets: [...JUMP_PAD_ARC_TIME_OFFSETS], apexTime: JUMP_PAD_APEX_TIME,
+    launchVelocity: JUMP_PAD_VELOCITY, runSpeed: BASE_SPEED, padLength: JUMP_PAD_LENGTH,
+    collectionHeight: PLAYER_COLLECTION_HEIGHT });
+  await page.waitForFunction(() => window.__jumpPadProbe.maxY > 6.1, { timeout: 15_000 });
+  await page.screenshot({ path: `${output}jump-pad-high-arc.png` });
+  await page.waitForFunction(() => window.__jumpPadProbe.done, { timeout: 15_000 });
+  const jumpPadResult = await page.evaluate(() => ({ probe: window.__jumpPadProbe, snap: window.__MATRIX_RUNNER__.getSnapshot() }));
+  assert.equal(jumpPadResult.probe.launched, true, 'the pad launches without jump input');
+  assert.ok(jumpPadResult.probe.maxY > 6.0, `launch reaches the high arc, got ${jumpPadResult.probe.maxY}`);
+  assert.equal(jumpPadResult.probe.returned, true);
+  assert.equal(jumpPadResult.snap.shards, 9, 'the real launch collects the complete high arc');
+  assert.equal(jumpPadResult.snap.state, 'running');
+  assert.ok(Math.abs(jumpPadResult.probe.apexScreen.headY) < 0.95
+    && Math.abs(jumpPadResult.probe.apexScreen.centerY) < 0.95, 'the high apex stays inside the camera frame');
+
+  // The occasional variant lands on a high barrier and supports sustained running.
+  await page.evaluate(({ offsets, apexTime, launchVelocity, runSpeed, padLength, collectionHeight,
+    runwayHeight, runwayNearDistance, runwayLength, topShards }) => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setNextRowAt(1e9);
+    game.setNextTurnAt(Number.POSITIVE_INFINITY);
+    game.setNextAreaAt(Number.POSITIVE_INFINITY);
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0, invulnerable: false, grounded: true, verticalVelocity: 0 });
+    const padZ = 4;
+    const runwayNear = padZ - runwayNearDistance;
+    const runwayFar = runwayNear - runwayLength;
+    game.spawn('jumpPad', 1, padZ, 0, padLength);
+    game.spawn('runway', 1, runwayNear - runwayLength * 0.5, runwayHeight, runwayLength);
+    offsets.forEach((offset) => {
+      const time = apexTime - offset;
+      const z = padZ - runSpeed * time;
+      let height = launchVelocity * time - 15 * time * time;
+      if (time > apexTime && z <= runwayNear && z >= runwayFar) height = Math.max(height, runwayHeight);
+      game.spawn('shard', 1, z, collectionHeight + height);
+    });
+    for (let index = 0; index < topShards; index += 1) {
+      game.spawn('shard', 1, runwayNear - 4 - index * 3.5, runwayHeight + 1.15);
+    }
+    window.__runwayProbe = { launched: false, maxY: 0, runwayFrames: 0, landedRunway: false, returnedGround: false, done: false };
+    const probe = window.__runwayProbe;
+    const observe = () => {
+      const snap = game.getSnapshot();
+      if (!snap.player.grounded && snap.player.verticalVelocity > 10) probe.launched = true;
+      probe.maxY = Math.max(probe.maxY, snap.player.y);
+      if (snap.player.grounded && Math.abs(snap.player.y - runwayHeight) < 0.001) {
+        probe.landedRunway = true;
+        probe.runwayFrames += 1;
+      }
+      if (probe.landedRunway && snap.player.grounded && Math.abs(snap.player.y) < 0.001) {
+        probe.returnedGround = true;
+        probe.done = true;
+        return;
+      }
+      requestAnimationFrame(observe);
+    };
+    requestAnimationFrame(observe);
+  }, { offsets: [...JUMP_PAD_ARC_TIME_OFFSETS], apexTime: JUMP_PAD_APEX_TIME,
+    launchVelocity: JUMP_PAD_VELOCITY, runSpeed: BASE_SPEED, padLength: JUMP_PAD_LENGTH,
+    collectionHeight: PLAYER_COLLECTION_HEIGHT, runwayHeight: JUMP_PAD_RUNWAY_HEIGHT,
+    runwayNearDistance: JUMP_PAD_RUNWAY_NEAR_DISTANCE, runwayLength: JUMP_PAD_RUNWAY_LENGTH,
+    topShards: JUMP_PAD_RUNWAY_TOP_SHARDS });
+  await page.waitForFunction(() => window.__runwayProbe.runwayFrames >= 8, { timeout: 15_000 });
+  await page.screenshot({ path: `${output}jump-pad-runway.png` });
+  await page.waitForFunction(() => window.__runwayProbe.done, { timeout: 15_000 });
+  const runwayResult = await page.evaluate(() => ({ probe: window.__runwayProbe, snap: window.__MATRIX_RUNNER__.getSnapshot() }));
+  assert.equal(runwayResult.probe.launched, true);
+  assert.ok(runwayResult.probe.maxY > 6.0);
+  assert.ok(runwayResult.probe.runwayFrames >= 10, 'the runner keeps running along the high barrier top');
+  assert.equal(runwayResult.probe.returnedGround, true, 'the high barrier ends in a safe ground landing');
+  assert.equal(runwayResult.snap.state, 'running');
+  assert.equal(runwayResult.snap.stumbleTime, 0, 'the launched runner clears the barrier near edge');
+  assert.ok(runwayResult.snap.shards >= 12, 'high-arc and runway-top shards are collectible');
+  console.log('BROWSER_STAGE: jump-pads-and-high-runway');
 
   // Connected ramps, solid raised causeways, and terraces have replaced holes.
   await page.evaluate(({ rampLength, platformLength, platformHeight }) => {
@@ -1426,7 +1545,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/platform-lane-side-impact/causeway-edge-hits/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/jump-pad-high-arc/high-barrier-runway/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/platform-lane-side-impact/causeway-edge-hits/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } catch (error) {
   const diagnostic = String(error?.stack || error).replace(/\r/g, '').replace(/\n/g, '%0A');
