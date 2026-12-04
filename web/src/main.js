@@ -870,7 +870,7 @@ function installTestHooks() {
           },
           powerupAura: {
             visible: player.powerupRing.visible,
-            color: player.powerupRingMaterial.color.getHex(),
+            colorChannels: [player.powerupRingMaterial.color.r, player.powerupRingMaterial.color.g, player.powerupRingMaterial.color.b],
             scale: player.powerupRing.scale.x,
           },
           shardVisual: {
@@ -879,6 +879,7 @@ function installTestHooks() {
             ringBrightness: Math.max(factory.shardRing.color.r, factory.shardRing.color.g, factory.shardRing.color.b),
             ringChannels: [factory.shardRing.color.r, factory.shardRing.color.g, factory.shardRing.color.b],
             ringLuminance: factory.shardRing.color.r * 0.2126 + factory.shardRing.color.g * 0.7152 + factory.shardRing.color.b * 0.0722,
+            ringOpacity: factory.shardRing.opacity,
             bloomThreshold: bloom.threshold,
           },
           glowVisual: {

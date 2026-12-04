@@ -302,22 +302,24 @@ try {
   assert.ok(visual.shardVisual.emissiveIntensity >= 0.55 && visual.shardVisual.emissiveIntensity <= 0.65,
     'shard cores have a subtle emissive glow without losing their shaded facets');
   assert.ok(visual.shardVisual.ringLuminance > visual.shardVisual.bloomThreshold, 'white shard rings retain a soft bloom halo');
-  assert.ok(visual.shardVisual.ringLuminance > 1.1 && visual.shardVisual.ringLuminance < 1.2,
-    'the brighter white halo remains below white-out intensity');
-  assert.ok(visual.shardVisual.ringChannels.every((channel) => channel > 0.85 && channel <= 1.2),
+  assert.ok(visual.shardVisual.ringLuminance > 0.9 && visual.shardVisual.ringLuminance < 1.0,
+    'white halo luminance stays below the former white-out intensity');
+  assert.ok(visual.shardVisual.ringChannels.every((channel) => channel > 0.85 && channel <= 1.0),
     'all white halo channels remain bright and bounded');
-  assert.equal(visual.glowVisual.strength, 1.0, 'the complete neon treatment uses full bloom strength');
-  assert.equal(visual.glowVisual.threshold, 0.2, 'colored neon and glyph layers clear the glow threshold');
-  assert.equal(visual.glowVisual.radius, 0.72, 'bloom spreads into a readable neon halo');
-  assert.equal(visual.glowVisual.haloOpacity, 0.85, 'the runner halo is bright but still translucent');
-  assert.equal(visual.glowVisual.powerupHaloOpacity, 0.85, 'power-up halos share the brighter translucent treatment');
-  assert.ok(visual.glowVisual.signGain >= 1.6, 'holographic signs have a strong HDR lift');
-  assert.ok(visual.glowVisual.glyphGain >= 1.8, 'glyph rain explicitly emits into the bloom pipeline');
+  assert.equal(visual.shardVisual.ringOpacity, 0.75, 'overlapping shard halos remain translucent and readable');
+  assert.equal(visual.glowVisual.strength, 0.85, 'bloom uses balanced 85% strength');
+  assert.equal(visual.glowVisual.threshold, 0.3, 'a tighter threshold excludes diffuse surface wash');
+  assert.equal(visual.glowVisual.radius, 0.55, 'a smaller bloom radius preserves silhouettes and lettering');
+  assert.equal(visual.glowVisual.haloOpacity, 0.75, 'the runner halo remains translucent');
+  assert.equal(visual.glowVisual.powerupHaloOpacity, 0.75, 'power-up halos share the translucent treatment');
+  assert.ok(visual.glowVisual.signGain > 1.3 && visual.glowVisual.signGain < 1.4,
+    'signs glow without overexposing their lettering');
+  assert.ok(visual.glowVisual.glyphGain >= 2.2, 'glyph rain still emits visibly into the balanced bloom');
   assert.deepEqual(visual.glowVisual.glyphOpacities, [0.14, 0.62], 'faint trails remain subdued behind bright glyph heads');
   assert.ok(visual.glowVisual.barricadeLuminance > visual.glowVisual.threshold,
     'violet barricade edges register in bloom');
-  assert.ok(visual.glowVisual.terrainLuminance > visual.glowVisual.threshold,
-    'blue terrain trim participates in the neon treatment');
+  assert.ok(visual.glowVisual.terrainLuminance < visual.glowVisual.threshold,
+    'low-intensity terrain fill stays below the threshold for readability');
   assert.ok(visual.glowVisual.dimLuminance < visual.glowVisual.threshold,
     'dark lane seams still remain outside the glow effect');
   assert.ok(visual.rainStreams >= 160, 'dense multi-layer glyph rain is active');
@@ -986,7 +988,10 @@ try {
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().magnetTime > 7.7);
   assert.equal((await snapshot()).shards, 0, 'power-up pickup is not scored as a data shard');
   assert.equal((await snapshot()).visual.powerupAura.visible, true);
-  assert.equal((await snapshot()).visual.powerupAura.color, 0x59ddff);
+  const magnetAura = (await snapshot()).visual.powerupAura;
+  assert.ok(magnetAura.colorChannels[2] > magnetAura.colorChannels[1]
+    && magnetAura.colorChannels[1] > magnetAura.colorChannels[0], 'Magnet retains its cyan hue');
+  assert.ok(Math.abs(Math.max(...magnetAura.colorChannels) - 1.35) < 0.001, 'Magnet retains bounded HDR gain');
   assert.equal(await page.$eval('#magnet-status', (node) => node.classList.contains('is-hidden')), false);
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
@@ -1020,7 +1025,9 @@ try {
   const boosted = await snapshot();
   assert.ok(boosted.speed >= speedForDistance(boosted.distance) * 1.34, 'Boost applies the full speed multiplier');
   assert.ok(boosted.magnetTime > 0 && boosted.boostTime > 0, 'Magnet and Boost timers coexist');
-  assert.equal(boosted.visual.powerupAura.color, 0xffbd59);
+  assert.ok(boosted.visual.powerupAura.colorChannels[0] > boosted.visual.powerupAura.colorChannels[1]
+    && boosted.visual.powerupAura.colorChannels[1] > boosted.visual.powerupAura.colorChannels[2], 'Boost retains its amber hue');
+  assert.ok(Math.abs(Math.max(...boosted.visual.powerupAura.colorChannels) - 1.35) < 0.001, 'Boost retains bounded HDR gain');
   assert.equal(await page.$eval('#boost-status', (node) => node.classList.contains('is-hidden')), false);
   await page.click('#pause-button');
   await waitForState('paused');

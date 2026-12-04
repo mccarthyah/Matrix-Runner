@@ -1,7 +1,8 @@
 extends Node3D
 ## Procedural gameplay entities. Patterns always leave a solvable route.
 
-const SIGN_HDR_GAIN := 1.6
+const SIGN_HDR_GAIN := 1.35
+const SHARD_HALO_OPACITY := 0.75
 
 enum Kind { BARRIER, BEAM, WALL, SHARD, MAGNET, BOOST, RAMP, PLATFORM, TURN }
 
@@ -40,7 +41,8 @@ func _ready() -> void:
 	dark_mat = _material(Color("030814"), Color("001538"), 0.4)
 	# Shaded ice-blue facets and a bounded white ring preserve pickup clarity.
 	shard_mat = _material(Color("9cc9e8"), Color("347ebd"), 0.6)
-	shard_ring_mat = _material(Color("f4f8ff"), Color("f4f8ff"), 0.95)
+	shard_ring_mat = _material(Color(0.957, 0.973, 1.0, SHARD_HALO_OPACITY), Color("f4f8ff"), 1.0)
+	shard_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	magnet_mat = _material(Color("78e7ff"), Color("32cfff"), 2.8)
 	boost_mat = _material(Color("ffd166"), Color("ff9f38"), 2.8)
 	platform_mat = _material(Color("070d1c"), Color("001338"), 0.35)

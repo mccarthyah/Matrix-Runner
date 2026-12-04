@@ -1188,15 +1188,15 @@ func _run_smoke_test() -> void:
 	assert(player.slide_direction == 1)
 	assert(player.visual.rotation.y > 0.95)
 	assert(player.left_knee.rotation.x < player.right_knee.rotation.x - 1.0)
-	# Full neon bloom reaches glyphs, halos, signs, and violet obstacle trim.
+	# Balanced neon bloom reaches glyphs without obscuring halos or signs.
 	assert(world.atmosphere.glow_enabled)
-	assert(is_equal_approx(world.atmosphere.glow_intensity, 1.0))
-	assert(is_equal_approx(world.atmosphere.glow_hdr_threshold, 0.2))
-	assert(is_equal_approx(player.ring.material_override.albedo_color.a, 0.85))
-	assert(is_equal_approx(player.powerup_ring_mat.albedo_color.a, 0.85))
+	assert(is_equal_approx(world.atmosphere.glow_intensity, 0.85))
+	assert(is_equal_approx(world.atmosphere.glow_hdr_threshold, 0.3))
+	assert(is_equal_approx(player.ring.material_override.albedo_color.a, 0.75))
+	assert(is_equal_approx(player.powerup_ring_mat.albedo_color.a, 0.75))
 	var glowing_rain: StandardMaterial3D = world.rain_maps[0].materials[2]
 	assert(glowing_rain.emission_enabled and glowing_rain.emission_texture != null)
-	assert(is_equal_approx(glowing_rain.emission_energy_multiplier, 1.8))
+	assert(is_equal_approx(glowing_rain.emission_energy_multiplier, 2.2))
 	var glowing_barrier := _spawn_entity(EntityScript.Kind.BARRIER, 0, -30.0)
 	assert(is_equal_approx(glowing_barrier.danger_mat.emission_energy_multiplier, 1.8))
 	assert(glowing_barrier.danger_mat.emission == Color("b48cff"))
@@ -1211,6 +1211,7 @@ func _run_smoke_test() -> void:
 	assert(readable_shard.shard_mat.emission_energy_multiplier <= 0.65)
 	assert(readable_shard.shard_ring_mat.emission_energy_multiplier >= 0.9)
 	assert(readable_shard.shard_ring_mat.emission_energy_multiplier <= 1.0)
+	assert(is_equal_approx(readable_shard.shard_ring_mat.albedo_color.a, 0.75))
 	assert(minf(readable_shard.shard_ring_mat.albedo_color.r, minf(readable_shard.shard_ring_mat.albedo_color.g, readable_shard.shard_ring_mat.albedo_color.b)) > 0.8)
 	await get_tree().physics_frame
 	await get_tree().physics_frame
