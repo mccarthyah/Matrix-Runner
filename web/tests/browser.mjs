@@ -10,6 +10,8 @@ import {
   JUMP_PAD_APEX_TIME, JUMP_PAD_VELOCITY, JUMP_PAD_ARC_TIME_OFFSETS, JUMP_PAD_LENGTH,
   JUMP_PAD_RUNWAY_HEIGHT, JUMP_PAD_RUNWAY_NEAR_DISTANCE, JUMP_PAD_RUNWAY_LENGTH, JUMP_PAD_RUNWAY_TOP_SHARDS,
   JUMP_PAD_PATTERN, JUMP_PAD_RUNWAY_PATTERN, PLAYER_COLLECTION_HEIGHT, POST_TURN_HAZARD_DISTANCE,
+  JUMP_PAD_BARRIER_HEIGHT, JUMP_PAD_BARRIER_LENGTH, JUMP_PAD_BARRIER_NEAR_TIME, JUMP_PAD_BARRIER_POWERUP_LIFT,
+  POST_TURN_REVEAL_MIN_HAZARD_DISTANCE, CAMERA_TURN_DURATION, TURN_TRAVEL_SCALE,
   isPowerupKind, speedForDistance, baseRowSpacing, jumpPadRowSpacing,
 } from '../src/gameLogic.js';
 
@@ -73,6 +75,7 @@ page.waitForFunction = async (condition, ...args) => {
       return {
         snapshot: game?.getSnapshot(), entities: game?.getEntities(),
         jumpPoseProbe: window.__jumpPoseProbe, turnProbe: window.__turnProbe,
+        shortBarrierProbe: window.__shortBarrierProbe,
       };
     }).catch(() => null);
     console.error(`BROWSER_WAIT_STATE: ${JSON.stringify(diagnostic)}`);
@@ -102,7 +105,7 @@ function assertPrebuiltTurnMix(probe) {
   assert.ok(probe.connectorShardCount >= 3, 'harmless connector shards bridge into the regular mix');
   const speed = probe.continuationSpeed ?? MAX_SPEED;
   let maximumLead = baseRowSpacing(speed) + 8.5;
-  if (probe.continuationKind === 'jumpPad') {
+  if (probe.continuationKind === 'jumpPad' || probe.continuationKind === 'shortBarrier') {
     maximumLead = Math.max(baseRowSpacing(speed), jumpPadRowSpacing(JUMP_PAD_PATTERN, speed));
   } else if (probe.continuationKind === 'runway') {
     maximumLead = Math.max(baseRowSpacing(speed) + 30.6, jumpPadRowSpacing(JUMP_PAD_RUNWAY_PATTERN, speed));
@@ -112,7 +115,7 @@ function assertPrebuiltTurnMix(probe) {
 }
 
 async function exerciseTurn(turn, choice, capture, boosted = false, fatal = false, forceDirector = false) {
-    await page.evaluate(({ turn, choice, boosted, forceDirector, capture, playerZ, hazardDistance, spawnZ }) => {
+    await page.evaluate(({ turn, choice, boosted, forceDirector, capture, playerZ, hazardDistance, revealMinimum, spawnZ }) => {
     const game = window.__MATRIX_RUNNER__;
     game.start();
     game.clearEntities();
@@ -149,6 +152,8 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       sawShatter: false, sawDeathMask: false, deathMaskAlwaysHeld: true,
       previousCourseHeading: 0, previousCameraHeading: 0, maxCourseStep: 0, maxCameraStep: 0,
       maxBodyYaw: 0, branchLength: 0, forwardBlocked: false,
+      turnStartDistance: null, turnForwardTravel: 0, sawTurnForwardMotion: false, turnPeakSpeed: 0,
+      previousDistance: null, noDistanceRewind: true,
     };
     const probe = window.__turnProbe;
     const observe = () => {
@@ -159,6 +164,16 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
         probe.selectedTurn = game.getEntities().find((entity) => entity.kind === 'turn')?.selectedTurn ?? 0;
       }
       const snap = game.getSnapshot();
+      if (probe.previousDistance !== null && snap.distance < probe.previousDistance - 0.0001) {
+        probe.noDistanceRewind = false;
+      }
+      probe.previousDistance = snap.distance;
+      if (snap.course.turning) {
+        probe.turnPeakSpeed = Math.max(probe.turnPeakSpeed, snap.speed);
+        if (probe.turnStartDistance === null) probe.turnStartDistance = snap.distance;
+        probe.turnForwardTravel = snap.distance - probe.turnStartDistance;
+        probe.sawTurnForwardMotion = probe.sawTurnForwardMotion || probe.turnForwardTravel > 0.1;
+      }
       const gameplayRows = game.getEntities().filter((entity) => entity.kind !== 'turn');
       if (junction && snap.course.turnCount === 0 && junction.z > -32) {
         const forwardRows = gameplayRows.filter((entity) => entity.z < junction.z - 4.65).length;
@@ -183,7 +198,8 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
           probe.minimumHazardReaction = probe.minimumHazardReaction === null
             ? minimumReaction : Math.min(probe.minimumHazardReaction, minimumReaction);
         }
-        probe.postTurnUnsafe = probe.postTurnUnsafe || hazardReactions.some((reaction) => reaction < hazardDistance - 0.01);
+        probe.postTurnUnsafe = probe.postTurnUnsafe || (snap.course.turning
+          && hazardReactions.some((reaction) => reaction < revealMinimum - 0.75));
         probe.postTurnHasSafeContent = probe.postTurnHasSafeContent || gameplayRows.some((entity) => ['shard', 'ramp', 'platform'].includes(entity.kind));
         if (probe.previousTurnCount === 0) {
           probe.prebuiltRegularMix = gameplayRows.some((entity) => entity.z <= spawnZ + 0.01);
@@ -192,7 +208,9 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
           probe.continuationShardCount = gameplayRows.filter((entity) => entity.kind === 'shard'
             && entity.z < playerZ - 98 && entity.z >= spawnZ - 12).length;
           probe.nextDirectorLead = game.getDirectorState().nextRowAt - snap.distance;
-          probe.continuationKind = gameplayRows.some((entity) => entity.kind === 'runway') ? 'runway'
+          const continuationRunway = gameplayRows.find((entity) => entity.kind === 'runway');
+          probe.continuationKind = continuationRunway
+            ? (continuationRunway.length < 10 ? 'shortBarrier' : 'runway')
             : gameplayRows.some((entity) => entity.kind === 'jumpPad') ? 'jumpPad' : null;
           probe.continuationSpeed = snap.speed;
         }
@@ -261,7 +279,8 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
       requestAnimationFrame(observe);
     };
     requestAnimationFrame(observe);
-  }, { turn, choice, boosted, forceDirector, capture, playerZ: PLAYER_Z, hazardDistance: POST_TURN_HAZARD_DISTANCE, spawnZ: SPAWN_Z });
+  }, { turn, choice, boosted, forceDirector, capture, playerZ: PLAYER_Z, hazardDistance: POST_TURN_HAZARD_DISTANCE,
+    revealMinimum: POST_TURN_REVEAL_MIN_HAZARD_DISTANCE, spawnZ: SPAWN_Z });
   if (capture) {
     await page.waitForFunction(() => window.__MATRIX_RUNNER__.getEntities().some((entity) => entity.kind === 'turn' && entity.z > -12));
     await page.screenshot({ path: `${output}${capture}.png` });
@@ -290,6 +309,10 @@ async function exerciseTurn(turn, choice, capture, boosted = false, fatal = fals
   if (capture) await page.screenshot({ path: `${output}${capture}-complete.png` });
   const result = await page.evaluate(() => ({ snapshot: window.__MATRIX_RUNNER__.getSnapshot(), probe: window.__turnProbe }));
   if (result.snapshot.state === 'running' && result.snapshot.course.turnCount === 1) {
+    assert.equal(result.probe.sawTurnForwardMotion, true, 'the course keeps moving forward during camera steering');
+    assert.equal(result.probe.noDistanceRewind, true, 'course distance never rewinds before, during, or after the turn');
+    assert.ok(result.probe.turnForwardTravel <= result.probe.turnPeakSpeed * CAMERA_TURN_DURATION * TURN_TRAVEL_SCALE + 0.05,
+      `steering uses reduced-speed travel, got ${result.probe.turnForwardTravel} at ${result.probe.turnPeakSpeed} m/s`);
     assert.ok(result.probe.minTransitionEntities >= 41, 'the dense complete exit exists throughout camera steering');
     assert.equal(result.probe.minTransitionEntities, result.probe.maxTransitionEntities,
       'no entities pop in or disappear during the camera reveal');
@@ -720,6 +743,76 @@ try {
   assert.ok(runwayResult.snap.shards >= 12, 'high-arc and runway-top shards are collectible');
   console.log('BROWSER_STAGE: jump-pads-and-high-runway');
 
+  // The generated short variant is jumped clean over; its top pickup is a real Boost.
+  await page.evaluate(({ pattern, zOffset, playerZ, barrierHeight }) => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setNextRowAt(1e9);
+    game.setNextTurnAt(Number.POSITIVE_INFINITY);
+    game.setNextAreaAt(Number.POSITIVE_INFINITY);
+    const rows = game.spawnPattern(pattern, 'boost', zOffset);
+    const pad = rows.find((entity) => entity.kind === 'jumpPad');
+    const barrier = rows.find((entity) => entity.kind === 'runway');
+    if (!pad || !barrier) throw new Error('Short-barrier pattern did not generate its pad and wall');
+    game.setPlayer({ lane: pad.lane, x: (pad.lane - 1) * 2.8, y: 0, slideTime: 0,
+      invulnerable: false, grounded: true, verticalVelocity: 0 });
+    window.__shortBarrierProbe = {
+      launched: false, maxY: 0, overlapFrames: 0, minimumClearance: null,
+      boostCollected: false, crossedBarrier: false, returnedGround: false,
+      landedOnTop: false, approachReady: false, done: false,
+      generatedPickupCount: rows.filter((entity) => entity.kind === 'boost' || entity.kind === 'magnet').length,
+      generatedBarrierLength: barrier.length,
+    };
+    const probe = window.__shortBarrierProbe;
+    const observe = () => {
+      const snap = game.getSnapshot();
+      const current = game.getEntities().find((entity) => entity.kind === 'runway');
+      if (!snap.player.grounded && snap.player.verticalVelocity > 10) probe.launched = true;
+      probe.maxY = Math.max(probe.maxY, snap.player.y);
+      probe.boostCollected = probe.boostCollected || snap.boostTime > 5.5;
+      if (current) {
+        const near = current.z + current.length * 0.5;
+        const far = current.z - current.length * 0.5;
+        if (probe.launched && near <= playerZ - 2 && near > playerZ - 5) probe.approachReady = true;
+        if (near >= playerZ && far <= playerZ) {
+          probe.overlapFrames += 1;
+          const clearance = snap.player.y - barrierHeight;
+          probe.minimumClearance = probe.minimumClearance === null
+            ? clearance : Math.min(probe.minimumClearance, clearance);
+          if (snap.player.grounded && Math.abs(snap.player.y - barrierHeight) < 0.001) probe.landedOnTop = true;
+        }
+        if (far > playerZ + 0.8) probe.crossedBarrier = true;
+      }
+      if (probe.launched && probe.crossedBarrier && snap.player.grounded && Math.abs(snap.player.y) < 0.001) {
+        probe.returnedGround = true;
+        probe.done = true;
+        return;
+      }
+      requestAnimationFrame(observe);
+    };
+    requestAnimationFrame(observe);
+  }, { pattern: 16, zOffset: 104, playerZ: PLAYER_Z, barrierHeight: JUMP_PAD_BARRIER_HEIGHT });
+  await page.waitForFunction(() => window.__shortBarrierProbe.approachReady, { timeout: 15_000 });
+  await page.screenshot({ path: `${output}jump-pad-short-barrier-powerup.png` });
+  await page.waitForFunction(() => window.__shortBarrierProbe.done, { timeout: 15_000 });
+  const shortBarrierResult = await page.evaluate(() => ({
+    probe: window.__shortBarrierProbe, snap: window.__MATRIX_RUNNER__.getSnapshot(),
+  }));
+  assert.equal(shortBarrierResult.probe.generatedPickupCount, 1);
+  assert.equal(shortBarrierResult.probe.generatedBarrierLength, JUMP_PAD_BARRIER_LENGTH);
+  assert.equal(shortBarrierResult.probe.launched, true);
+  assert.ok(shortBarrierResult.probe.overlapFrames > 0, 'the probe observes the runner over the short wall');
+  assert.ok(shortBarrierResult.probe.minimumClearance > 0.35,
+    `the runner jumps over the tall short wall, clearance ${shortBarrierResult.probe.minimumClearance}`);
+  assert.equal(shortBarrierResult.probe.landedOnTop, false, 'the short variant does not require a runway landing');
+  assert.equal(shortBarrierResult.probe.boostCollected, true, 'the elevated Boost is collected during the same jump');
+  assert.equal(shortBarrierResult.probe.returnedGround, true);
+  assert.equal(shortBarrierResult.snap.state, 'running');
+  assert.equal(shortBarrierResult.snap.stumbleTime, 0, 'neither the near edge nor the Boost acceleration causes an impact');
+  assert.ok(shortBarrierResult.snap.shards >= 4, 'the generated ascending launch-arc shards are collected before Boost');
+  console.log('BROWSER_STAGE: short-barrier-top-powerup');
+
   // Connected ramps, solid raised causeways, and terraces have replaced holes.
   await page.evaluate(({ rampLength, platformLength, platformHeight }) => {
     const game = window.__MATRIX_RUNNER__;
@@ -941,7 +1034,10 @@ try {
   assert.equal(leftTurn.probe.sawWorldFixedBranch, true, 'the side corridor stays fixed during the camera transition');
   assert.equal(leftTurn.probe.sawCameraTransition, true, 'camera passes through intermediate angles');
   assert.ok(leftTurn.probe.maxCourseStep > 1.5, 'the course turns a full 90 degrees at once');
-  assert.ok(leftTurn.probe.maxCameraStep < 0.2, `camera is fluid, max step ${leftTurn.probe.maxCameraStep}`);
+  // Smootherstep's maximum slope is 1.875; bound rotation at the 50 ms game-delta cap.
+  const maximumCameraFrameStep = Math.PI * 0.5 * 1.875 * 0.05 / CAMERA_TURN_DURATION + 0.01;
+  assert.ok(leftTurn.probe.maxCameraStep <= maximumCameraFrameStep,
+    `camera is fluid at the capped frame step, ${leftTurn.probe.maxCameraStep} <= ${maximumCameraFrameStep}`);
   assert.ok(leftTurn.probe.maxBodyYaw > 0.05, 'the runner visibly leans into the exact turn');
   assert.ok(Math.abs(leftTurn.snapshot.course.heading - Math.PI * 0.5) < 0.001);
   assert.equal(leftTurn.snapshot.course.lastTurnDirection, -1);
@@ -960,12 +1056,14 @@ try {
   assert.equal(leftTurn.snapshot.player.grounded, true);
   assert.equal(leftTurn.probe.residentTurnsAtDone, 0, 'completed junction geometry is removed from the real scene');
   assert.equal(leftTurn.probe.seededForwardEntities, 5, 'fixture includes obstacles and pickups beyond the turn');
-  assert.equal(leftTurn.probe.postTurnUnsafe, false, 'hazards never come closer than 75 metres during the reveal');
+  assert.equal(leftTurn.probe.postTurnUnsafe, false, 'hazards retain the derived reaction buffer throughout the moving reveal');
   assert.equal(leftTurn.probe.postTurnHasSafeContent, true, 'nearby shards populate the immediate exit row');
   assertPrebuiltTurnMix(leftTurn.probe);
   if (leftTurn.probe.minimumHazardReaction !== null) {
-    assert.ok(Math.abs(leftTurn.probe.minimumHazardReaction - POST_TURN_HAZARD_DISTANCE) < 0.01,
-      'live post-turn hazards stay exactly 75 metres away until the camera settles');
+    assert.ok(leftTurn.probe.minimumHazardReaction >= POST_TURN_REVEAL_MIN_HAZARD_DISTANCE - 0.75,
+      `moving reveal retains its worst-case reaction buffer, got ${leftTurn.probe.minimumHazardReaction}`);
+    assert.ok(leftTurn.probe.minimumHazardReaction < POST_TURN_HAZARD_DISTANCE - 1,
+      'the hazard actually advances during steering instead of remaining frozen at 75 metres');
   }
 
   const firstPostTurnRow = leftTurn.probe.recoveryRow;
@@ -1021,7 +1119,7 @@ try {
   assert.equal(reactionTurn.snapshot.state, 'running');
   assert.ok(reactionTurn.probe.postTurnRowCount >= 48, 'the dense exit, connector, and regular continuation are ready immediately');
   assertPrebuiltTurnMix(reactionTurn.probe);
-  assert.equal(reactionTurn.probe.postTurnUnsafe, false, 'exit hazards remain at least 75 metres away during the reveal');
+  assert.equal(reactionTurn.probe.postTurnUnsafe, false, 'exit hazards retain the derived reaction distance during the moving reveal');
   assert.equal(reactionTurn.probe.postTurnHasSafeContent, true, 'the prebuilt exit contains nearby shards or elevation');
   assert.equal(reactionTurn.probe.reactionDistance, 12, 'the foreground trail is present immediately after turning');
   assert.equal(reactionTurn.snapshot.area.name, 'NEON CAUSEWAY');
@@ -1545,7 +1643,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/jump-pad-high-arc/high-barrier-runway/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/platform-lane-side-impact/causeway-edge-hits/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/jump-pad-high-arc/high-barrier-runway/short-barrier-top-powerup/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/platform-lane-side-impact/causeway-edge-hits/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/reduced-speed-forward-turns/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } catch (error) {
   const diagnostic = String(error?.stack || error).replace(/\r/g, '').replace(/\n/g, '%0A');

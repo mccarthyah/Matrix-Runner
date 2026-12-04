@@ -9,6 +9,9 @@ import {
   STUMBLE_DURATION, EntityKind, GROUND_SNAP_DISTANCE, RAMP_LENGTH,
   PATTERN_COUNT, PLATFORM_HEIGHT, STANDARD_PATTERN_COUNT, TERRAIN_POWERUP_Z_OFFSET, TURN_MIN_DISTANCE, TURN_MAX_DISTANCE,
   BASE_PATTERN_COUNT, JUMP_PAD_PATTERN, JUMP_PAD_RUNWAY_PATTERN, TURN_PATTERN_START,
+  JUMP_PAD_BARRIER_PATTERN, JUMP_PAD_BARRIER_POWERUP_PATTERN,
+  JUMP_PAD_BARRIER_HEIGHT, JUMP_PAD_BARRIER_LENGTH, JUMP_PAD_BARRIER_NEAR_TIME, JUMP_PAD_BARRIER_POWERUP_LIFT,
+  TURN_TRAVEL_SCALE, POST_TURN_REVEAL_MIN_HAZARD_DISTANCE,
   JUMP_PAD_VELOCITY, JUMP_PAD_APEX_TIME, JUMP_PAD_FLIGHT_TIME, JUMP_PAD_LENGTH,
   JUMP_PAD_ARC_TIME_OFFSETS, JUMP_PAD_RUNWAY_HEIGHT, JUMP_PAD_RUNWAY_LENGTH,
   JUMP_PAD_RUNWAY_NEAR_DISTANCE, JUMP_PAD_RUNWAY_TOP_SHARDS, JUMP_PAD_ROW_MARGIN,
@@ -89,7 +92,7 @@ test('fatal shatter eases into slow motion and offers a softer reduced-motion se
   assert.ok(REDUCED_DEATH_DURATION < DEATH_DURATION);
 });
 
-test('all eighteen procedural patterns always have a solution', () => {
+test('all twenty procedural patterns always have a solution', () => {
   for (let pattern = 0; pattern < PATTERN_COUNT; pattern += 1) {
     for (let sample = 0; sample < 500; sample += 1) {
       const rows = createPattern(pattern);
@@ -241,9 +244,9 @@ test('director randomizes long junction distances and retains all three turn typ
   assert.equal(new Set(scheduled).size, values.length, 'successive segments are not a fixed interval');
   assert.ok(scheduled.every((value) => value - 200 >= 640 && value - 200 <= 960));
   assert.equal(BASE_PATTERN_COUNT, 13);
-  assert.equal(STANDARD_PATTERN_COUNT, 15);
-  assert.equal(TURN_PATTERN_START, 15);
-  for (const [pattern, turn] of [[15, 'left'], [16, 'right'], [17, 'both']]) {
+  assert.equal(STANDARD_PATTERN_COUNT, 17);
+  assert.equal(TURN_PATTERN_START, 17);
+  for (const [pattern, turn] of [[17, 'left'], [18, 'right'], [19, 'both']]) {
     const rows = createPattern(pattern, Math.random, EntityKind.MAGNET);
     assert.deepEqual(rows, [{ kind: EntityKind.TURN, lane: 1, z: -112, turn }]);
   }
@@ -268,9 +271,12 @@ test('area transitions use an independent slow cadence and a 90 metre straightaw
   assert.equal(areaTransitionProgress(250, 100), 1);
 });
 
-test('camera-only turn motion eases smoothly after the exact 90-degree course change', () => {
+test('reduced-speed turn motion eases smoothly through the exact 90-degree course change', () => {
   assert.equal(TURN_BARRIER_OFFSET, 4.65);
-  assert.ok(CAMERA_TURN_DURATION >= 1.1 && CAMERA_TURN_DURATION <= 1.25);
+  assert.equal(CAMERA_TURN_DURATION, 0.72);
+  assert.equal(TURN_TRAVEL_SCALE, 0.45);
+  assert.ok(Math.abs(POST_TURN_REVEAL_MIN_HAZARD_DISTANCE
+    - (POST_TURN_HAZARD_DISTANCE - MAX_SPEED * BOOST_MULTIPLIER * CAMERA_TURN_DURATION * TURN_TRAVEL_SCALE)) < 1e-9);
   assert.equal(turnEase(0), 0);
   assert.equal(turnEase(1), 1);
   assert.equal(turnEase(-1), 0);
@@ -326,6 +332,15 @@ test('generated power-ups are readable, unobstructed pickups rather than hazards
         assert.equal(pickups.length, 1);
         const pickup = pickups[0];
         assert.equal(pickup.kind, kind);
+        if (pattern === JUMP_PAD_BARRIER_POWERUP_PATTERN) {
+          const barrier = rows.find((entity) => entity.kind === EntityKind.RUNWAY);
+          assert.ok(barrier, 'the scheduled power-up has a short barrier beneath it');
+          assert.equal(pickup.lane, barrier.lane);
+          assert.equal(pickup.z, barrier.z);
+          assert.equal(pickup.y, JUMP_PAD_BARRIER_HEIGHT + JUMP_PAD_BARRIER_POWERUP_LIFT);
+          assert.equal(rowHasSolution(rows), true);
+          continue;
+        }
         assert.equal(pickup.y, 1.15);
         const hasTerrain = rows.some((entity) => isTerrainKind(entity.kind));
         assert.equal(pickup.z, -112 + (hasTerrain ? TERRAIN_POWERUP_Z_OFFSET : POWERUP_Z_OFFSET));
@@ -407,6 +422,61 @@ test('jump pads author nine speed-aligned high-arc shards and an occasional runn
       && Math.abs(entity.y - (JUMP_PAD_RUNWAY_HEIGHT + 1.15)) < 1e-9
       && entity.z <= runwayNear - 3.9).length, JUMP_PAD_RUNWAY_TOP_SHARDS);
     assert.equal(rowHasSolution(runwayRows), true, 'other lanes remain available at ground level');
+
+    const shortRows = createPattern(JUMP_PAD_BARRIER_PATTERN, () => 0.42, null, speed);
+    const short = shortRows.find((entity) => entity.kind === EntityKind.RUNWAY);
+    const shortPad = shortRows.find((entity) => entity.kind === EntityKind.JUMP_PAD);
+    assert.ok(short && shortPad);
+    assert.equal(short.y, JUMP_PAD_BARRIER_HEIGHT);
+    assert.equal(short.length, JUMP_PAD_BARRIER_LENGTH);
+    assert.ok(Math.abs(shortPad.z - (short.z + short.length * 0.5) - speed * JUMP_PAD_BARRIER_NEAR_TIME) < 1e-9);
+    assert.equal(shortRows.filter((entity) => isPowerupKind(entity.kind)).length, 0);
+    assert.equal(rowHasSolution(shortRows), true, 'the short barrier leaves two ordinary ground lanes');
+
+    const topRows = createPattern(JUMP_PAD_BARRIER_POWERUP_PATTERN, () => 0.42, EntityKind.BOOST, speed);
+    const topBarrier = topRows.find((entity) => entity.kind === EntityKind.RUNWAY);
+    const pickups = topRows.filter((entity) => isPowerupKind(entity.kind));
+    assert.equal(pickups.length, 1, 'the scheduled pickup moves to the top instead of duplicating on the approach');
+    assert.equal(pickups[0].kind, EntityKind.BOOST);
+    assert.equal(pickups[0].lane, topBarrier.lane);
+    assert.equal(pickups[0].z, topBarrier.z);
+    assert.equal(pickups[0].y, JUMP_PAD_BARRIER_HEIGHT + JUMP_PAD_BARRIER_POWERUP_LIFT);
+    const centreTime = JUMP_PAD_BARRIER_NEAR_TIME + JUMP_PAD_BARRIER_LENGTH * 0.5 / speed;
+    const centreHeight = PLAYER_COLLECTION_HEIGHT + jumpHeightAt(centreTime, JUMP_PAD_VELOCITY);
+    assert.ok(Math.abs(centreHeight - pickups[0].y) < 1.5, `the top pickup is collectible at ${speed} m/s`);
+  }
+});
+
+test('short tall barriers are cleared ballistically without landing on their tops', () => {
+  for (const speed of [BASE_SPEED, MAX_SPEED, MAX_SPEED * BOOST_MULTIPLIER]) {
+    const near = PLAYER_Z - speed * JUMP_PAD_BARRIER_NEAR_TIME;
+    const barrier = {
+      kind: EntityKind.RUNWAY, lane: 1,
+      z: near - JUMP_PAD_BARRIER_LENGTH * 0.5,
+      y: JUMP_PAD_BARRIER_HEIGHT, length: JUMP_PAD_BARRIER_LENGTH,
+    };
+    let body = { y: 0, verticalVelocity: JUMP_PAD_VELOCITY, grounded: false };
+    let z = PLAYER_Z;
+    let overlapFrames = 0;
+    let minimumClearance = Infinity;
+    let landedOnTop = false;
+    for (let frame = 0; frame < 2 * 240; frame += 1) {
+      z -= speed / 240;
+      assert.equal(hitsRaisedPlatformSide([barrier], 1, z, body.y), false,
+        `the short-barrier side is already cleared at ${speed} m/s`);
+      const support = supportHeightAt([barrier], 1, z, body.y);
+      body = { ...body, ...stepVertical(body, 1 / 240, support) };
+      if (Math.abs(z - barrier.z) <= barrier.length * 0.5) {
+        overlapFrames += 1;
+        minimumClearance = Math.min(minimumClearance, body.y - JUMP_PAD_BARRIER_HEIGHT);
+        if (body.grounded && Math.abs(body.y - JUMP_PAD_BARRIER_HEIGHT) < 1e-9) landedOnTop = true;
+      }
+    }
+    assert.ok(overlapFrames > 0);
+    assert.ok(minimumClearance > 0.4, `the full body clears the short wall at ${speed} m/s`);
+    assert.equal(landedOnTop, false, 'this variant is jumped over rather than requiring a runway landing');
+    assert.equal(body.grounded, true);
+    assert.ok(Math.abs(body.y) < 1e-9, 'the launch returns safely to base track');
   }
 });
 
@@ -415,6 +485,10 @@ test('jump-pad spacing reserves flight, barrier running, and the final drop', ()
     const launchSpacing = Math.max(baseRowSpacing(speed), jumpPadRowSpacing(JUMP_PAD_PATTERN, speed));
     assert.ok(launchSpacing + 12 >= speed * JUMP_PAD_FLIGHT_TIME + JUMP_PAD_ROW_MARGIN);
     assert.ok(jumpPadTerrainExtra(JUMP_PAD_PATTERN, speed) >= 0);
+    for (const pattern of [JUMP_PAD_BARRIER_PATTERN, JUMP_PAD_BARRIER_POWERUP_PATTERN]) {
+      assert.equal(jumpPadRowSpacing(pattern, speed), jumpPadRowSpacing(JUMP_PAD_PATTERN, speed));
+      assert.equal(jumpPadTerrainExtra(pattern, speed), jumpPadTerrainExtra(JUMP_PAD_PATTERN, speed));
+    }
 
     const rows = createPattern(JUMP_PAD_RUNWAY_PATTERN, () => 0.42, null, speed);
     const ordinarySpacing = baseRowSpacing(speed) + Math.max(0, terrainDepth(rows) - 17);

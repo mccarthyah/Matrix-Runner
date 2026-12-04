@@ -594,6 +594,9 @@ func update_powerup_effects(delta: float, magnet_active: bool, boost_active: boo
 	trail.amount = 64 if boost_active else 32
 	if not powerup_ring.visible:
 		powerup_time = 0.0
+		powerup_ring_mat.albedo_color = Color(0.35, 0.87, 1.0, HALO_OPACITY)
+		powerup_ring_mat.emission = Color("59ddff")
+		powerup_ring.scale = Vector3.ONE
 		return
 	powerup_time += delta
 	var tint := Color("ffbd59") if boost_active else Color("59ddff")

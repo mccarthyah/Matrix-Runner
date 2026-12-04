@@ -42,7 +42,9 @@ const POST_TURN_DETAIL_SHARDS_PER_LANE := 4
 const POST_TURN_CONNECTOR_Z := -77.0
 const POST_TURN_CONNECTOR_SPACING := 4.5
 const POST_TURN_CONNECTOR_SHARDS_PER_LANE := 5
-const CAMERA_TURN_DURATION := 1.15
+const CAMERA_TURN_DURATION := 0.72
+const TURN_TRAVEL_SCALE := 0.45
+const POST_TURN_REVEAL_MIN_HAZARD_DISTANCE := POST_TURN_HAZARD_DISTANCE - MAX_SPEED * BOOST_MULTIPLIER * CAMERA_TURN_DURATION * TURN_TRAVEL_SCALE
 const POWERUP_Z_OFFSET := -10.0
 const SHARD_HEIGHT := 1.15
 const JUMP_PAD_VELOCITY := 20.0
@@ -54,14 +56,20 @@ const JUMP_PAD_RUNWAY_HEIGHT := 4.5
 const JUMP_PAD_RUNWAY_NEAR_DISTANCE := 16.0
 const JUMP_PAD_RUNWAY_LENGTH := 30.0
 const JUMP_PAD_RUNWAY_TOP_SHARDS := 7
+const JUMP_PAD_BARRIER_HEIGHT := 4.8
+const JUMP_PAD_BARRIER_LENGTH := 4.5
+const JUMP_PAD_BARRIER_NEAR_TIME := 0.45
+const JUMP_PAD_BARRIER_POWERUP_LIFT := 1.5
 const JUMP_PAD_ROW_MARGIN := 10.0
 const JUMP_PAD_ARC_TIME_OFFSETS := [0.4, 0.3, 0.2, 0.1, 0.0, -0.1, -0.2, -0.3, -0.4]
 const BASE_PATTERN_COUNT := 13
 const JUMP_PAD_PATTERN := 13
 const JUMP_PAD_RUNWAY_PATTERN := 14
-const STANDARD_PATTERN_COUNT := 15
-const TURN_PATTERN_START := 15
-const PATTERN_COUNT := 18
+const JUMP_PAD_BARRIER_PATTERN := 15
+const JUMP_PAD_BARRIER_POWERUP_PATTERN := 16
+const STANDARD_PATTERN_COUNT := 17
+const TURN_PATTERN_START := 17
+const PATTERN_COUNT := 20
 const RAMP_LENGTH := 6.0
 const PLATFORM_LENGTH := 4.5
 const PLATFORM_HEIGHT := 0.85
@@ -442,8 +450,10 @@ func _physics_process(delta: float) -> void:
 			boost_time = maxf(0.0, boost_time - delta)
 			var base_speed := minf(MAX_SPEED, BASE_SPEED + distance * 0.0075)
 			speed = base_speed * (BOOST_MULTIPLIER if boost_time > 0.0 else 1.0)
-			# Reveal the prebuilt exit without moving its hazards toward the runner.
-			var travel := 0.0 if not active_turn.is_empty() else speed * delta
+			# Keep the prebuilt exit moving gently throughout the camera reveal.
+			# The settling frame cannot overshoot the derived hazard safety budget.
+			var steering_delta := minf(delta, maxf(0.0, CAMERA_TURN_DURATION - float(active_turn.elapsed))) if not active_turn.is_empty() else delta
+			var travel := speed * steering_delta * (TURN_TRAVEL_SCALE if not active_turn.is_empty() else 1.0)
 			distance += travel
 			score = int(distance * 10.0) + shards * 100
 			world.advance(travel, delta)
@@ -499,7 +509,7 @@ func _update_camera(delta: float) -> void:
 	var base := centre.lerp(runner_position, lane_follow)
 	var high_arc_lift := maxf(0.0, runner_position.y - 2.0) * 0.55
 	var camera_offset := Vector3(0, 5.1 + runner_position.y * 0.14 + high_arc_lift - base.y, 8.5).rotated(Vector3.UP, camera_heading)
-	camera.position = camera.position.lerp(base + camera_offset, 1.0 - exp(-delta * 4.0))
+	camera.position = camera.position.lerp(base + camera_offset, 1.0 - exp(-delta * (12.0 if not active_turn.is_empty() else 4.0)))
 	camera.fov = lerpf(camera.fov, 62.0 + inverse_lerp(BASE_SPEED, MAX_SPEED, speed) * 5.0, 1.0 - exp(-delta * 2.0))
 	var offset_x := 0.0
 	var offset_y := 0.0
@@ -570,10 +580,11 @@ func _spawn_terrace(lane: int, z: float, with_shards: bool = false) -> void:
 func _spawn_turn(direction: String, z: float = SPAWN_Z) -> Node3D:
 	return _spawn_entity(EntityScript.Kind.TURN, 1, z, 0.0, 0.0, 0.0, direction)
 
-func _spawn_jump_pad(lane: int, with_runway: bool) -> void:
+func _spawn_jump_pad(lane: int, mode: String = "none", scheduled_powerup: int = -1) -> void:
 	var pad_z := JUMP_PAD_Z
 	var launch_speed := maxf(1.0, speed)
 	var apex_z := pad_z - launch_speed * JUMP_PAD_APEX_TIME
+	var with_runway := mode == "runway"
 	var runway_near := pad_z - JUMP_PAD_RUNWAY_NEAR_DISTANCE
 	var runway_far := runway_near - JUMP_PAD_RUNWAY_LENGTH
 	_spawn_entity(EntityScript.Kind.JUMP_PAD, lane, pad_z, 0.0, JUMP_PAD_LENGTH)
@@ -588,6 +599,13 @@ func _spawn_jump_pad(lane: int, with_runway: bool) -> void:
 		_spawn_entity(EntityScript.Kind.RUNWAY, lane, runway_near - JUMP_PAD_RUNWAY_LENGTH * 0.5, JUMP_PAD_RUNWAY_HEIGHT, JUMP_PAD_RUNWAY_LENGTH)
 		for index in JUMP_PAD_RUNWAY_TOP_SHARDS:
 			_spawn_entity(EntityScript.Kind.SHARD, lane, runway_near - 4.0 - float(index) * 3.5, JUMP_PAD_RUNWAY_HEIGHT + SHARD_HEIGHT)
+	elif mode == "barrier" or mode == "powerup":
+		var near := pad_z - launch_speed * JUMP_PAD_BARRIER_NEAR_TIME
+		var centre := near - JUMP_PAD_BARRIER_LENGTH * 0.5
+		_spawn_entity(EntityScript.Kind.RUNWAY, lane, centre, JUMP_PAD_BARRIER_HEIGHT, JUMP_PAD_BARRIER_LENGTH)
+		if mode == "powerup":
+			var top_kind: int = scheduled_powerup if scheduled_powerup >= 0 else (EntityScript.Kind.MAGNET if rng.randi_range(0, 1) == 0 else EntityScript.Kind.BOOST)
+			_spawn_entity(top_kind, lane, centre, JUMP_PAD_BARRIER_HEIGHT + JUMP_PAD_BARRIER_POWERUP_LIFT)
 	_spawn_shard_line((lane + 1) % 3, pad_z + 4.0, 5)
 
 func _spawn_pattern(pattern_override: int = -1, post_turn_exit: bool = false, include_continuation: bool = true) -> void:
@@ -649,15 +667,19 @@ func _spawn_pattern(pattern_override: int = -1, post_turn_exit: bool = false, in
 			for lane in 3:
 				_spawn_terrace(lane, SPAWN_Z, lane == a)
 		JUMP_PAD_PATTERN:
-			_spawn_jump_pad(a, false)
+			_spawn_jump_pad(a)
 		JUMP_PAD_RUNWAY_PATTERN:
-			_spawn_jump_pad(a, true)
-		15, 16, 17:
+			_spawn_jump_pad(a, "runway")
+		JUMP_PAD_BARRIER_PATTERN:
+			_spawn_jump_pad(a, "barrier")
+		JUMP_PAD_BARRIER_POWERUP_PATTERN:
+			_spawn_jump_pad(a, "powerup", powerup)
+		17, 18, 19:
 			_spawn_turn(["left", "right", "both"][pattern - TURN_PATTERN_START])
 	if pattern <= 8 and not post_turn_exit:
 		var gap_lane: int = [safe, safe, a, (a + 1) % 3, safe, safe, (a + 1) % 3, (a + 2) % 3, (a + 1) % 3][pattern]
 		_spawn_shard_line(gap_lane, SPAWN_Z + 12.0, 4)
-	if powerup >= 0 and pattern < TURN_PATTERN_START:
+	if powerup >= 0 and pattern < TURN_PATTERN_START and pattern != JUMP_PAD_BARRIER_POWERUP_PATTERN:
 		_spawn_powerup(powerup)
 	if post_turn_exit:
 		# Move the complete pattern together, preserving obstacle/shard/terrain alignment.
@@ -715,7 +737,7 @@ func _base_row_spacing() -> float:
 
 func _jump_pad_row_spacing(pattern: int) -> float:
 	var approach := JUMP_PAD_Z - SPAWN_Z
-	if pattern == JUMP_PAD_PATTERN:
+	if pattern == JUMP_PAD_PATTERN or pattern == JUMP_PAD_BARRIER_PATTERN or pattern == JUMP_PAD_BARRIER_POWERUP_PATTERN:
 		return maxf(0.0, speed * JUMP_PAD_FLIGHT_TIME + JUMP_PAD_ROW_MARGIN - approach)
 	if pattern == JUMP_PAD_RUNWAY_PATTERN:
 		var runway_far := JUMP_PAD_RUNWAY_NEAR_DISTANCE + JUMP_PAD_RUNWAY_LENGTH
@@ -1264,6 +1286,18 @@ func _run_smoke_test() -> void:
 			assert(entities.filter(func(entity): return entity.kind == EntityScript.Kind.JUMP_PAD).size() == 1)
 			assert(entities.filter(func(entity): return entity.kind == EntityScript.Kind.RUNWAY).size() == 1)
 			assert(entities.filter(func(entity): return entity.kind == EntityScript.Kind.SHARD and entity.position.y > 5.0).size() >= 16)
+		if pattern == JUMP_PAD_BARRIER_PATTERN or pattern == JUMP_PAD_BARRIER_POWERUP_PATTERN:
+			assert(entities.filter(func(entity): return entity.kind == EntityScript.Kind.JUMP_PAD).size() == 1)
+			var short_barriers := entities.filter(func(entity): return entity.kind == EntityScript.Kind.RUNWAY)
+			assert(short_barriers.size() == 1)
+			assert(is_equal_approx(short_barriers[0].section_height, JUMP_PAD_BARRIER_HEIGHT))
+			assert(is_equal_approx(short_barriers[0].section_length, JUMP_PAD_BARRIER_LENGTH))
+			var top_pickups := entities.filter(func(entity): return (entity.kind == EntityScript.Kind.MAGNET or entity.kind == EntityScript.Kind.BOOST) and entity.position.y > JUMP_PAD_BARRIER_HEIGHT)
+			assert(top_pickups.size() == (1 if pattern == JUMP_PAD_BARRIER_POWERUP_PATTERN else 0))
+			if not top_pickups.is_empty():
+				assert(is_equal_approx(top_pickups[0].position.y, JUMP_PAD_BARRIER_HEIGHT + JUMP_PAD_BARRIER_POWERUP_LIFT))
+				assert(top_pickups[0].lane == short_barriers[0].lane)
+				assert(is_equal_approx(top_pickups[0].position.z, short_barriers[0].position.z))
 		if pattern >= TURN_PATTERN_START:
 			assert(entities.size() == 1 and entities[0].kind == EntityScript.Kind.TURN)
 			assert(entities[0].turn_direction == ["left", "right", "both"][pattern - TURN_PATTERN_START])
@@ -1332,6 +1366,53 @@ func _run_smoke_test() -> void:
 	assert(runway_max_y > 6.2 and runway_frames >= 10, "The native runner lands and keeps running on the high barrier")
 	assert(returned_ground and state == State.RUNNING and stumble_time == 0.0, "The native runway clears its near edge and returns safely to ground")
 	assert(shards >= 12, "Native high-arc and runway-top shards are collectible")
+
+	# The generated short variant is jumped over and carries a collectible Boost.
+	start_run()
+	_clear_entities()
+	next_row_at = 100000.0
+	next_turn_at = INF
+	next_area_at = INF
+	player.position = Vector3(0, 0, PLAYER_Z)
+	player.lane = 1
+	player.invulnerable = false
+	_spawn_jump_pad(1, "powerup", EntityScript.Kind.BOOST)
+	for entity in entities:
+		entity.position.z += PLAYER_Z - JUMP_PAD_Z
+	var short_launch_started := false
+	var short_max_y := 0.0
+	var short_overlap_frames := 0
+	var short_minimum_clearance := INF
+	var short_landed_on_top := false
+	var short_crossed := false
+	var short_boost_collected := false
+	var short_returned := false
+	for i in 240:
+		await get_tree().physics_frame
+		short_launch_started = short_launch_started or (not player.grounded and player.vertical_velocity > 10.0)
+		short_max_y = maxf(short_max_y, player.position.y)
+		short_boost_collected = short_boost_collected or boost_time > 5.5
+		for entity in entities:
+			if not is_instance_valid(entity) or entity.kind != EntityScript.Kind.RUNWAY:
+				continue
+			var near: float = entity.position.z + entity.section_length * 0.5
+			var far: float = entity.position.z - entity.section_length * 0.5
+			if near >= PLAYER_Z and far <= PLAYER_Z:
+				short_overlap_frames += 1
+				short_minimum_clearance = minf(short_minimum_clearance, player.position.y - JUMP_PAD_BARRIER_HEIGHT)
+				short_landed_on_top = short_landed_on_top or (player.grounded and absf(player.position.y - JUMP_PAD_BARRIER_HEIGHT) < 0.001)
+			if far > PLAYER_Z + 0.8:
+				short_crossed = true
+		if short_launch_started and short_crossed and player.grounded and absf(player.position.y) < 0.001:
+			short_returned = true
+			break
+	assert(short_launch_started and short_max_y > 6.2, "The short-barrier fixture uses the real automatic launch")
+	assert(short_overlap_frames > 0 and short_minimum_clearance > 0.35, "The native runner jumps over the short tall barrier")
+	assert(not short_landed_on_top, "The short variant does not require landing on its top")
+	assert(short_boost_collected, "The native runner collects the elevated Boost during the same jump")
+	assert(short_returned and state == State.RUNNING and stumble_time == 0.0, "Boost acceleration preserves short-barrier clearance and a safe landing")
+	assert(shards >= 4, "The generated ascending launch-arc shards remain collectible")
+	boost_time = 0.0
 
 	# A barrier must be survivable at jump height.
 	_clear_entities()
@@ -1601,8 +1682,20 @@ func _run_smoke_test() -> void:
 		var decision_barrier_gap := 0.0
 		var decision_lane := -1
 		var decision_x := 0.0
+		var turn_start_distance := -1.0
+		var turn_forward_travel := 0.0
+		var turn_peak_speed := 0.0
+		var previous_distance := distance
+		var no_distance_rewind := true
 		for i in 130:
 			await get_tree().physics_frame
+			no_distance_rewind = no_distance_rewind and distance >= previous_distance - 0.0001
+			previous_distance = distance
+			if not active_turn.is_empty():
+				if turn_start_distance < 0.0:
+					turn_start_distance = distance
+				turn_forward_travel = distance - turn_start_distance
+				turn_peak_speed = maxf(turn_peak_speed, speed)
 			if not decision_recorded and turn_count == 1:
 				decision_recorded = true
 				decision_error = junction.position.z + TURN_CENTER_OFFSET - PLAYER_Z
@@ -1624,12 +1717,15 @@ func _run_smoke_test() -> void:
 						continue
 					transition_count += 1
 					if entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL:
-						assert(PLAYER_Z - entity.position.z >= POST_TURN_HAZARD_DISTANCE - 0.01, "No exit or continuation hazard comes closer than 75 metres during the reveal")
+						assert(PLAYER_Z - entity.position.z >= POST_TURN_REVEAL_MIN_HAZARD_DISTANCE - 0.75, "The moving reveal preserves the derived worst-case hazard buffer")
 				transition_min = transition_count if transition_min < 0 else mini(transition_min, transition_count)
 				transition_max = maxi(transition_max, transition_count)
 			if turn_count == 1 and active_turn.is_empty() and settled_exit_count < 0:
 				settled_exit_count = entities.filter(func(entity): return entity.kind != EntityScript.Kind.TURN).size()
 		assert(saw_world_fixed_branch and saw_camera_transition and saw_barrier_retracted)
+		assert(no_distance_rewind, "Native course distance never rewinds around a turn")
+		assert(turn_forward_travel > 0.5, "The native course advances throughout camera steering")
+		assert(turn_forward_travel <= turn_peak_speed * CAMERA_TURN_DURATION * TURN_TRAVEL_SCALE + 0.05, "Native steering uses reduced-speed forward travel without settling-frame overshoot")
 		assert(transition_min >= 41 and transition_min == transition_max, "The dense exit is prebuilt with no pop-in during the camera reveal")
 		assert(settled_exit_count == transition_max, "Settling reveals the same prebuilt exit without adding entities")
 		assert(largest_course_step > 1.5, "The course rotates exactly 90 degrees at once")
@@ -1690,6 +1786,8 @@ func _run_smoke_test() -> void:
 	var released_reaction := INF
 	var released_damaging := 0
 	var released_safe_content := false
+	var forced_turn_start := -1.0
+	var forced_turn_travel := 0.0
 	for i in 240:
 		await get_tree().physics_frame
 		if not queued_turn and is_instance_valid(pending_junction) and pending_junction.position.z >= -10.5:
@@ -1700,6 +1798,9 @@ func _run_smoke_test() -> void:
 				if is_instance_valid(entity) and entity.kind != EntityScript.Kind.TURN and entity.position.z < pending_junction.position.z - TURN_BARRIER_OFFSET:
 					approach_forward_rows += 1
 		if not active_turn.is_empty():
+			if forced_turn_start < 0.0:
+				forced_turn_start = distance
+			forced_turn_travel = distance - forced_turn_start
 			for entity in entities:
 				if is_instance_valid(entity) and entity.kind != EntityScript.Kind.TURN:
 					transition_rows += 1
@@ -1709,7 +1810,7 @@ func _run_smoke_test() -> void:
 				if is_instance_valid(entity) and entity.kind != EntityScript.Kind.TURN:
 					current_rows += 1
 					released_reaction = minf(released_reaction, PLAYER_Z - entity.position.z)
-					if (entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL) and PLAYER_Z - entity.position.z < POST_TURN_HAZARD_DISTANCE - 0.01:
+					if (entity.kind == EntityScript.Kind.BARRIER or entity.kind == EntityScript.Kind.BEAM or entity.kind == EntityScript.Kind.WALL) and PLAYER_Z - entity.position.z < POST_TURN_REVEAL_MIN_HAZARD_DISTANCE - 0.75:
 						released_damaging += 1
 					if entity.kind == EntityScript.Kind.SHARD or entity.kind == EntityScript.Kind.RAMP or entity.kind == EntityScript.Kind.PLATFORM:
 						released_safe_content = true
@@ -1723,7 +1824,8 @@ func _run_smoke_test() -> void:
 	assert(released_rows > 0, "The prebuilt exit remains present at settling")
 	assert(released_damaging == 0, "The first released row cannot hurt the runner immediately")
 	assert(released_safe_content, "The first released row contains coins or elevation")
-	assert(is_equal_approx(released_reaction, 12.0), "The foreground trail is present immediately after turning")
+	assert(forced_turn_travel > 0.5, "The forced-director reveal also keeps moving forward")
+	assert(absf(released_reaction - (12.0 - forced_turn_travel)) < 0.75, "The prebuilt foreground trail advances by the measured steering travel")
 
 	# Missing and wrong input remain fatal without Boost.
 	for fixture in [["missed", "left", 0, false], ["wrong", "left", 1, false]]:
@@ -1763,9 +1865,12 @@ func _run_smoke_test() -> void:
 		if fixture[1] != 0:
 			_move_lane(fixture[1])
 		var saw_boost := false
+		var saw_regular_continuation := false
 		for i in 150:
 			await get_tree().physics_frame
 			saw_boost = saw_boost or boost_time > 0.0
+			if turn_count == 1 and not saw_regular_continuation:
+				saw_regular_continuation = entities.any(func(entity): return entity.position.z <= SPAWN_Z + 1.0)
 			if turn_count == 1 and active_turn.is_empty() and not entities.is_empty():
 				break
 		assert(saw_boost, "Boost was active at the junction")
@@ -1773,13 +1878,13 @@ func _run_smoke_test() -> void:
 		assert(turn_count == 1 and last_turn_direction == fixture[2])
 		assert(world.area_index == 0 and hud.area_label.text.contains("NEON CAUSEWAY"), "Turns never switch environments")
 		assert(entities.size() >= 48, "The exit, connector, and regular continuation are prebuilt together")
-		assert(entities.any(func(entity): return entity.position.z <= SPAWN_Z + 0.01), "The first regular continuation is prebuilt at its normal origin")
+		assert(saw_regular_continuation, "The first regular continuation is prebuilt at its normal origin before steering advances it")
 		assert(entities.filter(func(entity): return entity.has_meta("post_turn_connector")).size() >= 6, "Shard connectors bridge the exit into the regular mix")
 		assert(absf(course_heading - float(fixture[3])) < 0.001)
 		var expected_automatic: bool = fixture[0] != "both" or fixture[1] == 0
 		assert(last_turn_automatic == expected_automatic)
 		assert(player.lane == 1 and absf(player.position.x) < 0.001)
-		assert(entities.all(func(entity): return (entity.kind != EntityScript.Kind.BARRIER and entity.kind != EntityScript.Kind.BEAM and entity.kind != EntityScript.Kind.WALL) or PLAYER_Z - entity.position.z >= POST_TURN_HAZARD_DISTANCE - 0.01))
+		assert(entities.all(func(entity): return (entity.kind != EntityScript.Kind.BARRIER and entity.kind != EntityScript.Kind.BEAM and entity.kind != EntityScript.Kind.WALL) or PLAYER_Z - entity.position.z >= POST_TURN_REVEAL_MIN_HAZARD_DISTANCE - 0.75))
 
 	# Procedural power-ups alternate less often and use the real native spawn path.
 	assert(_powerup_for_row(0) == -1)
@@ -2019,5 +2124,5 @@ func _run_smoke_test() -> void:
 	audio.stop_all()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/jump-pad-high-arc/high-barrier-runway/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/platform-lane-side-impact/causeway-edge-hits/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
+	print("SMOKE_TEST_PASS: matrix-operative/start/input/stride-jump/mirrored-slide-direction/generation/pause/ballistic-arc/jump-pad-high-arc/high-barrier-runway/short-barrier-top-powerup/ramp-ascent/ramp-descent/boosted-hill/terrace-jump/platform-lane-side-impact/causeway-edge-hits/left-turn/right-turn/choice-turn/reduced-speed-forward-turns/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/white-halo/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart")
 	get_tree().quit(0)

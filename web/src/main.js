@@ -6,7 +6,7 @@ import {
   BASE_PATTERN_COUNT, TURN_PATTERN_START, JUMP_PAD_VELOCITY,
   DEATH_DURATION, DEATH_SLOW_SCALE, REDUCED_DEATH_DURATION, TURN_INPUT_DISTANCE,
   TURN_BARRIER_OFFSET, TURN_CENTER_OFFSET,
-  CAMERA_TURN_DURATION, MAGNET_PULL, MAGNET_RANGE, EntityKind,
+  CAMERA_TURN_DURATION, TURN_TRAVEL_SCALE, MAGNET_PULL, MAGNET_RANGE, EntityKind,
   AREA_TRANSITION_LEAD, AREA_TRANSITION_LENGTH, FIRST_AREA_TRANSITION_AT,
   areaTransitionProgress, createPattern, createPostTurnConnectorRows, createPostTurnDetailRows, createPostTurnExitRow, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
   resolveObstacleHit, resolveTurn, scoreFor, speedForDistance, collidesWith, laneForX,
@@ -577,7 +577,7 @@ function updateEntities(travel, delta) {
 }
 
 function updateCamera(delta) {
-  const smoothing = 1 - Math.exp(-delta * 4);
+  const smoothing = 1 - Math.exp(-delta * (activeTurn ? 12 : 4));
   if (state === State.MENU) {
     const targetX = 1.2 + Math.sin(menuTime * 0.16) * (progress.reducedMotion ? 0 : 0.3);
     camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetX, 1 - Math.exp(-delta * 2));
@@ -722,9 +722,12 @@ function animate(now) {
     magnetTime = Math.max(0, magnetTime - delta);
     boostTime = Math.max(0, boostTime - delta);
     speed = speedForDistance(distance, boostTime);
-    // The exit is already built during the camera swing. Hold course movement
-    // until it settles, keeping the 75-metre reaction distance and avoiding pop-in.
-    const travel = activeTurn ? 0 : speed * delta;
+    // The exit is already built before steering. Reduced forward travel avoids
+    // a stop/rewind beat while preserving a generous post-turn reaction buffer.
+    // Clamp the settling frame so discrete steps cannot exceed the safety budget.
+    const steeringDelta = activeTurn
+      ? Math.min(delta, Math.max(0, CAMERA_TURN_DURATION - activeTurn.elapsed)) : delta;
+    const travel = speed * steeringDelta * (activeTurn ? TURN_TRAVEL_SCALE : 1);
     distance += travel;
     score = scoreFor(distance, shards);
     world.advance(travel, delta);
@@ -1013,8 +1016,8 @@ function installTestHooks() {
     slide,
     spawn: (kind, lane = 1, z = PLAYER_Z, height, length, startHeight = 0) => spawnEntity(kind, lane, z, height, length, startHeight),
     spawnTurn: (turn, z = SPAWN_Z) => spawnEntity(EntityKind.TURN, 1, z, 0, 0, 0, turn),
-    spawnPattern: (pattern, powerup = null) => createPattern(pattern, Math.random, powerup, speed).map((item) => {
-      const entity = spawnEntity(item.kind, item.lane, item.z, item.y, item.length, item.startY, item.turn);
+    spawnPattern: (pattern, powerup = null, zOffset = 0) => createPattern(pattern, Math.random, powerup, speed).map((item) => {
+      const entity = spawnEntity(item.kind, item.lane, item.z + zOffset, item.y, item.length, item.startY, item.turn);
       return {
         kind: item.kind, lane: item.lane, y: entity.userData.height ?? entity.position.y, z: entity.position.z,
         ...(entity.userData.length === undefined ? {} : { length: entity.userData.length }),
