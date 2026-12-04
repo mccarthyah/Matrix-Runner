@@ -14,6 +14,7 @@ import {
   powerupDuration, powerupForRow, resolveTurn, turnAllows, turnEase, turnPatternForRow,
   resolveObstacleHit, rowHasSolution, scoreFor, shardIntersectsSolid,
   shardsClearSolids, speedForDistance, stepVertical, hitsRaisedPlatformSide, supportHeightAt, terrainDepth, terrainSurfaceHeightAt,
+  wouldLeaveCauseway,
 } from '../src/gameLogic.js';
 
 test('score combines distance and data shards', () => {
@@ -41,10 +42,17 @@ test('boost multiplies normal speed only while active and preserves its cap rela
   assert.ok(5.6 * remainingOffset < 0.9, 'Magnet converges across two lanes even at maximum boosted speed');
 });
 
-test('lane movement cannot leave the causeway', () => {
+test('lane movement stays on the causeway and identifies outward edge hits', () => {
   assert.equal(clampLane(-1), 0);
   assert.equal(clampLane(1.8), 1);
   assert.equal(clampLane(3), 2);
+  assert.equal(wouldLeaveCauseway(0, -1), true, 'left of the left lane is a hit');
+  assert.equal(wouldLeaveCauseway(2, 1), true, 'right of the right lane is a hit');
+  assert.equal(wouldLeaveCauseway(0, 1), false, 'inward movement from the left edge stays safe');
+  assert.equal(wouldLeaveCauseway(2, -1), false, 'inward movement from the right edge stays safe');
+  assert.equal(wouldLeaveCauseway(1, -1), false);
+  assert.equal(wouldLeaveCauseway(1, 1), false);
+  assert.equal(wouldLeaveCauseway(1, 0), false, 'a neutral input is not an edge hit');
 });
 
 test('each hazard enforces its distinct response', () => {

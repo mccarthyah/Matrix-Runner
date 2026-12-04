@@ -4,7 +4,7 @@ Source: https://sketchfab.com/3d-models/cyberpunk-character-019f4b3fd3c74ed0bc6c
 License: Creative Commons Attribution 4.0 International (CC BY 4.0)
 License text: https://creativecommons.org/licenses/by/4.0/
 
-The original model is copyright its creator. MATRIX // RUNNER uses a derived
+The original model is copyright its creator. NEONFINITY uses a derived
 asset, cyberpunk_runner.glb, with semantic mesh-node labels and five added
 procedural skeletal animation clips: Idle, Run, Jump, SlideLeft, SlideRight.
 The original A-pose clip and embedded Sketchfab attribution metadata remain.

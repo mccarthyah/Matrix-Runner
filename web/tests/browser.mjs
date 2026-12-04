@@ -240,6 +240,16 @@ try {
   await page.waitForFunction(() => Boolean(window.__MATRIX_RUNNER__), { timeout: 60_000 });
   await waitForState('menu');
   console.log('BROWSER_STAGE: menu-and-character');
+  assert.equal(await page.title(), 'NEONFINITY');
+  assert.equal(await page.$eval('#game-title', (node) => node.textContent), 'NEONFINITY');
+  assert.equal(await page.$eval('#app', (node) => node.getAttribute('aria-label')), 'Neonfinity game');
+  const titleLayout = await page.$eval('#game-title', (node) => {
+    const rect = node.getBoundingClientRect();
+    const parts = [...node.children].map((part) => part.getBoundingClientRect());
+    return { left: rect.left, right: rect.right, partTops: parts.map((part) => part.top) };
+  });
+  assert.ok(titleLayout.left >= 0 && titleLayout.right <= 1280, 'desktop NEONFINITY title fits the viewport');
+  assert.equal(titleLayout.partTops[0], titleLayout.partTops[1], 'NEONFINITY renders as one continuous line');
   const visual = (await snapshot()).visual;
   assert.equal(visual.runnerHead, 'SkinnedMesh', 'the cyberpunk head uses skeletal skinning');
   assert.ok(Math.abs(visual.runnerHeight - 2.75 * 0.75) < 0.0001, 'overall collision height stays unchanged');
@@ -687,6 +697,50 @@ try {
   assert.equal(sameHeightLaneChange.state, 'running');
   console.log('BROWSER_STAGE: platform-lane-side-impact');
 
+  // Outward input at either causeway edge is a hit, even during Boost.
+  const leftEdgeHit = await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setNextRowAt(1e9);
+    game.setPlayer({ lane: 0, x: -2.8, y: 0, slideTime: 0, invulnerable: false, grounded: true, verticalVelocity: 0 });
+    game.setPowerupTimes({ boost: 6 });
+    game.move(-1);
+    return game.getSnapshot();
+  });
+  assert.equal(leftEdgeHit.state, 'running', 'the first left-edge attempt causes instability, not immediate death');
+  assert.ok(leftEdgeHit.stumbleTime > 9.8, 'left-edge input uses the standard ten-second stumble');
+  assert.ok(leftEdgeHit.boostTime > 5.8, 'the fixture really had Boost active');
+  assert.equal(leftEdgeHit.player.lane, 0, 'left-edge damage does not move the runner off the causeway');
+  assert.equal(leftEdgeHit.player.x, -2.8, 'left-edge damage preserves the runner position');
+  assert.equal(leftEdgeHit.visual.shatter.active, false);
+  await page.screenshot({ path: `${output}causeway-edge-impact.png` });
+
+  const leftEdgeFatal = await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.move(-1);
+    return game.getSnapshot();
+  });
+  assert.equal(leftEdgeFatal.state, 'dying', 'a repeated edge attempt during instability is fatal even with Boost');
+  assert.equal(leftEdgeFatal.player.lane, 0);
+  assert.equal(leftEdgeFatal.visual.shatter.active, true);
+
+  const rightEdgeHit = await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start();
+    game.clearEntities();
+    game.setNextRowAt(1e9);
+    game.setPlayer({ lane: 2, x: 2.8, y: 0, slideTime: 0, invulnerable: false, grounded: true, verticalVelocity: 0 });
+    game.move(1);
+    return game.getSnapshot();
+  });
+  assert.equal(rightEdgeHit.state, 'running');
+  assert.ok(rightEdgeHit.stumbleTime > 9.8, 'right-edge input causes the same stumble');
+  assert.equal(rightEdgeHit.player.lane, 2, 'right-edge damage leaves the runner in the right lane');
+  assert.equal(rightEdgeHit.player.x, 2.8);
+  assert.equal(rightEdgeHit.visual.shatter.active, false);
+  console.log('BROWSER_STAGE: causeway-edge-hits');
+
   // Real crossroads rotate the course by 90 degrees without changing local controls.
   const leftTurn = await exerciseTurn('left', -1, 'turn-left');
   assert.equal(leftTurn.probe.queued, true);
@@ -1081,6 +1135,13 @@ try {
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
   await new Promise((resolve) => setTimeout(resolve, 300));
   await page.screenshot({ path: `${output}mobile-menu.png` });
+  const mobileTitle = await page.$eval('#game-title', (node) => {
+    const rect = node.getBoundingClientRect();
+    const parts = [...node.children].map((part) => part.getBoundingClientRect());
+    return { left: rect.left, right: rect.right, partTops: parts.map((part) => part.top) };
+  });
+  assert.ok(mobileTitle.left >= 0 && mobileTitle.right <= 390, 'mobile NEONFINITY title fits the viewport');
+  assert.equal(mobileTitle.partTops[0], mobileTitle.partTops[1], 'mobile title stays on one line');
   const menuBounds = await page.$eval('#start-button', (node) => {
     const rect = node.getBoundingClientRect();
     return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
@@ -1174,7 +1235,7 @@ try {
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/platform-lane-side-impact/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/platform-lane-side-impact/causeway-edge-hits/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
   console.log(`Screenshots: ${output}`);
 } catch (error) {
   const diagnostic = String(error?.stack || error).replace(/\r/g, '').replace(/\n/g, '%0A');

@@ -10,6 +10,15 @@ func _run() -> void:
 	root.add_child(scene)
 	await process_frame
 	await process_frame
+	var title_parts: Array[Label] = []
+	for child in scene.hud.menu.get_children():
+		if child is Label and child.text in ["NEON", "FINITY"]:
+			_assert_rect(child.get_global_rect(), root.get_visible_rect(), "menu title " + child.text)
+			title_parts.append(child)
+	assert(title_parts.size() == 2)
+	assert(title_parts[0].text == "NEON" and title_parts[1].text == "FINITY")
+	assert(is_equal_approx(title_parts[0].position.y, title_parts[1].position.y), "NEONFINITY is one continuous title line")
+	assert(title_parts[0].get_global_rect().end.x <= title_parts[1].position.x + 1.0, "title halves do not overlap")
 	_assert_rect(scene.hud.distance_label.get_global_rect(), root.get_visible_rect(), "distance HUD")
 	scene.hud.update_stats(0, 0, 0, 24.3, 9.0, 8.0, 6.0)
 	assert("CONNECTION UNSTABLE" in scene.hud.status_label.text)

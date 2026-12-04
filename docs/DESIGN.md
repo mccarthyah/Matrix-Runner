@@ -1,4 +1,4 @@
-# MATRIX // RUNNER — Prototype Design
+# NEONFINITY — Prototype Design
 
 ## High concept
 
@@ -16,6 +16,8 @@ An endless runner about escaping an all-seeing simulation. The player does not n
 **Read row → choose lane/action → collect shards → survive acceleration → beat best score → restart.**
 
 The opening is authored to teach the visual language without a separate tutorial: a centre-lane shard trail, a low barrier with a jump-over shard arc, a side-lane trail, a full firewall, then an overhead trace beam. Subsequent rows are selected procedurally.
+
+Lane input is bounded by the causeway, but outward input at an edge is not a silent no-op. Attempting to leave the left or right lane causes the ordinary connection-instability hit while preserving the current lane and position; another hit during recovery is fatal. Boost protects against ordinary obstacles, not course boundaries, so it does not suppress edge damage. Inputs near a junction continue to select a branch instead of causing an ordinary lane/edge action.
 
 ## Obstacle grammar
 
