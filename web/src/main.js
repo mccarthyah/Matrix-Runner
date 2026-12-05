@@ -6,7 +6,7 @@ import {
   BASE_PATTERN_COUNT, TURN_PATTERN_START, JUMP_PAD_VELOCITY,
   DEATH_DURATION, DEATH_SLOW_SCALE, REDUCED_DEATH_DURATION, TURN_INPUT_DISTANCE,
   TURN_BARRIER_OFFSET, TURN_CENTER_OFFSET,
-  CAMERA_TURN_DURATION, TURN_TRAVEL_SCALE, MAGNET_PULL, MAGNET_RANGE, EntityKind,
+  CAMERA_TURN_DURATION, TURN_TRAVEL_SCALE, MAGNET_PULL, MAGNET_RANGE, MAGNET_COLLECT_RADIUS, EntityKind,
   AREA_TRANSITION_LEAD, AREA_TRANSITION_LENGTH, FIRST_AREA_TRANSITION_AT,
   areaTransitionProgress, createPattern, createPostTurnConnectorRows, createPostTurnDetailRows, createPostTurnExitRow, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
   resolveObstacleHit, resolveTurn, scoreFor, speedForDistance, collidesWith, laneForX,
@@ -496,9 +496,18 @@ function updateEntities(travel, delta) {
     if (kind === EntityKind.SHARD && magnetTime > 0) {
       const distanceAhead = PLAYER_Z - entity.position.z;
       if (distanceAhead >= 0 && distanceAhead <= MAGNET_RANGE) {
+        // Home on the runner's chest in all three axes. Leaning on X/Y alone
+        // only pulled shards into the player's lane, where they scrolled past
+        // as a column instead of flying into the body.
+        const target = player.magnetTarget();
+        const offset = target.sub(entity.position);
+        const distance = offset.length();
+        if (distance < MAGNET_COLLECT_RADIUS) {
+          collectShard(entity);
+          continue;
+        }
         const pull = 1 - Math.exp(-delta * MAGNET_PULL);
-        entity.position.x = THREE.MathUtils.lerp(entity.position.x, player.group.position.x, pull);
-        entity.position.y = THREE.MathUtils.lerp(entity.position.y, player.group.position.y + 1.1, pull);
+        entity.position.add(offset.multiplyScalar(pull));
       }
     }
     if (entity.position.z > 13) {
@@ -893,6 +902,16 @@ function installTestHooks() {
       }
       return { joints, vertices };
     },
+    // Test-only bone snapshot in world space, for mirror checks between the two
+    // authored slide clips.
+    sampleBonePositions: (names) => {
+      if (!player.imported) return null;
+      player.model.updateMatrixWorld(true);
+      return Object.fromEntries(names.map((name) => {
+        const bone = player.importedBone(name);
+        return [name, bone.getWorldPosition(new THREE.Vector3()).toArray().map((v) => +v.toFixed(4))];
+      }));
+    },
     // Test-only authored slide contract: the pose must stay low on the floor and
     // travel feet-first down the course, with presentation transforms neutralized
     // so a lean or lane roll cannot be mistaken for the authored clip.
@@ -914,6 +933,7 @@ function installTestHooks() {
       const sample = {
         animation: player.animationName,
         animationTime: player.currentAction?.time ?? 0,
+        slideMirror: player.slideMirror,
         floorGap: bounds.min.y - support,
         top: bounds.max.y - support,
         // Runner-local offsets from the hips, so lane translation cannot skew them.
@@ -955,6 +975,8 @@ function installTestHooks() {
         return {
           animation: name,
           animationTime: time,
+          // These samples neutralize presentation, so report the pose unmirrored.
+          slideMirror: 1,
           floorGap: bounds.min.y - support,
           top: bounds.max.y - support,
           feetX: feet.x - hips.x, feetZ: feet.z - hips.z,
@@ -1046,6 +1068,8 @@ function installTestHooks() {
           lane: player.lane, x: player.group.position.x, y: player.group.position.y, slideTime: player.slideTime,
           grounded: player.grounded, groundHeight: player.groundHeight, verticalVelocity: player.verticalVelocity,
           slideDirection: player.slideDirection,
+          slideMirror: player.slideMirror,
+          animationTime: player.currentAction?.time ?? 0,
           bodyTilt: player.visual.rotation.x, bodyYaw: player.visual.rotation.y, headTilt: player.headPivot.rotation.x,
           leftKnee: player.leftLeg.userData.lowerPivot.rotation.x,
           rightKnee: player.rightLeg.userData.lowerPivot.rotation.x,
@@ -1076,6 +1100,7 @@ function installTestHooks() {
           },
           character: {
             imported: player.imported,
+            scaleX: player.visual.scale.x,
             asset: player.imported ? player.assetName : 'procedural-fallback',
             authoredAnimation: player.authoredAnimation === true,
             animationTracks: Object.fromEntries(Object.entries(player.actions || {})
