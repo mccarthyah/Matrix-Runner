@@ -1672,9 +1672,12 @@ try {
   });
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
-    return Math.abs(pose.bodyTilt) < 0.1 && Math.abs(pose.bodyYaw) < 0.05 && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideLeft';
+    // Wait for the procedural pose driver to settle too; the authored clip starts
+    // immediately while the fallback limbs are still easing.
+    return Math.abs(pose.bodyTilt) < 0.1 && Math.abs(pose.bodyYaw) < 0.05
+      && pose.rightKnee < pose.leftKnee - 1
+      && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideLeft';
   });
-  await new Promise((resolve) => setTimeout(resolve, 120));
   const mobileLeftPlayer = (await snapshot()).player;
   assert.equal(mobileLeftPlayer.slideDirection, -1);
   assert.ok(mobileLeftPlayer.rightKnee < mobileLeftPlayer.leftKnee - 1,
