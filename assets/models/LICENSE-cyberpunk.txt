@@ -9,14 +9,15 @@ locally for both the Godot and WebGL editions:
 
 1. cyberpunk_runner_animated.glb is the preferred asset. It preserves the
    supplied cyberpunk_character_with_idle-run-slide-jump.glb mesh, materials,
-   rig, binary animation samples, attribution metadata, and A-pose. Its
-   full-body Idle-loop, Run-loop, Jump, and Slide clips are renamed to the
-   game's canonical Idle, Run, Jump, SlideLeft, and SlideRight names; both
-   slide names reference the same authored motion. Gameplay owns grounding,
-   lane travel, and ballistic jump height, so hips_00 translation tracks are
-   removed from these five normalized clips while all 52 authored rotation
-   channels are retained. tools/prepare_authored_runner_asset.mjs documents
-   and reproduces these changes without resampling the source animation.
+   rig, attribution metadata, and A-pose. Its full-body Idle-loop, Run-loop,
+   Jump, and Slide clips are renamed to the game's canonical Idle, Run, Jump,
+   SlideLeft, and SlideRight names; the two slide names contain mirrored
+   copies of the authored motion with -90/+90 degrees baked into the hips
+   rotation track. Gameplay owns grounding, lane travel, and ballistic jump
+   height, so hips_00 translation tracks are removed from these five normalized
+   clips while all 52 authored rotation channels are retained.
+   tools/prepare_authored_runner_asset.mjs documents and reproduces these
+   changes without resampling the source animation.
 
 2. cyberpunk_runner.glb remains available as the previous-animation fallback.
    It has semantic mesh-node labels and five added procedural skeletal clips:

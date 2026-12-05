@@ -1445,7 +1445,7 @@ func _run_smoke_test() -> void:
 	assert(player.animation_name == "SlideLeft")
 	assert(player.head_pivot.rotation.x < -1.2) # Head tucked forward.
 	assert(player.slide_direction == -1)
-	assert(player.visual.rotation.y < -0.95)
+	assert(absf(player.visual.rotation.y) < 0.05)
 	assert(player.right_knee.rotation.x < player.left_knee.rotation.x - 1.0)
 	assert(player.right_leg.rotation.x > 0.7) # Raised thigh makes the knee visible.
 	var left_pose := {
@@ -1468,9 +1468,9 @@ func _run_smoke_test() -> void:
 	for i in 12:
 		await get_tree().physics_frame
 	assert(player.slide_direction == -1)
-	assert(player.visual.rotation.y < -0.95)
+	assert(absf(player.visual.rotation.y) < 0.05)
 	assert(player.right_knee.rotation.x < player.left_knee.rotation.x - 1.0)
-	# Right slide mirrors every articulated limb and the lateral body yaw.
+	# Right slide mirrors every articulated limb; its slide turn is baked into the authored clip.
 	player.lane = 2
 	player.position = Vector3(2.8, 0, PLAYER_Z)
 	player.slide_time = 0.0
@@ -1479,10 +1479,10 @@ func _run_smoke_test() -> void:
 		await get_tree().physics_frame
 	assert(player.slide_direction == 1)
 	assert(player.animation_name == "SlideRight")
-	assert(player.visual.rotation.y > 0.95)
+	assert(absf(player.visual.rotation.y) < 0.05)
 	assert(player.left_knee.rotation.x < player.right_knee.rotation.x - 1.0)
 	assert(player.left_leg.rotation.x > 0.7)
-	assert(absf(player.visual.rotation.y + float(left_pose.yaw)) < 0.03)
+	assert(absf(player.visual.rotation.y - float(left_pose.yaw)) < 0.05) # slide yaw is baked into the authored clip
 	assert(absf(player.left_leg.rotation.x - float(left_pose.right_thigh)) < 0.03)
 	assert(absf(player.right_leg.rotation.x - float(left_pose.left_thigh)) < 0.03)
 	assert(absf(player.left_knee.rotation.x - float(left_pose.right_knee)) < 0.03)
@@ -1501,7 +1501,7 @@ func _run_smoke_test() -> void:
 	for i in 12:
 		await get_tree().physics_frame
 	assert(player.slide_direction == 1)
-	assert(player.visual.rotation.y > 0.95)
+	assert(absf(player.visual.rotation.y) < 0.05)
 	assert(player.left_knee.rotation.x < player.right_knee.rotation.x - 1.0)
 	# Balanced neon bloom reaches glyphs without obscuring halos or signs.
 	assert(world.atmosphere.glow_enabled)
