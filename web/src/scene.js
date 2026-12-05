@@ -626,6 +626,9 @@ export class Runner {
     this.modelPivotZ = normalizedCenter.z;
 
     this.importedHeadBone = this.importedBone('head_05');
+    // Magnet shards home on the runner's chest, which is what makes them land
+    // on the body instead of lining up in the lane.
+    this.importedChestBone = this.importedBone('spine3_03') || this.importedHeadBone;
     this.head = this.model.getObjectByName('CPD_Head_CPD_0');
     this.torso = this.model.getObjectByName('CPD_Body_CPD_0');
     this.hood = this.model.getObjectByName('CPD_Hood_CPP_0');
@@ -655,18 +658,39 @@ export class Runner {
 
   updateImportedAnimation(delta, speed, sliding, airborne, running) {
     if (!this.imported) return;
+    // Both slides play the accepted right-directed pose; the left lane mirrors
+    // the model instead of using a different clip.
     const name = sliding
-      ? (this.slideDirection > 0 ? 'SlideRight' : 'SlideLeft')
+      ? 'SlideRight'
       : airborne ? 'Jump' : running ? 'Run' : 'Idle';
     if (name === 'Run') {
       this.actions.Run.setEffectiveTimeScale((7.5 + speed * 0.12) * this.actions.Run.getClip().duration / (Math.PI * 2));
-    } else if (this.authoredAnimation && (name === 'SlideLeft' || name === 'SlideRight')) {
+    } else if (this.authoredAnimation && name === 'SlideRight') {
       this.actions[name].setEffectiveTimeScale(this.actions[name].getClip().duration / 0.78);
     } else {
       this.actions[name].setEffectiveTimeScale(1);
     }
+    if (this.restartSlideClip && name === 'SlideRight') {
+      // A fresh slide always plays from the top of the accepted clip.
+      this.restartSlideClip = false;
+      const action = this.actions[name];
+      action.reset();
+      action.enabled = true;
+      action.setEffectiveWeight(1);
+      action.play();
+      this.currentAction = action;
+      this.animationName = name;
+    }
     this.playImportedAnimation(name);
     this.mixer.update(delta);
+  }
+
+  // Magnet target: the runner's chest in world space. Shards home here so they
+  // converge on the body rather than on the lane centre.
+  magnetTarget() {
+    const bone = this.importedChestBone || this.importedHeadBone;
+    if (bone) return bone.getWorldPosition(new THREE.Vector3());
+    return this.group.position.clone().add(new THREE.Vector3(0, 1.1, 0));
   }
 
   gear(mesh) {
@@ -768,6 +792,11 @@ export class Runner {
     this.powerupTime = 0;
     this.magnetActive = false;
     this.boostActive = false;
+    // The accepted authored slide is the right-directed pose. A hard slide to
+    // the left plays that same clip with the model mirrored, which is an exact
+    // mirror image of the pose rather than a different animation.
+    this.slideMirror = 1;
+    this.restartSlideClip = false;
   }
 
   limb(position, leg) {
@@ -927,6 +956,8 @@ export class Runner {
     this.turnYaw = 0;
     this.visual.rotation.set(0, 0, 0);
     this.visual.position.set(0, 0, 0);
+    this.visual.scale.x = 1;
+    this.restartSlideClip = false;
     this.headPivot.rotation.set(0, 0, 0);
     this.powerupTime = 0;
     this.magnetActive = false;
@@ -986,6 +1017,16 @@ export class Runner {
       return false;
     }
     if (this.lane !== 1) this.slideDirection = this.lane === 0 ? -1 : 1;
+    // Both lanes share one authored clip, so a repeat slide has to restart its
+    // action explicitly; otherwise it would resume wherever it left off.
+    this.restartSlideClip = true;
+    // The pose is a mirror image of the other lane, so the flip and the slide yaw
+    // snap immediately: easing them would flip the runner through a half-turn and
+    // read as a twist into the lane being left.
+    if (this.authoredAnimation) {
+      this.slideMirror = this.slideDirection < 0 ? -1 : 1;
+      this.visual.scale.x = this.slideMirror;
+    }
     this.slideTime = 0.78;
     return true;
   }
@@ -1011,7 +1052,10 @@ export class Runner {
     const running = this.enabled && this.grounded && !sliding;
     const swing = running ? Math.sin(this.runTime) * 0.85 : 0;
     const poseBlend = 1 - Math.exp(-delta * 20);
-    const mirrorSlide = sliding && this.slideDirection > 0;
+    // For the authored clip both lanes play the one accepted pose and the left
+    // lane mirrors the model, so the pose driver keeps that pose. The procedural
+    // fallback has no authored clip to mirror, so it keeps its lane mirroring.
+    const mirrorSlide = sliding && !this.authoredAnimation && this.slideDirection > 0;
     const raiseLeft = sliding && mirrorSlide;
     const raiseRight = sliding && !mirrorSlide;
     const leftThighTarget = airborne ? -JUMP_STRIDE_ANGLE : raiseLeft ? 1.35 : sliding ? 0.55 : -swing * 0.78;
@@ -1058,11 +1102,23 @@ export class Runner {
         ? this.slideDirection * Math.PI / 2
         : this.slideDirection;
     const targetYaw = (sliding ? slideYaw : running ? Math.sin(this.runTime) * 0.055 : 0) + this.turnYaw;
-    this.visual.rotation.y = THREE.MathUtils.lerp(this.visual.rotation.y, targetYaw, poseBlend);
+    // A mirrored slide snaps its yaw with the flip; easing it would sweep the
+    // model through a half-turn while it is already reflected.
+    this.visual.rotation.y = sliding && this.authoredAnimation
+      ? targetYaw
+      : THREE.MathUtils.lerp(this.visual.rotation.y, targetYaw, poseBlend);
     const targetY = sliding
       ? (this.authoredAnimation ? 0 : 0.16)
       : running ? Math.abs(Math.sin(this.runTime)) * 0.045 : this.enabled ? 0 : Math.sin(time * 1.2) * 0.025;
     this.visual.position.y = THREE.MathUtils.lerp(this.visual.position.y, targetY, 1 - Math.exp(-delta * 15));
+    // Mirror bookkeeping for the authored slide: the left lane is the mirrored
+    // image of the accepted right-directed pose. Remember the outward direction
+    // so a centre-lane slide inherits the lane the runner came from.
+    if (!sliding && this.authoredAnimation) {
+      this.slideMirror = THREE.MathUtils.lerp(this.slideMirror, 1, 1 - Math.exp(-delta * 24));
+      if (Math.abs(this.slideMirror) < 0.04) this.slideMirror = 1;
+    }
+    this.visual.scale.x = this.slideMirror;
     const laneLean = (LANES[this.lane] - this.group.position.x) * -0.07;
     const targetRoll = laneLean + this.turnYaw * 0.18 + (running ? Math.sin(this.runTime) * 0.018 : 0);
     this.visual.rotation.z = THREE.MathUtils.lerp(this.visual.rotation.z, targetRoll, 1 - Math.exp(-delta * 10));
