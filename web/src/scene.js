@@ -1041,11 +1041,17 @@ export class Runner {
 
     // Tuck the head forward relative to the reclined torso, not head-first.
     this.headPivot.rotation.x = THREE.MathUtils.lerp(this.headPivot.rotation.x, sliding ? -1.4 : 0, poseBlend);
-    const targetTilt = sliding ? 1.0 : this.enabled ? -0.08 : 0;
+    // The authored slide already reclines the runner onto the lane, so it owns
+    // the slide tilt. Adding the procedural recliner on top of it sank the body
+    // through the floor and read as an extra twist.
+    const targetTilt = sliding
+      ? (this.authoredAnimation ? 0 : 1.0)
+      : this.enabled ? -0.08 : 0;
     this.visual.rotation.x = THREE.MathUtils.lerp(this.visual.rotation.x, targetTilt, poseBlend);
-    // The preferred authored clips carry their mirrored ±90° slide turn in the
-    // hips track. Preserve the established ±1 radian pose for the procedural
-    // rig and apply ±90° when only the older imported clip is available.
+    // The authored clips carry the slide orientation in the hips track: the
+    // slide runs feet-forward down the course. Preserve the established ±1
+    // radian pose for the procedural rig and apply ±90° when only the older
+    // imported clip is available.
     const slideYaw = this.authoredAnimation
       ? 0
       : this.imported
@@ -1053,7 +1059,9 @@ export class Runner {
         : this.slideDirection;
     const targetYaw = (sliding ? slideYaw : running ? Math.sin(this.runTime) * 0.055 : 0) + this.turnYaw;
     this.visual.rotation.y = THREE.MathUtils.lerp(this.visual.rotation.y, targetYaw, poseBlend);
-    const targetY = sliding ? 0.16 : running ? Math.abs(Math.sin(this.runTime)) * 0.045 : this.enabled ? 0 : Math.sin(time * 1.2) * 0.025;
+    const targetY = sliding
+      ? (this.authoredAnimation ? 0 : 0.16)
+      : running ? Math.abs(Math.sin(this.runTime)) * 0.045 : this.enabled ? 0 : Math.sin(time * 1.2) * 0.025;
     this.visual.position.y = THREE.MathUtils.lerp(this.visual.position.y, targetY, 1 - Math.exp(-delta * 15));
     const laneLean = (LANES[this.lane] - this.group.position.x) * -0.07;
     const targetRoll = laneLean + this.turnYaw * 0.18 + (running ? Math.sin(this.runTime) * 0.018 : 0);

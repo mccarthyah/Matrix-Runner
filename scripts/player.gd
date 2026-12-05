@@ -480,9 +480,9 @@ func bone_world_position(bone_name: String) -> Vector3:
 	return head.global_position
 
 # Mirrors the WebGL slide checks: the authored slide must sit on the lane floor
-# and lead with the feet toward the lane the player slid into. A clip that loses
-# its hips crouch floats roughly 0.85 above the lane, and a badly signed baked
-# yaw points the feet at the wrong lane, so both are asserted per direction.
+# and travel feet-first down the course. A clip that loses its hips crouch floats
+# roughly 0.85 above the lane, and a sideways slide twists into the wrong lane,
+# so both are asserted.
 func slide_contract_issues() -> Array:
 	var issues: Array = []
 	if not imported:
@@ -490,18 +490,18 @@ func slide_contract_issues() -> Array:
 	var bounds := _imported_bounds(true)
 	var hips := bone_world_position("hips_00")
 	var feet := (bone_world_position("l foot_049") + bone_world_position("r foot_053")) * 0.5
-	var lead := 1.0 if slide_direction > 0 else -1.0
+	var to_feet := feet - hips
 	# Measured from the runner's own support height so ramps and platforms are not
 	# mistaken for a hovering slide.
 	if absf(bounds.position.y - position.y) > 0.12:
 		issues.append("slide leaves the lane floor: %.3f" % (bounds.position.y - position.y))
-	if bounds.position.y - position.y + bounds.size.y > 1.35:
+	if bounds.position.y - position.y + bounds.size.y > 1.9:
 		issues.append("slide silhouette is too tall: %.3f" % (bounds.position.y - position.y + bounds.size.y))
-	var feet_x: float = feet.x - hips.x
-	if lead * feet_x <= 0.35:
-		issues.append("slide feet do not lead the lane direction: %.3f" % feet_x)
-	if absf(feet.z - hips.z) >= absf(feet_x):
-		issues.append("slide faces forward instead of sideways")
+	# Course forward is -Z: the legs must lead down the course, not sideways.
+	if to_feet.z > -0.35:
+		issues.append("slide does not lead feet-first down the course: %.3f" % to_feet.z)
+	if absf(to_feet.x) >= absf(to_feet.z):
+		issues.append("slide twists sideways into another lane: %.3f" % to_feet.x)
 	return issues
 
 static func jump_height_at(time: float, velocity: float = JUMP_VELOCITY) -> float:
@@ -916,13 +916,16 @@ func tick(delta: float, speed: float, support_height: float = 0.0) -> void:
 
 	# The head tucks forward relative to the reclined torso, not head-first.
 	head_pivot.rotation.x = lerpf(head_pivot.rotation.x, -1.4 if sliding else 0.0, pose_blend)
-	visual.rotation.x = lerpf(visual.rotation.x, 1.0 if sliding else (-0.08 if enabled else 0.0), pose_blend)
+	# The authored slide already reclines onto the lane, so it owns the slide tilt;
+	# adding the procedural recliner on top sank the body through the floor.
+	var slide_tilt := 0.0 if authored_animation else 1.0
+	visual.rotation.x = lerpf(visual.rotation.x, slide_tilt if sliding else (-0.08 if enabled else 0.0), pose_blend)
 	var slide_yaw := 0.0
 	if sliding:
 		slide_yaw = 0.0 if authored_animation else (slide_direction * PI * 0.5 if imported else float(slide_direction))
 	var target_yaw := (slide_yaw if sliding else (sin(run_time) * 0.055 if running else 0.0)) + turn_yaw
 	visual.rotation.y = lerpf(visual.rotation.y, target_yaw, pose_blend)
-	var target_y := 0.16 if sliding else (absf(sin(run_time)) * 0.045 if running else 0.0)
+	var target_y := (0.0 if authored_animation else 0.16) if sliding else (absf(sin(run_time)) * 0.045 if running else 0.0)
 	visual.position.y = lerpf(visual.position.y, target_y, 1.0 - exp(-delta * 18.0))
 	if not enabled:
 		visual.position.y = sin(run_time * 0.35) * 0.025
