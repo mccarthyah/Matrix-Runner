@@ -1310,19 +1310,25 @@ try {
     game.clearEntities();
     const initialArea = game.getSnapshot().area;
     game.setNextTurnAt(Number.POSITIVE_INFINITY);
-    const fifth = game.spawnDirectedRow(5);
-    game.clearEntities();
-    const seventh = game.spawnDirectedRow(7);
-    game.clearEntities();
-    const tenth = game.spawnDirectedRow(10);
-    game.clearEntities();
-    const twentieth = game.spawnDirectedRow(20);
-    game.clearEntities();
-    game.setNextTurnAt(0);
-    const thresholdTurn = game.spawnDirectedRow(7);
-    const scheduledState = game.getDirectorState();
-    return { initialArea, fifth, seventh, tenth, twentieth, thresholdTurn,
-      thresholdConsumed: !Number.isFinite(scheduledState.nextTurnAt) };
+    const previousRandom = Math.random;
+    Math.random = () => 0.3; // Deterministic ordinary rows for the cadence assertions.
+    try {
+      const fifth = game.spawnDirectedRow(5);
+      game.clearEntities();
+      const seventh = game.spawnDirectedRow(7);
+      game.clearEntities();
+      const tenth = game.spawnDirectedRow(10);
+      game.clearEntities();
+      const twentieth = game.spawnDirectedRow(20);
+      game.clearEntities();
+      game.setNextTurnAt(0);
+      const thresholdTurn = game.spawnDirectedRow(7);
+      const scheduledState = game.getDirectorState();
+      return { initialArea, fifth, seventh, tenth, twentieth, thresholdTurn,
+        thresholdConsumed: !Number.isFinite(scheduledState.nextTurnAt) };
+    } finally {
+      Math.random = previousRandom;
+    }
   });
   assert.equal(directedPowerups.initialArea.name, 'NEON CAUSEWAY', 'restart resets the area sequence');
   assert.equal(directedPowerups.initialArea.hud, 'SECTOR 07 // NEON CAUSEWAY');

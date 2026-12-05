@@ -585,7 +585,7 @@ function updateCamera(delta) {
     camera.lookAt(0, 1.35, -7);
     return;
   }
-  const laneFollow = camera.aspect < 0.8 ? 0.85 : 0.17;
+  const laneFollow = camera.aspect < 0.8 ? 0.92 : 0.17;
   const centre = courseRoot.localToWorld(new THREE.Vector3(0, 0, PLAYER_Z));
   const runnerPosition = player.group.getWorldPosition(new THREE.Vector3());
   const base = centre.clone().lerp(runnerPosition, laneFollow);
