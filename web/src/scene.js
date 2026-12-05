@@ -1190,6 +1190,13 @@ export class RecoveryGlyphs {
   }
 }
 
+// Jump-pad launch arrow: two bars swept like a chevron standing on the ramp so
+// the arrowhead points up (and, in perspective, away from the runner).
+const LAUNCH_ARROW_SWEEP = Math.PI * 0.25;
+const LAUNCH_ARROW_THICKNESS = 0.05;
+const LAUNCH_ARROW_Y = 0.34;
+const LAUNCH_ARROW_SIZE = 0.72;
+
 export class EntityFactory {
   constructor() {
     this.dark = material(0x030814, 0x001538, 0.5);
@@ -1293,13 +1300,15 @@ export class EntityFactory {
   jumpPad(group, length) {
     box(group, [0, 0.035, 0], [2.35, 0.07, length], this.platformTop);
     for (const x of [-1.14, 1.14]) box(group, [x, 0.09, 0], [0.055, 0.055, length], this.jumpPadGlow);
+    // Up-pointing chevrons on the launch ramp. The previous pair lay flat like an
+    // inverted V, which read as an arrow pointing back at the runner.
     for (const z of [-0.9, 0, 0.9]) {
       for (const side of [-1, 1]) {
-        const chevron = box(group, [side * 0.27, 0.105, z], [0.72, 0.035, 0.13], this.jumpPadGlow);
-        chevron.rotation.y = side * Math.PI * 0.25;
+        const arrow = box(group, [side * 0.26, LAUNCH_ARROW_Y, z], [LAUNCH_ARROW_SIZE, LAUNCH_ARROW_THICKNESS, LAUNCH_ARROW_THICKNESS], this.jumpPadGlow);
+        arrow.rotation.z = -side * LAUNCH_ARROW_SWEEP;
       }
     }
-    label(group, 'LAUNCH', [0, 0.34, length * 0.5 - 0.1], [1.7, 0.55], '#8fffc1');
+    label(group, 'LAUNCH', [0, 0.2, length * 0.5 - 0.16], [1.7, 0.55], '#8fffc1');
   }
 
   runway(group, height, length) {
