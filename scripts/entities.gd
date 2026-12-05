@@ -3,6 +3,11 @@ extends Node3D
 
 const SIGN_HDR_GAIN := 1.35
 const SHARD_HALO_OPACITY := 0.75
+# Jump-pad launch arrow: a chevron standing on the ramp whose peak points up.
+const LAUNCH_ARROW_SWEEP := PI * 0.25
+const LAUNCH_ARROW_THICKNESS := 0.05
+const LAUNCH_ARROW_Y := 0.34
+const LAUNCH_ARROW_SIZE := 0.72
 
 enum Kind { BARRIER, BEAM, WALL, SHARD, MAGNET, BOOST, RAMP, PLATFORM, TURN, JUMP_PAD, RUNWAY }
 
@@ -217,11 +222,13 @@ func _build_jump_pad() -> void:
 	_box(Vector3(0, 0.035, 0), Vector3(2.35, 0.07, section_length), platform_mat)
 	for x in [-1.14, 1.14]:
 		_box(Vector3(x, 0.09, 0), Vector3(0.055, 0.055, section_length), jump_mat)
+	# Up-pointing chevrons on the launch ramp. Lying flat they read as an arrow
+	# pointing back at the runner, so each pair stands up and sweeps to a peak.
 	for z in [-0.9, 0.0, 0.9]:
 		for side in [-1, 1]:
-			var chevron := _box(Vector3(side * 0.27, 0.105, z), Vector3(0.72, 0.035, 0.13), jump_mat)
-			chevron.rotation.y = side * PI * 0.25
-	_turn_label("LAUNCH", Vector3(0, 0.34, section_length * 0.5 - 0.1), Color("8fffc1"))
+			var arrow := _box(Vector3(side * 0.26, LAUNCH_ARROW_Y, z), Vector3(LAUNCH_ARROW_SIZE, LAUNCH_ARROW_THICKNESS, LAUNCH_ARROW_THICKNESS), jump_mat)
+			arrow.rotation.z = -side * LAUNCH_ARROW_SWEEP
+	_turn_label("LAUNCH", Vector3(0, 0.2, section_length * 0.5 - 0.16), Color("8fffc1"))
 
 func _build_runway() -> void:
 	# A tall firewall whose broad illuminated top is a real running surface.
