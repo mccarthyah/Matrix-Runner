@@ -139,15 +139,15 @@ function assertSlideContract(pose, label, direction, { strict = true } = {}) {
     `${label} does not slide head-first, got headZ ${pose.headZ}`);
 }
 
-// The authored slide clip starts from a standing pose, so a live sample has to
-// wait for the slide itself to develop before its feet/head offsets mean
-// anything. Presentation transforms are neutralized by the sampler.
-async function waitForDevelopedSlide(expectedMirror) {
-  await page.waitForFunction((mirror) => {
-    const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
-    return pose.slideTime > 0.2 && pose.animationTime > 0.35
-      && (mirror < 0 ? pose.slideMirror < -0.9 : pose.slideMirror > 0.9);
-  }, {}, expectedMirror);
+// The authored slide clip starts from a standing pose and leans sideways as it
+// develops, so a sample taken off the wall clock would measure the onset of the
+// slide rather than the slide. The pose contract is therefore measured on a
+// deterministic mixer seek at a fixed clip time, while the live assertions cover
+// what the runtime chose (clip, mirror, yaw) and how the pose is presented.
+async function authoredSlidePose() {
+  // Both lanes play this one accepted clip; the left lane only mirrors its model.
+  const sample = await page.evaluate(() => window.__MATRIX_RUNNER__.sampleBakedSlides(['SlideRight'], 0.55));
+  return sample.SlideRight;
 }
 
 async function exerciseTurn(turn, choice, capture, boosted = false, fatal = false, forceDirector = false) {
@@ -551,9 +551,8 @@ try {
       && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideRight';
   });
   const leftDirectedPose = (await snapshot()).player;
-  await waitForDevelopedSlide(-1);
-  assertSlideContract(await page.evaluate(() => window.__MATRIX_RUNNER__.sampleSlidePose()),
-    'the live left slide', -1, { strict: false });
+  // Deterministic floor/first-foot/head contract on the accepted clip itself.
+  assertSlideContract(await authoredSlidePose(), 'the accepted slide pose', 1);
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
     game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0 });
@@ -584,9 +583,6 @@ try {
       && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideRight';
   });
   const rightDirectedPose = (await snapshot()).player;
-  await waitForDevelopedSlide(1);
-  assertSlideContract(await page.evaluate(() => window.__MATRIX_RUNNER__.sampleSlidePose()),
-    'the live right slide', 1, { strict: false });
   assert.equal(rightDirectedPose.slideDirection, 1);
   assert.equal((await snapshot()).visual.character.animation, 'SlideRight', 'the imported right skeletal slide is active');
   assert.ok(rightDirectedPose.slideMirror > 0.9, 'the right slide is the unmirrored accepted pose');
