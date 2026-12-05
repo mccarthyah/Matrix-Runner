@@ -893,6 +893,79 @@ function installTestHooks() {
       }
       return { joints, vertices };
     },
+    // Test-only authored slide contract: the pose must stay low on the floor and
+    // the feet must lead toward the lane the player slid into.
+    sampleSlidePose: () => {
+      if (!player.imported) return null;
+      player.model.updateMatrixWorld(true);
+      const point = new THREE.Vector3();
+      const bounds = player.importedBounds();
+      const hips = player.importedBone('hips_00').getWorldPosition(new THREE.Vector3());
+      const feet = player.importedBone('l foot_049').getWorldPosition(point.clone())
+        .add(player.importedBone('r foot_053').getWorldPosition(new THREE.Vector3()))
+        .multiplyScalar(0.5);
+      const head = player.importedHeadBone.getWorldPosition(new THREE.Vector3());
+      // Measured from the runner's own support height so ramps and platforms
+      // are not mistaken for a hovering slide.
+      const support = player.group.position.y;
+      return {
+        animation: player.animationName,
+        animationTime: player.currentAction?.time ?? 0,
+        floorGap: bounds.min.y - support,
+        top: bounds.max.y - support,
+        // Runner-local offsets from the hips, so lane translation cannot skew them.
+        feetX: feet.x - hips.x, feetZ: feet.z - hips.z,
+        headX: head.x - hips.x, headZ: head.z - hips.z,
+      };
+    },
+    // Test-only deterministic comparison of the two baked slide clips. Both are
+    // sampled from one support snapshot and with the presentation transform
+    // neutralized: lane roll and body tilt are not mirror-symmetric, so they must
+    // not leak into a comparison of the authored clips themselves.
+    sampleBakedSlides: (names, time) => {
+      if (!player.imported) return null;
+      const previous = player.currentAction;
+      const presentation = player.visual.rotation.clone();
+      player.visual.rotation.set(0, 0, 0);
+      player.visual.updateMatrixWorld(true);
+      // The runner's own support height: ramps and platforms are not hovering.
+      const support = player.group.position.y;
+      const point = new THREE.Vector3();
+      const sample = (name) => {
+        const action = player.actions[name];
+        player.mixer.stopAllAction();
+        action.reset();
+        action.setEffectiveWeight(1);
+        action.setEffectiveTimeScale(1);
+        action.play();
+        player.mixer.setTime(time);
+        player.model.updateMatrixWorld(true);
+        const bounds = player.importedBounds();
+        const hips = player.importedBone('hips_00').getWorldPosition(new THREE.Vector3());
+        const feet = player.importedBone('l foot_049').getWorldPosition(point.clone())
+          .add(player.importedBone('r foot_053').getWorldPosition(new THREE.Vector3()))
+          .multiplyScalar(0.5);
+        return {
+          animation: name,
+          animationTime: time,
+          floorGap: bounds.min.y - support,
+          top: bounds.max.y - support,
+          feetX: feet.x - hips.x, feetZ: feet.z - hips.z,
+        };
+      };
+      try {
+        return Object.fromEntries(names.map((name) => [name, sample(name)]));
+      } finally {
+        player.mixer.stopAllAction();
+        if (previous) {
+          previous.reset();
+          previous.setEffectiveWeight(1);
+          previous.play();
+        }
+        player.visual.rotation.copy(presentation);
+        player.visual.updateMatrixWorld(true);
+      }
+    },
     getSnapshot: () => {
       const headScreen = (player.importedHeadBone || player.head).getWorldPosition(new THREE.Vector3()).project(camera);
       const centerScreen = player.group.getWorldPosition(new THREE.Vector3())

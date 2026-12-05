@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 /**
  * Normalize the authored clips and bake the mirrored slide direction.
+ * The authored hips crouch is kept, but a hips track that would add lateral or
+ * forward root motion is rejected because gameplay owns lane and course travel.
  * Usage: node tools/prepare_authored_runner_asset.mjs input.glb [output.glb]
  */
 import fs from 'node:fs';
@@ -33,16 +35,17 @@ for (const name of requiredSources) {
   if (!clip) throw new Error(`Missing authored clip: ${name}`);
   if ((clip.channels || []).length < 50) throw new Error(`${name} is not a full-body clip`);
 }
-function withoutRootMotion(clip, name) {
-  return {
-    ...clip,
-    name,
-    // Gameplay owns lane/forward travel, grounding, and ballistic jump height.
-    // Keep every authored bone rotation but no independent hips translation.
-    channels: clip.channels.filter((channel) => channel.target.path !== 'translation'
-      || gltf.nodes[channel.target.node]?.name !== 'hips_00'),
-  };
+const hipsIndex = gltf.nodes.findIndex((node) => node.name === 'hips_00');
+if (hipsIndex < 0) throw new Error('Missing hips_00 node');
+// The armature carries the Sketchfab -90-degree X basis, so the hips node's
+// parent-local +Z axis is world vertical for every clip.
+const HIPS_REST = gltf.nodes[hipsIndex].translation || [0, 0, 0];
+
+/** Channel order in the source clip; translation is planned separately. */
+function channelOrder(clip, nodeIndex, path) {
+  return clip.channels.findIndex((channel) => channel.target.node === nodeIndex && channel.target.path === path);
 }
+
 function appendAccessor(componentType, count, type, values) {
   const raw = Buffer.from(values.buffer, values.byteOffset, values.byteLength);
   const padding = (4 - (binary.length % 4)) % 4;
@@ -54,16 +57,16 @@ function appendAccessor(componentType, count, type, values) {
   gltf.bufferViews.push({ buffer: 0, byteOffset, byteLength: raw.length });
   return gltf.accessors.push({ bufferView, componentType, count, type }) - 1;
 }
-function readFloatAccessor(index) {
+function readFloatAccessor(index, type = 'VEC4') {
   const accessor = gltf.accessors[index];
-  if (accessor.componentType !== 5126 || accessor.type !== 'VEC4' || accessor.bufferView === undefined) {
-    throw new Error('Slide rotation output is not a float VEC4 accessor');
+  if (accessor.componentType !== 5126 || accessor.type !== type || accessor.bufferView === undefined) {
+    throw new Error(`Expected a float ${type} accessor`);
   }
   const view = gltf.bufferViews[accessor.bufferView];
-  const offset = view.byteOffset + (accessor.byteOffset || 0);
+  const offset = (view.byteOffset || 0) + (accessor.byteOffset || 0);
   return {
     accessor,
-    values: new Float32Array(binary.buffer, binary.byteOffset + offset, accessor.count * 4),
+    values: new Float32Array(binary.buffer, binary.byteOffset + offset, accessor.count * (type === 'VEC4' ? 4 : 3)),
   };
 }
 function multiplyQuaternion(a, b) {
@@ -78,57 +81,94 @@ function multiplyQuaternion(a, b) {
   const length = Math.hypot(...q) || 1;
   return q.map((value) => value / length);
 }
+/**
+ * Keep the authored hips translation, which is the clip's vertical crouch/bob:
+ * the armature carries a -90-degree X basis, so the hips node's local Z is world
+ * vertical. Refuse to ship a clip whose hips track also slides sideways or
+ * forward, because gameplay owns lane travel and course distance.
+ */
+function withAuthoredHips(clip, name) {
+  const index = channelOrder(clip, hipsIndex, 'translation');
+  if (index < 0) return { ...clip, name };
+  const sampler = clip.samplers[clip.channels[index].sampler];
+  const { values } = readFloatAccessor(sampler.output, 'VEC3');
+  for (let offset = 0; offset < values.length; offset += 3) {
+    // Local X/Y are the ground plane for this skeleton; only local Z may move.
+    if (Math.abs(values[offset] - HIPS_REST[0]) > 1e-3
+      || Math.abs(values[offset + 1] - HIPS_REST[1]) > 1e-3) {
+      throw new Error(`${clip.name} hips translation adds lateral or forward root motion`);
+    }
+  }
+  return { ...clip, name };
+}
+/** Vertical travel of the authored hips track in source units (local Z is up). */
+function hipsDrop(clip) {
+  const index = channelOrder(clip, hipsIndex, 'translation');
+  if (index < 0) return 0;
+  const { values } = readFloatAccessor(clip.samplers[clip.channels[index].sampler].output, 'VEC3');
+  let low = Infinity;
+  let high = -Infinity;
+  for (let offset = 2; offset < values.length; offset += 3) {
+    low = Math.min(low, values[offset]);
+    high = Math.max(high, values[offset]);
+  }
+  return high - low;
+}
 function withSlideTurn(clip, name, turnAngle) {
-  const hipsNode = gltf.nodes.findIndex((node) => node.name === 'hips_00');
-  if (hipsNode < 0) throw new Error('Missing hips_00 node');
-  const hipsChannel = clip.channels.find((channel) => channel.target.node === hipsNode && channel.target.path === 'rotation');
-  if (!hipsChannel) throw new Error(`${clip.name} is missing its hips_00 rotation channel`);
-  const sourceSampler = clip.samplers[hipsChannel.sampler];
-  const { accessor, values } = readFloatAccessor(sourceSampler.output);
+  const index = channelOrder(clip, hipsIndex, 'rotation');
+  if (index < 0) throw new Error(`${clip.name} is missing its hips_00 rotation channel`);
+  const sampler = clip.samplers[clip.channels[index].sampler];
+  const { accessor, values } = readFloatAccessor(sampler.output);
   const half = turnAngle / 2;
   // The source model uses a -90-degree armature X rotation, so glTF parent
   // local Z is world vertical. Rotate both slide clips around that parent axis.
   const turn = [0, 0, Math.sin(half), Math.cos(half)];
   const turned = new Float32Array(values.length);
-  for (let index = 0; index < values.length; index += 4) {
-    const q = multiplyQuaternion(turn, [values[index], values[index + 1], values[index + 2], values[index + 3]]);
-    turned.set(q, index);
+  for (let offset = 0; offset < values.length; offset += 4) {
+    const q = multiplyQuaternion(turn, [values[offset], values[offset + 1], values[offset + 2], values[offset + 3]]);
+    turned.set(q, offset);
   }
   const output = appendAccessor(accessor.componentType, accessor.count, accessor.type, turned);
-  const samplers = [...clip.samplers, { ...sourceSampler, output }];
-  const sampler = samplers.length - 1;
-  return {
-    ...clip,
-    name,
-    samplers,
-    // Bake the established mirrored -90/+90 degree parent-space slide yaw into
-    // the hips track instead of adding a duplicate runtime model rotation.
-    channels: clip.channels
-      .filter((channel) => channel.target.path !== 'translation' || channel.target.node !== hipsNode)
-      .map((channel) => (channel === hipsChannel ? { ...channel, sampler } : channel)),
-  };
+  const samplers = [...clip.samplers, { ...sampler, output }];
+  const channels = clip.channels.map((channel, order) => (order === index
+    ? { ...channel, sampler: samplers.length - 1 }
+    : channel));
+  return { ...clip, name, samplers, channels };
 }
+/**
+ * The authored Slide plays feet-first along the course forward (-Z) with the
+ * head toward the camera. A screen-left slide must therefore lead with the feet
+ * toward -X, which is a +90-degree turn about world up; the right slide mirrors
+ * it with -90 degrees so its feet point toward +X.
+ */
+const SLIDE_LEFT_TURN = Math.PI / 2;
+const SLIDE_RIGHT_TURN = -Math.PI / 2;
 const slide = authored.get('Slide');
 const normalized = [
-  withoutRootMotion(authored.get('Idle-loop'), 'Idle'),
-  withoutRootMotion(authored.get('Run-loop'), 'Run'),
-  withoutRootMotion(authored.get('Jump'), 'Jump'),
-  withSlideTurn(slide, 'SlideLeft', -Math.PI / 2),
-  // Mirror the authored slide 90 degrees to the left/right instead of keeping
-  // duplicate runtime yaw for the baked clips.
-  withSlideTurn(slide, 'SlideRight', Math.PI / 2),
+  withAuthoredHips(authored.get('Idle-loop'), 'Idle'),
+  withAuthoredHips(authored.get('Run-loop'), 'Run'),
+  withAuthoredHips(authored.get('Jump'), 'Jump'),
+  withSlideTurn(withAuthoredHips(slide, 'SlideLeft'), 'SlideLeft', SLIDE_LEFT_TURN),
+  withSlideTurn(withAuthoredHips(slide, 'SlideRight'), 'SlideRight', SLIDE_RIGHT_TURN),
 ];
 for (const clip of normalized) {
-  if (clip.channels.length !== 52) throw new Error(`${clip.name} lost authored rotation channels`);
+  if (clip.channels.length !== 53) throw new Error(`${clip.name} lost authored rotation channels`);
+  const hipsTranslation = clip.channels.some((channel) => channel.target.node === hipsIndex
+    && channel.target.path === 'translation');
+  if (!hipsTranslation) throw new Error(`${clip.name} lost the authored hips crouch`);
+  // A crouched slide has to stay low: its hips drop far more than a run bob.
+  if ((clip.name === 'SlideLeft' || clip.name === 'SlideRight') && hipsDrop(clip) < 40) {
+    throw new Error(`${clip.name} is missing its authored crouch height`);
+  }
 }
 gltf.animations = [authored.get('A-pose'), ...normalized].filter(Boolean);
 gltf.asset.extras = {
   ...gltf.asset.extras,
-  runnerDerivative: 'Authored Idle-loop, Run-loop, Jump and Slide clips normalized to the NEONFINITY animation contract; mesh-node labels normalized; mirrored slide yaw baked into SlideLeft and SlideRight.',
+  runnerDerivative: 'Authored Idle-loop, Run-loop, Jump and Slide clips normalized to the NEONFINITY animation contract; mesh-node labels normalized; mirrored slide yaw and the authored slide crouch baked into SlideLeft and SlideRight.',
   runnerAnimations: ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight'],
   runnerAnimationSource: 'cyberpunk_character_with_idle-run-slide-jump.glb',
-  runnerRootMotion: 'hips_00 translation tracks removed from normalized clips; gameplay owns grounding and travel.',
-  runnerSlideTurn: 'SlideLeft and SlideRight offset the hips rotation by -90/+90 degrees in parent space; runtimes do not add a second authored slide yaw.',
+  runnerRootMotion: 'hips_00 translation tracks keep the authored crouch and are rebased on the rest pose so they cannot add forward travel; gameplay owns grounding and lane travel.',
+  runnerSlideTurn: 'SlideLeft leads feet-first toward screen left with a +90-degree world-up turn on the hips; SlideRight mirrors it with -90 degrees. Runtimes add no second slide yaw.',
 };
 
 const json = Buffer.from(JSON.stringify(gltf), 'utf8');

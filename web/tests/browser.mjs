@@ -114,6 +114,21 @@ function assertPrebuiltTurnMix(probe) {
     `the next director row resumes its pattern-specific safe interval, got ${probe.nextDirectorLead} <= ${maximumLead}`);
 }
 
+function assertSlideContract(pose, label, direction) {
+  assert.ok(pose.animation === (direction > 0 ? 'SlideRight' : 'SlideLeft'),
+    `${label} uses the authored ${direction > 0 ? 'right' : 'left'} slide clip`);
+  // The authored slide is a floor slide. Dropping the hips crouch track used to
+  // leave the runner hovering about 0.85 above the lane.
+  assert.ok(pose.floorGap > -0.25 && pose.floorGap < 0.12,
+    `${label} stays on the lane floor, got ${pose.floorGap}`);
+  assert.ok(pose.top < 1.4, `${label} stays a low slide silhouette, got top ${pose.top}`);
+  // Screen right is +X: a right-directed slide must lead with the feet toward +X.
+  const lead = direction > 0 ? 1 : -1;
+  assert.ok(lead * pose.feetX > 0.35,
+    `${label} leads feet-first toward lane ${direction > 0 ? 'right' : 'left'}, got feetX ${pose.feetX}`);
+  assert.ok(Math.abs(pose.feetZ) < Math.abs(pose.feetX), `${label} slides sideways instead of straight ahead`);
+}
+
 async function exerciseTurn(turn, choice, capture, boosted = false, fatal = false, forceDirector = false) {
     await page.evaluate(({ turn, choice, boosted, forceDirector, capture, playerZ, hazardDistance, revealMinimum, spawnZ }) => {
     const game = window.__MATRIX_RUNNER__;
@@ -344,8 +359,8 @@ try {
   assert.equal(visual.character.asset, 'cyberpunk_runner_animated.glb');
   assert.equal(visual.character.authoredAnimation, true, 'Drive-supplied authored clips are preferred');
   assert.deepEqual(visual.character.animationTracks,
-    { Idle: 52, Run: 52, Jump: 52, SlideLeft: 52, SlideRight: 52 },
-    'every authored full-body rotation channel is retained without root-motion drift');
+    { Idle: 53, Run: 53, Jump: 53, SlideLeft: 53, SlideRight: 53 },
+    'every authored rotation channel plus the grounded hips crouch is retained');
   assert.equal(visual.character.torso, 'BufferGeometry', 'the imported tactical clothing retains its detailed mesh');
   assert.ok(visual.character.gearPanels >= 4, 'body, arm, mask, and hat meshes are present');
   assert.equal(visual.character.visorVisible, true, 'cyberpunk glasses are visible');
@@ -509,6 +524,8 @@ try {
       && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === (mirror ? 'SlideRight' : 'SlideLeft');
   });
   const leftDirectedPose = (await snapshot()).player;
+  const leftSlideContract = await page.evaluate(() => window.__MATRIX_RUNNER__.sampleSlidePose());
+  assertSlideContract(leftSlideContract, 'the settled left slide', -1);
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
     game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0 });
@@ -519,6 +536,8 @@ try {
     return pose.slideTime > 0 && Math.abs(pose.bodyYaw) < 0.05 && pose.rightKnee < -1.2 && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideLeft';
   });
   const centreAfterLeft = (await snapshot()).player;
+  assertSlideContract(await page.evaluate(() => window.__MATRIX_RUNNER__.sampleSlidePose()),
+    'the centre slide that inherited the left direction', -1);
   assert.equal(centreAfterLeft.slideDirection, -1, 'left -> centre remembers left');
   assert.ok(Math.abs(centreAfterLeft.bodyYaw) < 0.05 && centreAfterLeft.rightKnee < centreAfterLeft.leftKnee - 1, 'authored slide turn is baked into the clip');
 
@@ -540,6 +559,8 @@ try {
   const rightDirectedPose = (await snapshot()).player;
   assert.equal(rightDirectedPose.slideDirection, 1);
   assert.equal((await snapshot()).visual.character.animation, 'SlideRight', 'the imported right skeletal slide is active');
+  const rightSlideContract = await page.evaluate(() => window.__MATRIX_RUNNER__.sampleSlidePose());
+  assertSlideContract(rightSlideContract, 'the settled right slide', 1);
   assert.ok(rightDirectedPose.leftKnee < rightDirectedPose.rightKnee - 1, 'right slide raises the opposite knee');
   assert.ok(rightDirectedPose.leftThigh > 0.7);
   assert.ok(Math.abs(leftDirectedPose.bodyYaw) < 0.05 && Math.abs(rightDirectedPose.bodyYaw) < 0.05, 'authored slide turns are baked into the clips');
@@ -549,6 +570,20 @@ try {
   }
   assert.ok(Math.abs(leftDirectedPose.leftHipRoll + rightDirectedPose.rightHipRoll) < 0.04, 'left hip roll mirrors');
   assert.ok(Math.abs(leftDirectedPose.rightHipRoll + rightDirectedPose.leftHipRoll) < 0.04, 'right hip roll mirrors');
+  // Compare the two baked clips at identical clip times: the live poses above are
+  // sampled mid-crossfade, so only the authored clips can be mirrored exactly.
+  const baked = await page.evaluate(() => window.__MATRIX_RUNNER__.sampleBakedSlides(['SlideLeft', 'SlideRight'], 0.55));
+  // Height is mirror-symmetric, so it must match; lateral lead must flip sign.
+  for (const key of ['floorGap', 'top']) {
+    assert.ok(Math.abs(baked.SlideLeft[key] - baked.SlideRight[key]) < 0.04,
+      `the mirrored baked slides share ${key}: ${JSON.stringify(baked)}`);
+  }
+  for (const key of ['feetX', 'feetZ']) {
+    assert.ok(Math.abs(baked.SlideLeft[key] + baked.SlideRight[key]) < 0.04,
+      `the mirrored baked slides flip ${key}: ${JSON.stringify(baked)}`);
+  }
+  assert.ok(baked.SlideLeft.feetX < -0.35 && baked.SlideRight.feetX > 0.35,
+    'the baked slide clips lead feet-first toward their own lane');
   await page.screenshot({ path: `${output}desktop-right-directed-slide.png` });
 
   await page.evaluate(() => {
