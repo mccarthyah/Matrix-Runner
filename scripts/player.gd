@@ -885,7 +885,10 @@ func tick(delta: float, speed: float, support_height: float = 0.0) -> void:
 	# The head tucks forward relative to the reclined torso, not head-first.
 	head_pivot.rotation.x = lerpf(head_pivot.rotation.x, -1.4 if sliding else 0.0, pose_blend)
 	visual.rotation.x = lerpf(visual.rotation.x, 1.0 if sliding else (-0.08 if enabled else 0.0), pose_blend)
-	var target_yaw := (float(slide_direction) if sliding else (sin(run_time) * 0.055 if running else 0.0)) + turn_yaw
+	var slide_yaw := 0.0
+	if sliding:
+		slide_yaw = 0.0 if authored_animation else (slide_direction * PI * 0.5 if imported else float(slide_direction))
+	var target_yaw := (slide_yaw if sliding else (sin(run_time) * 0.055 if running else 0.0)) + turn_yaw
 	visual.rotation.y = lerpf(visual.rotation.y, target_yaw, pose_blend)
 	var target_y := 0.16 if sliding else (absf(sin(run_time)) * 0.045 if running else 0.0)
 	visual.position.y = lerpf(visual.position.y, target_y, 1.0 - exp(-delta * 18.0))

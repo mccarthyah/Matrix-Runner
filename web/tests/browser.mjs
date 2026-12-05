@@ -480,7 +480,7 @@ try {
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideTime > 0);
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
-    return pose.bodyTilt > 0.95 && pose.bodyYaw < -0.95 && pose.headTilt < -1.2 && pose.rightKnee < -1.2;
+    return pose.bodyTilt > 0.95 && Math.abs(pose.bodyYaw) < 0.05 && pose.headTilt < -1.2 && pose.rightKnee < -1.2 && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideLeft';
   });
   const slidePose = (await snapshot()).player;
   assert.equal(slidePose.slideDirection, -1, 'the deterministic initial slide direction is left');
@@ -500,7 +500,13 @@ try {
   });
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
-    return pose.slideTime > 0 && pose.bodyYaw < -0.995 && pose.bodyTilt > 0.995;
+    const mirror = pose.slideDirection > 0;
+    const limbsSettled = mirror
+      ? Math.abs(pose.leftThigh - 1.35) < 0.03 && Math.abs(pose.rightThigh - 0.55) < 0.03 && Math.abs(pose.leftKnee + 1.65) < 0.05
+      : Math.abs(pose.rightThigh - 1.35) < 0.03 && Math.abs(pose.leftThigh - 0.55) < 0.03 && Math.abs(pose.rightKnee + 1.65) < 0.05;
+    return pose.slideTime > 0 && Math.abs(pose.bodyYaw) < 0.05 && pose.bodyTilt > 0.995
+      && limbsSettled
+      && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === (mirror ? 'SlideRight' : 'SlideLeft');
   });
   const leftDirectedPose = (await snapshot()).player;
   await page.evaluate(() => {
@@ -510,11 +516,11 @@ try {
   });
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
-    return pose.slideTime > 0 && pose.bodyYaw < -0.95 && pose.rightKnee < -1.2;
+    return pose.slideTime > 0 && Math.abs(pose.bodyYaw) < 0.05 && pose.rightKnee < -1.2 && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideLeft';
   });
   const centreAfterLeft = (await snapshot()).player;
   assert.equal(centreAfterLeft.slideDirection, -1, 'left -> centre remembers left');
-  assert.ok(centreAfterLeft.bodyYaw < -0.95 && centreAfterLeft.rightKnee < centreAfterLeft.leftKnee - 1);
+  assert.ok(Math.abs(centreAfterLeft.bodyYaw) < 0.05 && centreAfterLeft.rightKnee < centreAfterLeft.leftKnee - 1, 'authored slide turn is baked into the clip');
 
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
@@ -523,14 +529,20 @@ try {
   });
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
-    return pose.slideTime > 0 && pose.bodyYaw > 0.995 && pose.bodyTilt > 0.995;
+    const mirror = pose.slideDirection > 0;
+    const limbsSettled = mirror
+      ? Math.abs(pose.leftThigh - 1.35) < 0.03 && Math.abs(pose.rightThigh - 0.55) < 0.03 && Math.abs(pose.leftKnee + 1.65) < 0.05
+      : Math.abs(pose.rightThigh - 1.35) < 0.03 && Math.abs(pose.leftThigh - 0.55) < 0.03 && Math.abs(pose.rightKnee + 1.65) < 0.05;
+    return pose.slideTime > 0 && Math.abs(pose.bodyYaw) < 0.05 && pose.bodyTilt > 0.995
+      && limbsSettled
+      && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === (mirror ? 'SlideRight' : 'SlideLeft');
   });
   const rightDirectedPose = (await snapshot()).player;
   assert.equal(rightDirectedPose.slideDirection, 1);
   assert.equal((await snapshot()).visual.character.animation, 'SlideRight', 'the imported right skeletal slide is active');
   assert.ok(rightDirectedPose.leftKnee < rightDirectedPose.rightKnee - 1, 'right slide raises the opposite knee');
   assert.ok(rightDirectedPose.leftThigh > 0.7);
-  assert.ok(Math.abs(leftDirectedPose.bodyYaw + rightDirectedPose.bodyYaw) < 0.04, 'body yaw is mirrored');
+  assert.ok(Math.abs(leftDirectedPose.bodyYaw) < 0.05 && Math.abs(rightDirectedPose.bodyYaw) < 0.05, 'authored slide turns are baked into the clips');
   for (const part of ['Thigh', 'Knee', 'Arm', 'Elbow']) {
     assert.ok(Math.abs(leftDirectedPose[`left${part}`] - rightDirectedPose[`right${part}`]) < 0.04, `${part} left/right articulation mirrors`);
     assert.ok(Math.abs(leftDirectedPose[`right${part}`] - rightDirectedPose[`left${part}`]) < 0.04, `${part} right/left articulation mirrors`);
@@ -546,11 +558,11 @@ try {
   });
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
-    return pose.slideTime > 0 && pose.bodyYaw > 0.95 && pose.leftKnee < -1.2;
+    return pose.slideTime > 0 && Math.abs(pose.bodyYaw) < 0.05 && pose.leftKnee < -1.2 && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideRight';
   });
   const centreAfterRight = (await snapshot()).player;
   assert.equal(centreAfterRight.slideDirection, 1, 'right -> centre remembers right');
-  assert.ok(centreAfterRight.bodyYaw > 0.95 && centreAfterRight.leftKnee < centreAfterRight.rightKnee - 1);
+  assert.ok(Math.abs(centreAfterRight.bodyYaw) < 0.05 && centreAfterRight.leftKnee < centreAfterRight.rightKnee - 1, 'authored slide turn is baked into the clip');
   console.log('BROWSER_STAGE: mirrored-slides');
 
   // The procedural spawn path preserves generated heights on actual entities.
@@ -1611,7 +1623,7 @@ try {
   });
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
-    return pose.bodyTilt > 0.85 && pose.bodyYaw < -0.95;
+    return pose.bodyTilt > 0.85 && Math.abs(pose.bodyYaw) < 0.05 && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideLeft';
   });
   await new Promise((resolve) => setTimeout(resolve, 120));
   const mobileLeftPlayer = (await snapshot()).player;
@@ -1634,7 +1646,7 @@ try {
   await page.evaluate(() => window.__MATRIX_RUNNER__.slide());
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
-    return pose.bodyTilt > 0.85 && pose.bodyYaw > 0.95;
+    return pose.bodyTilt > 0.85 && Math.abs(pose.bodyYaw) < 0.05 && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideRight';
   });
   const mobileRightPlayer = (await snapshot()).player;
   assert.equal(mobileRightPlayer.slideDirection, 1);

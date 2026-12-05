@@ -1043,7 +1043,15 @@ export class Runner {
     this.headPivot.rotation.x = THREE.MathUtils.lerp(this.headPivot.rotation.x, sliding ? -1.4 : 0, poseBlend);
     const targetTilt = sliding ? 1.0 : this.enabled ? -0.08 : 0;
     this.visual.rotation.x = THREE.MathUtils.lerp(this.visual.rotation.x, targetTilt, poseBlend);
-    const targetYaw = (sliding ? this.slideDirection : running ? Math.sin(this.runTime) * 0.055 : 0) + this.turnYaw;
+    // The preferred authored clips carry their mirrored ±90° slide turn in the
+    // hips track. Preserve the established ±1 radian pose for the procedural
+    // rig and apply ±90° when only the older imported clip is available.
+    const slideYaw = this.authoredAnimation
+      ? 0
+      : this.imported
+        ? this.slideDirection * Math.PI / 2
+        : this.slideDirection;
+    const targetYaw = (sliding ? slideYaw : running ? Math.sin(this.runTime) * 0.055 : 0) + this.turnYaw;
     this.visual.rotation.y = THREE.MathUtils.lerp(this.visual.rotation.y, targetYaw, poseBlend);
     const targetY = sliding ? 0.16 : running ? Math.abs(Math.sin(this.runTime)) * 0.045 : this.enabled ? 0 : Math.sin(time * 1.2) * 0.025;
     this.visual.position.y = THREE.MathUtils.lerp(this.visual.position.y, targetY, 1 - Math.exp(-delta * 15));
