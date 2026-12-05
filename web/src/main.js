@@ -950,7 +950,11 @@ function installTestHooks() {
           },
           character: {
             imported: player.imported,
-            asset: player.imported ? 'cyberpunk_runner.glb' : 'procedural-fallback',
+            asset: player.imported ? player.assetName : 'procedural-fallback',
+            authoredAnimation: player.authoredAnimation === true,
+            animationTracks: Object.fromEntries(Object.entries(player.actions || {})
+              .map(([name, action]) => [name, action.getClip().tracks.length])),
+            animationTimeScale: player.currentAction?.timeScale ?? 0,
             torso: player.torso.geometry.type,
             gearPanels: player.gearPanels.length,
             visorVisible: player.visor.visible,

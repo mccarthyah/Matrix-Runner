@@ -71,6 +71,8 @@ var mat_accent: StandardMaterial3D
 var mat_visor: StandardMaterial3D
 
 var imported := false
+var asset_name := ""
+var authored_animation := false
 var model: Node3D
 var procedural_root: Node3D
 var skeleton: Skeleton3D
@@ -304,11 +306,35 @@ func _build_runner() -> void:
 	_build_recovery_glyphs()
 
 func _build_imported_runner() -> void:
-	const asset_path := "res://assets/models/cyberpunk_runner.glb"
-	if not ResourceLoader.exists(asset_path):
-		return
-	var packed := load(asset_path) as PackedScene
-	if packed == null:
+	var candidates := [
+		{"path": "res://assets/models/cyberpunk_runner_animated.glb", "authored": true},
+		{"path": "res://assets/models/cyberpunk_runner.glb", "authored": false},
+	]
+	var selected_model: Node3D = null
+	for candidate in candidates:
+		var asset_path: String = candidate.path
+		if not ResourceLoader.exists(asset_path):
+			continue
+		var packed := load(asset_path) as PackedScene
+		if packed == null:
+			continue
+		var candidate_model := packed.instantiate()
+		var candidate_players := candidate_model.find_children("*", "AnimationPlayer", true, false)
+		var valid := not candidate_players.is_empty()
+		if valid:
+			var candidate_player := candidate_players[0] as AnimationPlayer
+			for clip in ["Idle", "Run", "Jump", "SlideLeft", "SlideRight"]:
+				valid = valid and candidate_player.has_animation(clip)
+			for part in ["CPD_Head_CPD_0", "CPD_Body_CPD_0", "CPD_Hood_CPP_0", "CPD_Glasses_CPP_Glasses_0", "CPD_Hat_CPP_0", "CPD_Mask_CPD_0", "CPD_Arm_CPP_0"]:
+				valid = valid and candidate_model.find_child(part, true, false) != null
+		if valid:
+			selected_model = candidate_model
+			animation_player = candidate_players[0]
+			asset_name = asset_path.get_file()
+			authored_animation = candidate.authored
+			break
+		candidate_model.free()
+	if selected_model == null:
 		return
 	# Keep the procedural rig as a hidden pose driver and fallback, exactly as
 	# in the WebGL edition. Only the imported character is rendered.
@@ -320,7 +346,7 @@ func _build_imported_runner() -> void:
 		child.reparent(procedural_root, false)
 	procedural_root.hide()
 
-	model = packed.instantiate()
+	model = selected_model
 	model.name = "CyberpunkOperative_CC_BY_4d_Bob"
 	visual.add_child(model)
 	model_meshes.clear()
@@ -347,6 +373,15 @@ func _build_imported_runner() -> void:
 	if not skeletons.is_empty():
 		skeleton = skeletons[0]
 		skeleton_bone_count = skeleton.get_bone_count()
+	animation_player.playback_process_mode = AnimationPlayer.ANIMATION_PROCESS_MANUAL
+	for clip in ["Idle", "Run"]:
+		animation_player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+	imported = true
+	_play_imported_animation("Idle", 0.0)
+	animation_player.advance(0.0)
+
+	# Normalize the actual first Idle frame rather than a different source
+	# A-pose. Gameplay then supplies travel while authored feet stay grounded.
 	# Sampled skin points are global; normalize in visual-local space so the
 	# runner's world z=4 offset is not baked into the model transform twice.
 	var initial_bounds := _imported_bounds(true)
@@ -370,16 +405,6 @@ func _build_imported_runner() -> void:
 			gear_panels.append(part)
 	if torso != null:
 		mat_fabric = torso.get_active_material(0) as StandardMaterial3D
-	var players := model.find_children("*", "AnimationPlayer", true, false)
-	if players.is_empty():
-		return
-	animation_player = players[0]
-	animation_player.playback_process_mode = AnimationPlayer.ANIMATION_PROCESS_MANUAL
-	for clip in ["Idle", "Run"]:
-		animation_player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
-	imported = true
-	_play_imported_animation("Idle", 0.0)
-
 func _skin_world_point(source: MeshInstance3D, vertex_index: int) -> Vector3:
 	var arrays: Array = mesh_arrays.get(source.get_instance_id(), source.mesh.surface_get_arrays(0))
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -432,7 +457,12 @@ func _update_imported_animation(delta: float, speed: float, sliding: bool, airbo
 		return
 	var clip := "SlideRight" if sliding and slide_direction > 0 else "SlideLeft" if sliding else "Jump" if airborne else "Run" if running else "Idle"
 	_play_imported_animation(clip)
-	animation_player.speed_scale = (7.5 + speed * 0.12) * 0.8 / TAU if clip == "Run" else 1.0
+	if clip == "Run":
+		animation_player.speed_scale = (7.5 + speed * 0.12) * animation_player.get_animation("Run").length / TAU
+	elif authored_animation and (clip == "SlideLeft" or clip == "SlideRight"):
+		animation_player.speed_scale = animation_player.get_animation(clip).length / 0.78
+	else:
+		animation_player.speed_scale = 1.0
 	animation_player.advance(delta)
 
 func head_world_position() -> Vector3:

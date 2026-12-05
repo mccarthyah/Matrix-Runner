@@ -341,7 +341,11 @@ try {
   assert.equal(visual.runnerHead, 'SkinnedMesh', 'the cyberpunk head uses skeletal skinning');
   assert.ok(Math.abs(visual.runnerHeight - 2.75 * 0.75) < 0.0001, 'overall collision height stays unchanged');
   assert.equal(visual.character.imported, true, 'the bundled cyberpunk GLB replaces the procedural runner');
-  assert.equal(visual.character.asset, 'cyberpunk_runner.glb');
+  assert.equal(visual.character.asset, 'cyberpunk_runner_animated.glb');
+  assert.equal(visual.character.authoredAnimation, true, 'Drive-supplied authored clips are preferred');
+  assert.deepEqual(visual.character.animationTracks,
+    { Idle: 52, Run: 52, Jump: 52, SlideLeft: 52, SlideRight: 52 },
+    'every authored full-body rotation channel is retained without root-motion drift');
   assert.equal(visual.character.torso, 'BufferGeometry', 'the imported tactical clothing retains its detailed mesh');
   assert.ok(visual.character.gearPanels >= 4, 'body, arm, mask, and hat meshes are present');
   assert.equal(visual.character.visorVisible, true, 'cyberpunk glasses are visible');

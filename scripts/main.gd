@@ -1198,6 +1198,7 @@ func _run_smoke_test() -> void:
 	assert(state == State.RUNNING)
 	assert(player.enabled)
 	assert(player.imported, "The bundled cyberpunk GLB replaces the procedural runner")
+	assert(player.asset_name == "cyberpunk_runner_animated.glb" and player.authored_animation)
 	assert(player.head.mesh is ArrayMesh and player.torso.mesh is ArrayMesh)
 	assert(player.hood.visible and player.head.visible)
 	assert(player.visor.visible and player.backpack.visible)
@@ -1208,10 +1209,13 @@ func _run_smoke_test() -> void:
 	assert(is_equal_approx(player.RUNNER_HEIGHT, 2.75 * 0.75))
 	assert(absf(player.model_height - player.RUNNER_HEIGHT) < 0.0001)
 	var model_bounds: AABB = player._imported_bounds(true)
-	assert(absf(model_bounds.position.y) < 0.0001)
+	assert(absf(model_bounds.position.y) < 0.0001, "Idle keeps evaluated feet grounded: %s" % model_bounds)
 	assert(absf(model_bounds.get_center().x) < 0.0001 and absf(model_bounds.get_center().z) < 0.0001)
 	for clip in ["Idle", "Run", "Jump", "SlideLeft", "SlideRight"]:
 		assert(player.animation_player.has_animation(clip))
+		assert(player.animation_player.get_animation(clip).get_track_count() >= 52,
+			"%s retains all authored full-body channels (Godot may expand tracks)" % clip)
+	assert(absf(player.animation_player.get_animation("Run").length - 0.633333) < 0.0001)
 	assert(player.animation_name == "Idle" and not player.procedural_root.visible)
 	var idle_skeletal_sample := _sample_skeletal_pose()
 	player.invulnerable = true

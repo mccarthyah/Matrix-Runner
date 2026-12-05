@@ -4,13 +4,27 @@ Source: https://sketchfab.com/3d-models/cyberpunk-character-019f4b3fd3c74ed0bc6c
 License: Creative Commons Attribution 4.0 International (CC BY 4.0)
 License text: https://creativecommons.org/licenses/by/4.0/
 
-The original model is copyright its creator. NEONFINITY uses a derived
-asset, cyberpunk_runner.glb, with semantic mesh-node labels and five added
-procedural skeletal animation clips: Idle, Run, Jump, SlideLeft, SlideRight.
-The original A-pose clip and embedded Sketchfab attribution metadata remain.
-The model is bundled locally in both the Godot and WebGL editions.
+The original model is copyright its creator. Two derivatives are bundled
+locally for both the Godot and WebGL editions:
 
-The derivative animation data and integration are provided under the project's
-existing license. This notice does not replace or remove the original CC BY
-attribution requirement. If redistributing the model, retain this notice and
-provide the creator, source, license, and modification description above.
+1. cyberpunk_runner_animated.glb is the preferred asset. It preserves the
+   supplied cyberpunk_character_with_idle-run-slide-jump.glb mesh, materials,
+   rig, binary animation samples, attribution metadata, and A-pose. Its
+   full-body Idle-loop, Run-loop, Jump, and Slide clips are renamed to the
+   game's canonical Idle, Run, Jump, SlideLeft, and SlideRight names; both
+   slide names reference the same authored motion. Gameplay owns grounding,
+   lane travel, and ballistic jump height, so hips_00 translation tracks are
+   removed from these five normalized clips while all 52 authored rotation
+   channels are retained. tools/prepare_authored_runner_asset.mjs documents
+   and reproduces these changes without resampling the source animation.
+
+2. cyberpunk_runner.glb remains available as the previous-animation fallback.
+   It has semantic mesh-node labels and five added procedural skeletal clips:
+   Idle, Run, Jump, SlideLeft, SlideRight. Its original A-pose clip and
+   embedded Sketchfab attribution metadata remain.
+
+The procedural derivative animation data and integration are provided under
+the project's existing license. This notice does not replace or remove the
+original CC BY attribution requirement. If redistributing either model, retain
+this notice and provide the creator, source, license, and these modification
+descriptions.
