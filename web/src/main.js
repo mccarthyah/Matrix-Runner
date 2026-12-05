@@ -894,10 +894,13 @@ function installTestHooks() {
       return { joints, vertices };
     },
     // Test-only authored slide contract: the pose must stay low on the floor and
-    // the feet must lead toward the lane the player slid into.
+    // travel feet-first down the course, with presentation transforms neutralized
+    // so a lean or lane roll cannot be mistaken for the authored clip.
     sampleSlidePose: () => {
       if (!player.imported) return null;
-      player.model.updateMatrixWorld(true);
+      const presentation = player.visual.rotation.clone();
+      player.visual.rotation.set(0, 0, 0);
+      player.visual.updateMatrixWorld(true);
       const point = new THREE.Vector3();
       const bounds = player.importedBounds();
       const hips = player.importedBone('hips_00').getWorldPosition(new THREE.Vector3());
@@ -908,7 +911,7 @@ function installTestHooks() {
       // Measured from the runner's own support height so ramps and platforms
       // are not mistaken for a hovering slide.
       const support = player.group.position.y;
-      return {
+      const sample = {
         animation: player.animationName,
         animationTime: player.currentAction?.time ?? 0,
         floorGap: bounds.min.y - support,
@@ -917,6 +920,9 @@ function installTestHooks() {
         feetX: feet.x - hips.x, feetZ: feet.z - hips.z,
         headX: head.x - hips.x, headZ: head.z - hips.z,
       };
+      player.visual.rotation.copy(presentation);
+      player.visual.updateMatrixWorld(true);
+      return sample;
     },
     // Test-only deterministic comparison of the two baked slide clips. Both are
     // sampled from one support snapshot and with the presentation transform
@@ -945,12 +951,14 @@ function installTestHooks() {
         const feet = player.importedBone('l foot_049').getWorldPosition(point.clone())
           .add(player.importedBone('r foot_053').getWorldPosition(new THREE.Vector3()))
           .multiplyScalar(0.5);
+        const head = player.importedHeadBone.getWorldPosition(new THREE.Vector3());
         return {
           animation: name,
           animationTime: time,
           floorGap: bounds.min.y - support,
           top: bounds.max.y - support,
           feetX: feet.x - hips.x, feetZ: feet.z - hips.z,
+          headX: head.x - hips.x, headZ: head.z - hips.z,
         };
       };
       try {
@@ -962,6 +970,51 @@ function installTestHooks() {
           previous.setEffectiveWeight(1);
           previous.play();
         }
+        player.visual.rotation.copy(presentation);
+        player.visual.updateMatrixWorld(true);
+      }
+    },
+    // Test/debug-only: which way the authored pose actually faces. Feet lead the
+    // slide lane, chest should follow, and the head should look where the feet go.
+    sampleSlideOrientation: (names, time) => {
+      if (!player.imported) return null;
+      const previous = player.currentAction;
+      const presentation = player.visual.rotation.clone();
+      player.visual.rotation.set(0, 0, 0);
+      player.visual.updateMatrixWorld(true);
+      const deg = (v) => Math.round(Math.atan2(v.x, -v.z) * 180 / Math.PI);
+      const sample = (name) => {
+        const action = player.actions[name];
+        player.mixer.stopAllAction();
+        action.reset(); action.setEffectiveWeight(1); action.setEffectiveTimeScale(1); action.play();
+        player.mixer.setTime(time);
+        player.model.updateMatrixWorld(true);
+        const get = (n) => player.importedBone(n).getWorldPosition(new THREE.Vector3());
+        const hips = get('hips_00'), head = get('head_05'), neck = get('neck_04'), spine = get('spine3_03');
+        const lf = get('l_foot_049'), rf = get('r_foot_053');
+        const feet = lf.clone().add(rf).multiplyScalar(0.5);
+        const toFeet = feet.clone().sub(hips);
+        const toHead = head.clone().sub(hips);
+        // Chest facing: up is hips->spine, right is left-foot->right-foot.
+        const up = spine.clone().sub(hips).normalize();
+        const right = rf.clone().sub(lf).normalize();
+        const chest = new THREE.Vector3().crossVectors(up, right).normalize();
+        const headDir = head.clone().sub(neck);
+        return {
+          animation: name,
+          feetHeadingDeg: deg(new THREE.Vector3(toFeet.x, 0, toFeet.z).normalize()),
+          chestHeadingDeg: deg(new THREE.Vector3(chest.x, 0, chest.z).normalize()),
+          chestUpY: +chest.y.toFixed(2),
+          headUpY: +headDir.clone().normalize().y.toFixed(2),
+          headHeadingDeg: deg(new THREE.Vector3(headDir.x, 0, headDir.z).normalize()),
+          hipsY: +hips.y.toFixed(2), headY: +head.y.toFixed(2), topY: +Math.max(head.y, hips.y).toFixed(2),
+        };
+      };
+      try {
+        return Object.fromEntries(names.map((n) => [n, sample(n)]));
+      } finally {
+        player.mixer.stopAllAction();
+        if (previous) { previous.reset(); previous.setEffectiveWeight(1); previous.play(); }
         player.visual.rotation.copy(presentation);
         player.visual.updateMatrixWorld(true);
       }

@@ -1441,14 +1441,21 @@ func _run_smoke_test() -> void:
 	_clear_entities()
 	for i in 12:
 		await get_tree().physics_frame
-	assert(player.visual.rotation.x > 0.95) # Feet first, shoulders back.
+	# The authored slide reclines onto the lane itself, so presentation tilt stays neutral.
+	assert(absf(player.visual.rotation.x) < 0.1)
 	assert(player.animation_name == "SlideLeft")
 	assert(player.head_pivot.rotation.x < -1.2) # Head tucked forward.
 	assert(player.slide_direction == -1)
 	assert(absf(player.visual.rotation.y) < 0.05)
 	assert(player.right_knee.rotation.x < player.left_knee.rotation.x - 1.0)
 	assert(player.right_leg.rotation.x > 0.7) # Raised thigh makes the knee visible.
-	# The authored slide stays on the lane floor and leads feet-first left.
+	# The authored slide stays on the lane floor and leads feet-first down the course.
+	# Measure mid-slide (the clip is already a few frames in) and from the centre
+	# lane, so neither the tail of the clip nor lane sway can skew the reading.
+	player.lane = 1
+	player.position.x = 0.0
+	for i in 6:
+		await get_tree().physics_frame
 	var left_slide_issues: Array = player.slide_contract_issues()
 	assert(left_slide_issues.is_empty(), "Left slide contract: %s" % ", ".join(left_slide_issues))
 	var left_pose := {
@@ -1485,7 +1492,11 @@ func _run_smoke_test() -> void:
 	assert(absf(player.visual.rotation.y) < 0.05)
 	assert(player.left_knee.rotation.x < player.right_knee.rotation.x - 1.0)
 	assert(player.left_leg.rotation.x > 0.7)
-	# The mirrored clip must stay grounded and lead feet-first right.
+	# The right clip must stay grounded and feet-forward as well.
+	player.lane = 1
+	player.position.x = 0.0
+	for i in 6:
+		await get_tree().physics_frame
 	var right_slide_issues: Array = player.slide_contract_issues()
 	assert(right_slide_issues.is_empty(), "Right slide contract: %s" % ", ".join(right_slide_issues))
 	assert(absf(player.visual.rotation.y - float(left_pose.yaw)) < 0.05) # slide yaw is baked into the authored clip

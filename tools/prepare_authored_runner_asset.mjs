@@ -114,18 +114,25 @@ function hipsDrop(clip) {
   }
   return high - low;
 }
-function withSlideTurn(clip, name, turnAngle) {
+/**
+ * Copy the authored slide, optionally applying a yaw about world up. The shipped
+ * bake applies no yaw: the clip is already feet-forward, and any rotation would
+ * make the runner slide into the lane it is leaving (or head-first).
+ */
+function withSlideOrientation(clip, name, mirror) {
   const index = channelOrder(clip, hipsIndex, 'rotation');
   if (index < 0) throw new Error(`${clip.name} is missing its hips_00 rotation channel`);
   const sampler = clip.samplers[clip.channels[index].sampler];
   const { accessor, values } = readFloatAccessor(sampler.output);
-  const half = turnAngle / 2;
+  const half = mirror ? Math.PI / 2 : 0;
   // The source model uses a -90-degree armature X rotation, so glTF parent
-  // local Z is world vertical. Rotate both slide clips around that parent axis.
+  // local Z is world vertical. Rotate around that parent axis.
   const turn = [0, 0, Math.sin(half), Math.cos(half)];
   const turned = new Float32Array(values.length);
   for (let offset = 0; offset < values.length; offset += 4) {
-    const q = multiplyQuaternion(turn, [values[offset], values[offset + 1], values[offset + 2], values[offset + 3]]);
+    const q = mirror
+      ? multiplyQuaternion(turn, [values[offset], values[offset + 1], values[offset + 2], values[offset + 3]])
+      : [values[offset], values[offset + 1], values[offset + 2], values[offset + 3]];
     turned.set(q, offset);
   }
   const output = appendAccessor(accessor.componentType, accessor.count, accessor.type, turned);
@@ -135,21 +142,34 @@ function withSlideTurn(clip, name, turnAngle) {
     : channel));
   return { ...clip, name, samplers, channels };
 }
-/**
- * The authored Slide plays feet-first along the course forward (-Z) with the
- * head toward the camera. A screen-left slide must therefore lead with the feet
- * toward -X, which is a +90-degree turn about world up; the right slide mirrors
- * it with -90 degrees so its feet point toward +X.
- */
-const SLIDE_LEFT_TURN = Math.PI / 2;
-const SLIDE_RIGHT_TURN = -Math.PI / 2;
+/** Angle of the baked hips yaw about world up, in degrees (0 or 180 expected). */
+function slideYawDegrees(clip, mirror) {
+  const index = channelOrder(clip, hipsIndex, 'rotation');
+  if (index < 0) throw new Error(`${clip.name} is missing its hips_00 rotation channel`);
+  const { values } = readFloatAccessor(clip.samplers[clip.channels[index].sampler].output);
+  const source = readFloatAccessor(authored.get('Slide').samplers[
+    authored.get('Slide').channels[channelOrder(authored.get('Slide'), hipsIndex, 'rotation')].sampler
+  ].output).values;
+  const sample = Math.floor(values.length / 8) * 4;
+  // q_baked * inverse(q_source) is the applied yaw; only its Z/W part may survive.
+  const q = [values[sample], values[sample + 1], values[sample + 2], values[sample + 3]];
+  const src = [source[sample], source[sample + 1], source[sample + 2], source[sample + 3]];
+  const inverse = [-src[0], -src[1], -src[2], src[3]];
+  const delta = multiplyQuaternion(q, inverse);
+  if (!mirror && Math.abs(delta[3]) < 0.999) {
+    throw new Error(`${clip.name} adds ${(2 * Math.acos(Math.min(1, Math.abs(delta[3]))) * 180 / Math.PI).toFixed(0)} degrees of unintended slide twist`);
+  }
+  return (2 * Math.acos(Math.min(1, Math.abs(delta[3]))) * 180) / Math.PI;
+}
 const slide = authored.get('Slide');
 const normalized = [
   withAuthoredHips(authored.get('Idle-loop'), 'Idle'),
   withAuthoredHips(authored.get('Run-loop'), 'Run'),
   withAuthoredHips(authored.get('Jump'), 'Jump'),
-  withSlideTurn(withAuthoredHips(slide, 'SlideLeft'), 'SlideLeft', SLIDE_LEFT_TURN),
-  withSlideTurn(withAuthoredHips(slide, 'SlideRight'), 'SlideRight', SLIDE_RIGHT_TURN),
+  // Both lanes keep the authored feet-forward slide. Mirroring it 180 degrees
+  // would put the head down-course and slide the runner head-first.
+  withSlideOrientation(withAuthoredHips(slide, 'SlideLeft'), 'SlideLeft', false),
+  withSlideOrientation(withAuthoredHips(slide, 'SlideRight'), 'SlideRight', false),
 ];
 for (const clip of normalized) {
   if (clip.channels.length !== 53) throw new Error(`${clip.name} lost authored rotation channels`);
@@ -157,18 +177,20 @@ for (const clip of normalized) {
     && channel.target.path === 'translation');
   if (!hipsTranslation) throw new Error(`${clip.name} lost the authored hips crouch`);
   // A crouched slide has to stay low: its hips drop far more than a run bob.
-  if ((clip.name === 'SlideLeft' || clip.name === 'SlideRight') && hipsDrop(clip) < 40) {
-    throw new Error(`${clip.name} is missing its authored crouch height`);
+  if (clip.name === 'SlideLeft' || clip.name === 'SlideRight') {
+    if (hipsDrop(clip) < 40) throw new Error(`${clip.name} is missing its authored crouch height`);
+    // The slide travels feet-forward down the course; a sideways bake is a bug.
+    slideYawDegrees(clip, clip.name === 'SlideRight');
   }
 }
 gltf.animations = [authored.get('A-pose'), ...normalized].filter(Boolean);
 gltf.asset.extras = {
   ...gltf.asset.extras,
-  runnerDerivative: 'Authored Idle-loop, Run-loop, Jump and Slide clips normalized to the NEONFINITY animation contract; mesh-node labels normalized; mirrored slide yaw and the authored slide crouch baked into SlideLeft and SlideRight.',
+  runnerDerivative: 'Authored Idle-loop, Run-loop, Jump and Slide clips normalized to the NEONFINITY animation contract; mesh-node labels normalized; the authored feet-forward slide and its crouch baked into both SlideLeft and SlideRight.',
   runnerAnimations: ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight'],
   runnerAnimationSource: 'cyberpunk_character_with_idle-run-slide-jump.glb',
   runnerRootMotion: 'hips_00 translation tracks keep the authored crouch and are rebased on the rest pose so they cannot add forward travel; gameplay owns grounding and lane travel.',
-  runnerSlideTurn: 'SlideLeft leads feet-first toward screen left with a +90-degree world-up turn on the hips; SlideRight mirrors it with -90 degrees. Runtimes add no second slide yaw.',
+  runnerSlideTurn: 'SlideLeft and SlideRight both keep the authored feet-forward slide down the course, with the head toward the camera; no clip twists sideways into another lane and runtimes add no second slide yaw.',
 };
 
 const json = Buffer.from(JSON.stringify(gltf), 'utf8');
