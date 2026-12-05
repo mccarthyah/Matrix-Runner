@@ -9,6 +9,9 @@ export const BOOST_DURATION = 6;
 export const BOOST_MULTIPLIER = 1.35;
 export const MAGNET_RANGE = 14;
 export const MAGNET_PULL = 12;
+// Once a pulled shard is this close to the runner's chest it is inside the body
+// and counts as collected, so it visibly lands on the runner.
+export const MAGNET_COLLECT_RADIUS = 0.55;
 export const POWERUP_ROW_INTERVAL = 10;
 export const TURN_MIN_DISTANCE = 640;
 export const TURN_MAX_DISTANCE = 960;

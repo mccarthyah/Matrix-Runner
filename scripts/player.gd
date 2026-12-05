@@ -26,6 +26,9 @@ var grounded := true
 var ground_height := 0.0
 var slide_time := 0.0
 var slide_direction := -1
+# 1 = right-directed pose, -1 = its mirror; the accepted authored slide is right.
+var slide_mirror := 1.0
+var restart_slide_clip := false
 var run_time := 0.0
 var enabled := false
 var invulnerable := false
@@ -455,11 +458,20 @@ func _play_imported_animation(clip: String, fade: float = 0.1) -> void:
 func _update_imported_animation(delta: float, speed: float, sliding: bool, airborne: bool, running: bool) -> void:
 	if not imported:
 		return
-	var clip := "SlideRight" if sliding and slide_direction > 0 else "SlideLeft" if sliding else "Jump" if airborne else "Run" if running else "Idle"
+	# Both slides play the accepted right-directed pose; the left lane mirrors the
+	# model instead of using a different clip.
+	var clip := "SlideRight" if sliding else "Jump" if airborne else "Run" if running else "Idle"
+	if restart_slide_clip and clip == "SlideRight":
+		# A fresh slide always plays from the top of the accepted clip. Both lanes
+		# share this clip, so it has to be stopped explicitly; otherwise it would
+		# keep running from wherever the previous slide left it.
+		restart_slide_clip = false
+		animation_player.stop()
+		animation_name = ""
 	_play_imported_animation(clip)
 	if clip == "Run":
 		animation_player.speed_scale = (7.5 + speed * 0.12) * animation_player.get_animation("Run").length / TAU
-	elif authored_animation and (clip == "SlideLeft" or clip == "SlideRight"):
+	elif authored_animation and clip == "SlideRight":
 		animation_player.speed_scale = animation_player.get_animation(clip).length / 0.78
 	else:
 		animation_player.speed_scale = 1.0
@@ -471,6 +483,14 @@ func head_world_position() -> Vector3:
 		if bone_index >= 0:
 			return skeleton.to_global(skeleton.get_bone_global_pose(bone_index).origin)
 	return head.global_position
+
+# Magnet target: the runner's chest in world space. Shards home here so they
+# converge on the body instead of lining up in the player's lane.
+func magnet_target() -> Vector3:
+	var chest := bone_world_position("spine3_03")
+	if imported and skeleton != null and skeleton.find_bone("spine3_03") >= 0:
+		return chest
+	return global_position + Vector3(0.0, 1.1, 0.0)
 
 func bone_world_position(bone_name: String) -> Vector3:
 	if imported and skeleton != null:
@@ -816,6 +836,8 @@ func reset() -> void:
 	visual.rotation = Vector3.ZERO
 	visual.position = Vector3.ZERO
 	visual.scale = Vector3.ONE
+	slide_mirror = 1.0
+	restart_slide_clip = false
 	head_pivot.rotation = Vector3.ZERO
 	trail.emitting = false
 	update_recovery_glyphs(0.0, false, true)
@@ -861,6 +883,8 @@ func slide() -> void:
 	else:
 		if lane != 1:
 			slide_direction = -1 if lane == 0 else 1
+		# Both lanes share one authored clip, so a repeat slide has to restart it.
+		restart_slide_clip = true
 		slide_time = SLIDE_DURATION
 		slid.emit()
 
@@ -886,7 +910,10 @@ func tick(delta: float, speed: float, support_height: float = 0.0) -> void:
 	var swing := sin(run_time) * 0.85 if running else 0.0
 	var pose_blend := 1.0 - exp(-delta * 20.0)
 
-	var mirror_slide := sliding and slide_direction > 0
+	# For the authored clip both lanes play the one accepted pose and the left lane
+	# mirrors the model, so the pose driver keeps that pose. The procedural fallback
+	# has no authored clip to mirror, so it keeps its lane mirroring.
+	var mirror_slide := sliding and not authored_animation and slide_direction > 0
 	var raise_left := sliding and mirror_slide
 	var raise_right := sliding and not mirror_slide
 	var left_thigh_target := -JUMP_STRIDE_ANGLE if airborne else (1.35 if raise_left else (0.55 if sliding else -swing * 0.78))
@@ -927,6 +954,13 @@ func tick(delta: float, speed: float, support_height: float = 0.0) -> void:
 	visual.rotation.y = lerpf(visual.rotation.y, target_yaw, pose_blend)
 	var target_y := (0.0 if authored_animation else 0.16) if sliding else (absf(sin(run_time)) * 0.045 if running else 0.0)
 	visual.position.y = lerpf(visual.position.y, target_y, 1.0 - exp(-delta * 18.0))
+	# Mirror bookkeeping for the authored slide: the left lane is the mirrored image
+	# of the accepted right-directed pose.
+	var wants_mirror := sliding and slide_direction < 0 and authored_animation
+	slide_mirror = lerpf(slide_mirror, -1.0 if wants_mirror else 1.0, 1.0 - exp(-delta * 24.0))
+	if absf(slide_mirror) < 0.04:
+		slide_mirror = -1.0 if slide_mirror < 0.0 else 1.0
+	visual.scale.x = slide_mirror
 	if not enabled:
 		visual.position.y = sin(run_time * 0.35) * 0.025
 	var lane_lean: float = (LANE_X[lane] - position.x) * -0.07

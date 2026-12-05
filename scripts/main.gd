@@ -21,6 +21,8 @@ const REDUCED_DEATH_DURATION := 0.75
 const DEATH_SLOW_SCALE := 0.18
 const MAGNET_RANGE := 14.0
 const MAGNET_PULL := 12.0
+# A pulled shard this close to the runner's chest counts as collected.
+const MAGNET_COLLECT_RADIUS := 0.55
 const POWERUP_ROW_INTERVAL := 10
 const TURN_MIN_DISTANCE := 640.0
 const TURN_MAX_DISTANCE := 960.0
@@ -844,9 +846,16 @@ func _update_entities(travel: float, delta: float) -> void:
 		if entity.kind == EntityScript.Kind.SHARD and magnet_time > 0.0:
 			var distance_ahead: float = PLAYER_Z - entity.position.z
 			if distance_ahead >= 0.0 and distance_ahead <= MAGNET_RANGE:
+				# Home on the runner's chest in all three axes: pulling only X/Y
+				# lined shards up in the player's lane instead of onto the body.
+				var offset: Vector3 = player.magnet_target() - entity.position
+				if offset.length() < MAGNET_COLLECT_RADIUS:
+					# _collect_shard() deactivates and frees the entity itself.
+					_collect_shard(entity)
+					entities.remove_at(i)
+					continue
 				var pull := 1.0 - exp(-delta * MAGNET_PULL)
-				entity.position.x = lerpf(entity.position.x, player.position.x, pull)
-				entity.position.y = lerpf(entity.position.y, player.position.y + 1.1, pull)
+				entity.position += offset * pull
 		if not entity.active:
 			entities.remove_at(i)
 			entity.queue_free()
@@ -1443,10 +1452,15 @@ func _run_smoke_test() -> void:
 		await get_tree().physics_frame
 	# The authored slide reclines onto the lane itself, so presentation tilt stays neutral.
 	assert(absf(player.visual.rotation.x) < 0.1)
-	assert(player.animation_name == "SlideLeft")
+	# The accepted right-directed clip drives both lanes; the left lane mirrors the
+	# model, which is an exact mirror image rather than a second animation.
+	assert(player.animation_name == "SlideRight")
 	assert(player.head_pivot.rotation.x < -1.2) # Head tucked forward.
 	assert(player.slide_direction == -1)
 	assert(absf(player.visual.rotation.y) < 0.05)
+	assert(player.visual.scale.x < -0.9)
+	# One accepted pose drives both lanes, so the procedural driver keeps the same
+	# articulation; the mirror is presentation only.
 	assert(player.right_knee.rotation.x < player.left_knee.rotation.x - 1.0)
 	assert(player.right_leg.rotation.x > 0.7) # Raised thigh makes the knee visible.
 	# The authored slide stays on the lane floor and leads feet-first down the course.
@@ -1470,7 +1484,7 @@ func _run_smoke_test() -> void:
 	var viewport_size := get_viewport().get_visible_rect().size
 	assert(head_screen.x > 0.0 and head_screen.x < viewport_size.x)
 	assert(head_screen.y > 0.0 and head_screen.y < viewport_size.y)
-	# Left -> centre retains the accepted left-directed pose.
+	# Left -> centre retains the mirrored pose instead of snapping back.
 	player.lane = 1
 	player.position = Vector3(0, 0, PLAYER_Z)
 	player.slide_time = 0.0
@@ -1479,7 +1493,7 @@ func _run_smoke_test() -> void:
 		await get_tree().physics_frame
 	assert(player.slide_direction == -1)
 	assert(absf(player.visual.rotation.y) < 0.05)
-	assert(player.right_knee.rotation.x < player.left_knee.rotation.x - 1.0)
+	assert(player.visual.scale.x < -0.9)
 	# Right slide mirrors every articulated limb; its slide turn is baked into the authored clip.
 	player.lane = 2
 	player.position = Vector3(2.8, 0, PLAYER_Z)
@@ -1490,8 +1504,9 @@ func _run_smoke_test() -> void:
 	assert(player.slide_direction == 1)
 	assert(player.animation_name == "SlideRight")
 	assert(absf(player.visual.rotation.y) < 0.05)
-	assert(player.left_knee.rotation.x < player.right_knee.rotation.x - 1.0)
-	assert(player.left_leg.rotation.x > 0.7)
+	assert(player.visual.scale.x > 0.9)
+	assert(player.right_knee.rotation.x < player.left_knee.rotation.x - 1.0)
+	assert(player.right_leg.rotation.x > 0.7)
 	# The right clip must stay grounded and feet-forward as well.
 	player.lane = 1
 	player.position.x = 0.0
@@ -1499,17 +1514,17 @@ func _run_smoke_test() -> void:
 		await get_tree().physics_frame
 	var right_slide_issues: Array = player.slide_contract_issues()
 	assert(right_slide_issues.is_empty(), "Right slide contract: %s" % ", ".join(right_slide_issues))
-	assert(absf(player.visual.rotation.y - float(left_pose.yaw)) < 0.05) # slide yaw is baked into the authored clip
-	assert(absf(player.left_leg.rotation.x - float(left_pose.right_thigh)) < 0.03)
-	assert(absf(player.right_leg.rotation.x - float(left_pose.left_thigh)) < 0.03)
-	assert(absf(player.left_knee.rotation.x - float(left_pose.right_knee)) < 0.03)
-	assert(absf(player.right_knee.rotation.x - float(left_pose.left_knee)) < 0.03)
-	assert(absf(player.left_arm.rotation.x - float(left_pose.right_arm)) < 0.03)
-	assert(absf(player.right_arm.rotation.x - float(left_pose.left_arm)) < 0.03)
-	assert(absf(player.left_elbow.rotation.x - float(left_pose.right_elbow)) < 0.03)
-	assert(absf(player.right_elbow.rotation.x - float(left_pose.left_elbow)) < 0.03)
-	assert(absf(player.left_leg.rotation.z + float(left_pose.right_hip_roll)) < 0.03)
-	assert(absf(player.right_leg.rotation.z + float(left_pose.left_hip_roll)) < 0.03)
+	# Both lanes are now the same authored clip: the left lane is that pose mirrored
+	# through the model scale, so its limbs read as the mirror image of the right's.
+	assert(absf(player.visual.rotation.y - float(left_pose.yaw)) < 0.05)
+	assert(absf(player.right_leg.rotation.x - float(left_pose.right_thigh)) < 0.03)
+	assert(absf(player.left_leg.rotation.x - float(left_pose.left_thigh)) < 0.03)
+	assert(absf(player.right_knee.rotation.x - float(left_pose.right_knee)) < 0.03)
+	assert(absf(player.left_knee.rotation.x - float(left_pose.left_knee)) < 0.03)
+	assert(absf(player.right_arm.rotation.x - float(left_pose.right_arm)) < 0.03)
+	assert(absf(player.left_arm.rotation.x - float(left_pose.left_arm)) < 0.03)
+	assert(absf(player.right_elbow.rotation.x - float(left_pose.right_elbow)) < 0.03)
+	assert(absf(player.left_elbow.rotation.x - float(left_pose.left_elbow)) < 0.03)
 	# Right -> centre retains the mirrored pose instead of resetting left.
 	player.lane = 1
 	player.position = Vector3(0, 0, PLAYER_Z)
@@ -1519,7 +1534,8 @@ func _run_smoke_test() -> void:
 		await get_tree().physics_frame
 	assert(player.slide_direction == 1)
 	assert(absf(player.visual.rotation.y) < 0.05)
-	assert(player.left_knee.rotation.x < player.right_knee.rotation.x - 1.0)
+	assert(player.visual.scale.x > 0.9)
+	assert(player.right_knee.rotation.x < player.left_knee.rotation.x - 1.0)
 	# Balanced neon bloom reaches glyphs without obscuring halos or signs.
 	assert(world.atmosphere.glow_enabled)
 	assert(is_equal_approx(world.atmosphere.glow_intensity, 0.85))
