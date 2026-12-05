@@ -472,6 +472,38 @@ func head_world_position() -> Vector3:
 			return skeleton.to_global(skeleton.get_bone_global_pose(bone_index).origin)
 	return head.global_position
 
+func bone_world_position(bone_name: String) -> Vector3:
+	if imported and skeleton != null:
+		var bone_index := skeleton.find_bone(bone_name)
+		if bone_index >= 0:
+			return skeleton.to_global(skeleton.get_bone_global_pose(bone_index).origin)
+	return head.global_position
+
+# Mirrors the WebGL slide checks: the authored slide must sit on the lane floor
+# and lead with the feet toward the lane the player slid into. A clip that loses
+# its hips crouch floats roughly 0.85 above the lane, and a badly signed baked
+# yaw points the feet at the wrong lane, so both are asserted per direction.
+func slide_contract_issues() -> Array:
+	var issues: Array = []
+	if not imported:
+		return issues
+	var bounds := _imported_bounds(true)
+	var hips := bone_world_position("hips_00")
+	var feet := (bone_world_position("l foot_049") + bone_world_position("r foot_053")) * 0.5
+	var lead := 1.0 if slide_direction > 0 else -1.0
+	# Measured from the runner's own support height so ramps and platforms are not
+	# mistaken for a hovering slide.
+	if absf(bounds.position.y - position.y) > 0.12:
+		issues.append("slide leaves the lane floor: %.3f" % (bounds.position.y - position.y))
+	if bounds.position.y - position.y + bounds.size.y > 1.35:
+		issues.append("slide silhouette is too tall: %.3f" % (bounds.position.y - position.y + bounds.size.y))
+	var feet_x: float = feet.x - hips.x
+	if lead * feet_x <= 0.35:
+		issues.append("slide feet do not lead the lane direction: %.3f" % feet_x)
+	if absf(feet.z - hips.z) >= absf(feet_x):
+		issues.append("slide faces forward instead of sideways")
+	return issues
+
 static func jump_height_at(time: float, velocity: float = JUMP_VELOCITY) -> float:
 	return velocity * time - 0.5 * GRAVITY * time * time
 

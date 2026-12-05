@@ -1448,6 +1448,9 @@ func _run_smoke_test() -> void:
 	assert(absf(player.visual.rotation.y) < 0.05)
 	assert(player.right_knee.rotation.x < player.left_knee.rotation.x - 1.0)
 	assert(player.right_leg.rotation.x > 0.7) # Raised thigh makes the knee visible.
+	# The authored slide stays on the lane floor and leads feet-first left.
+	var left_slide_issues: Array = player.slide_contract_issues()
+	assert(left_slide_issues.is_empty(), "Left slide contract: %s" % ", ".join(left_slide_issues))
 	var left_pose := {
 		"yaw": player.visual.rotation.y,
 		"left_thigh": player.left_leg.rotation.x, "right_thigh": player.right_leg.rotation.x,
@@ -1482,6 +1485,9 @@ func _run_smoke_test() -> void:
 	assert(absf(player.visual.rotation.y) < 0.05)
 	assert(player.left_knee.rotation.x < player.right_knee.rotation.x - 1.0)
 	assert(player.left_leg.rotation.x > 0.7)
+	# The mirrored clip must stay grounded and lead feet-first right.
+	var right_slide_issues: Array = player.slide_contract_issues()
+	assert(right_slide_issues.is_empty(), "Right slide contract: %s" % ", ".join(right_slide_issues))
 	assert(absf(player.visual.rotation.y - float(left_pose.yaw)) < 0.05) # slide yaw is baked into the authored clip
 	assert(absf(player.left_leg.rotation.x - float(left_pose.right_thigh)) < 0.03)
 	assert(absf(player.right_leg.rotation.x - float(left_pose.left_thigh)) < 0.03)
