@@ -181,6 +181,56 @@ hardcoded, since each candidate names its bones differently.
 Verified to fail, not just pass: dropping the old waist-height yiqi bake back in
 makes the suite fail with `lowest hips 1.622 vs runner height 2.0625`.
 
+### Facing was measured on the wrong axis
+
+Because it was checked against the operative's own axis instead of per-rig, this one
+is worth writing down: the runner looked "slightly turned to the left" for the whole
+run, and the facing check passed.
+
+The check measured the **foot -> toe** axis. That pair is a genuine parent/child
+hierarchy, which is why it was chosen, but it measures each rig's *foot splay* as
+much as the body's facing. Two characters can stand with their feet angled
+differently and both face the same way. On this rig the two axes disagreed by about
+four degrees, which is small enough to pass a 40-degree test and large enough to
+read as a permanently crooked character.
+
+Facing is now measured from the **hips' lateral axis**, because the torso and
+shoulders follow the hips. That is what a player reads as "which way it is facing".
+
+| clip | yiqi before | yiqi after |
+|---|---|---|
+| rest | 4.2 deg off | 0.0 |
+| Idle | 4.4 | 0.2 |
+| Run | 3.6 | -0.6 |
+| Jump | 4.1 | -0.1 |
+
+The regression test now uses the same axis and a two-degree tolerance. Verified to
+fail against the previous bake (4.2 degrees), rather than passing on the old slack.
+
+### Arm tuck: a per-character build correction
+
+The second alternate read as running with its elbows out. The motion is identical to
+the operative's - the retarget already reconciles each bone's rest *direction*, which
+is all a directional alignment can do - but the candidate's build is chunkier, so the
+same angles leave the arms wider from the ribs.
+
+Measured as the humerus angle from straight down: at Idle the operative sits at 6
+degrees and this rig was at 31; at Run, 31 against 46.
+
+`applyRetarget` takes an `armTuck` in radians (CLI: `ARM_TUCK_DEG`), applied to the
+upper-arm alignment about the body's forward axis. It changes the arm pose only:
+
+| clip | operative | rig, no tuck | rig, 14 deg |
+|---|---|---|---|
+| Idle | 6 | 31 | 17 |
+| Run | 31 | 46 | 32 |
+| Jump | 126 | 134 | 122 |
+
+Fourteen degrees is what matches the operative most closely. Note this is a
+deliberate, per-character aesthetic choice, not a general rule: yiqi is left at zero
+because her look was already accepted. A test pins that the tuck moves the upper-arm
+tracks and leaves the hips translation bit-identical.
+
 ## Shipped: the retarget tool and the first playable alternate
 
 The pipeline is no longer a proposal. Two files implement it, with no
