@@ -1894,7 +1894,10 @@ try {
   assert.deepEqual(alternateVisual.animationClips, ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight'],
     'the baked alternate carries the canonical five clips');
   for (const [name, tracks] of Object.entries(alternateVisual.animationTracks)) {
-    assert.equal(tracks, 16, `baked ${name} animates every mapped bone channel (got ${tracks})`);
+    // 16 mapped bone rotations plus the hips translation that carries the slide's
+    // crouch and the jump's rise. Losing that track is what made the slide read as
+    // a stiff stance, so its presence is asserted, not tolerated.
+    assert.equal(tracks, 17, `baked ${name} animates every mapped bone plus the hips crouch (got ${tracks})`);
   }
   assert.ok(alternateVisual.skeletonBones >= 12, `the alternate rig is a real skeleton (got ${alternateVisual.skeletonBones})`);
   assert.ok(Math.abs(alternateVisual.modelHeight - alternateSnapshot.visual.runnerHeight) < 0.001,
