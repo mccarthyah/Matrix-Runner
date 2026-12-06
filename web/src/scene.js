@@ -46,6 +46,37 @@ const JUMP_LEAD_KNEE_BEND = -0.12;
 const JUMP_TRAIL_KNEE_BEND = -0.68;
 const bodyY = (value) => value * BODY_SCALE;
 
+/**
+ * Load an alternate character baked by tools/prepare_alternate_character.mjs.
+ *
+ * These carry the same five clip names with tracks on their own bone names, so
+ * the runtime treats them exactly like the authored asset. They are validated
+ * against the clip contract but not the CPD_* mesh names, which only the
+ * original character has.
+ */
+export async function loadCharacterModel(url) {
+  const loader = new GLTFLoader();
+  if (!url) return null;
+  try {
+    const asset = await loader.loadAsync(url);
+    const clips = new Set(asset.animations.map((animation) => animation.name));
+    const requiredClips = ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight'];
+    const missing = requiredClips.filter((name) => !clips.has(name));
+    if (missing.length) throw new Error(`missing clips: ${missing.join(', ')}`);
+    let bones = 0;
+    asset.scene.traverse((node) => { if (node.isBone) bones += 1; });
+    if (bones < 12) throw new Error(`only ${bones} bones; not a skinned character`);
+    asset.runnerAssetName = url.split('/').pop();
+    asset.authoredAnimation = true;
+    // Alternate rigs have no CPD_* meshes, so armour detailing stays off.
+    asset.alternate = true;
+    return asset;
+  } catch (error) {
+    console.warn('Alternate character unavailable; keeping the operative', error);
+    return null;
+  }
+}
+
 export async function loadRunnerModel() {
   const loader = new GLTFLoader();
   const candidates = [
@@ -522,6 +553,18 @@ export class Runner {
     if (runnerAsset) this.buildImported(runnerAsset);
   }
 
+  // Fallback bone lookup by semantic role, used by baked alternate characters.
+  importedBoneByRole(role) {
+    if (!this.imported || !this.model) return null;
+    const want = String(role).toLowerCase().replace(/[^a-z0-9]/g, '');
+    let found = null;
+    this.model.traverse((node) => {
+      if (found || !node.isBone) return;
+      if (node.name.toLowerCase().replace(/[^a-z0-9]/g, '').includes(want)) found = node;
+    });
+    return found;
+  }
+
   importedBone(name) {
     const runtimeName = name.replace(/\s+/g, '_');
     let match = null;
@@ -631,10 +674,20 @@ export class Runner {
     this.modelPivotX = normalizedCenter.x;
     this.modelPivotZ = normalizedCenter.z;
 
-    this.importedHeadBone = this.importedBone('head_05');
+    // Bone lookups fall back to any bone whose name carries the role, so a baked
+    // alternate character (different rig, retargeted clips) drives the same
+    // magnet and slide contract as the authored asset.
+    this.importedHeadBone = this.importedBone('head_05') || this.importedBoneByRole('head');
+    this.importedHipsBone = this.importedBone('hips_00') || this.importedBoneByRole('hips');
+    this.importedFootBones = [
+      this.importedBone('l_foot_049') || this.importedBoneByRole('leftfoot'),
+      this.importedBone('r_foot_053') || this.importedBoneByRole('rightfoot'),
+    ];
     // Magnet shards home on the runner's chest, which is what makes them land
     // on the body instead of lining up in the lane.
-    this.importedChestBone = this.importedBone('spine3_03') || this.importedHeadBone;
+    this.importedChestBone = this.importedBone('spine3_03')
+      || this.importedBoneByRole('spine3') || this.importedBoneByRole('spine2')
+      || this.importedHeadBone;
     this.head = this.model.getObjectByName('CPD_Head_CPD_0');
     this.torso = this.model.getObjectByName('CPD_Body_CPD_0');
     this.hood = this.model.getObjectByName('CPD_Hood_CPP_0');
@@ -643,7 +696,10 @@ export class Runner {
     this.mask = this.model.getObjectByName('CPD_Mask_CPD_0');
     this.armMesh = this.model.getObjectByName('CPD_Arm_CPP_0');
     this.gearPanels = [this.torso, this.armMesh, this.mask, this.backpack].filter(Boolean);
-    this.fabricMat = Array.isArray(this.torso.material) ? this.torso.material[0] : this.torso.material;
+    // Alternate rigs keep their own painted look; armour detailing stays off.
+    if (asset.alternate) this.gearPanels = [];
+    const torsoMaterial = this.torso ? this.torso.material : null;
+    this.fabricMat = Array.isArray(torsoMaterial) ? torsoMaterial[0] : torsoMaterial;
     this.headRadius = HEAD_RADIUS;
 
   }
@@ -888,11 +944,19 @@ export class Runner {
     const sourceRoot = this.imported ? this.model : this.visual;
     sourceRoot.traverse((node) => { if (node.isMesh) sources.push(node); });
     // Weight the hood, face, and torso so every body region contributes fragments.
+    // Alternate characters have no CPD_* meshes and no procedural hood, so every
+    // optional source is filtered - a single undefined here throws on geometry.
     const weightedSources = [...sources];
-    for (let i = 0; i < 6; i += 1) weightedSources.push(this.hood);
-    for (let i = 0; i < 10; i += 1) weightedSources.push(this.head);
-    for (let i = 0; i < 8; i += 1) weightedSources.push(this.torso);
-    weightedSources.push(this.visor, this.backpack);
+    const optional = [this.hood, this.head, this.torso, this.visor, this.backpack]
+      .filter((node) => node && node.geometry && node.geometry.attributes.position);
+    const hood = optional.includes(this.hood) ? this.hood : sources[0];
+    const face = optional.includes(this.head) ? this.head : sources[0];
+    const body = optional.includes(this.torso) ? this.torso : sources[0];
+    for (let i = 0; i < 6; i += 1) weightedSources.push(hood);
+    for (let i = 0; i < 10; i += 1) weightedSources.push(face);
+    for (let i = 0; i < 8; i += 1) weightedSources.push(body);
+    weightedSources.push(...optional.filter((node) => node !== hood && node !== face && node !== body));
+    if (!weightedSources.length) return;
     const center = this.group.position.clone().add(new THREE.Vector3(0, this.height * 0.48, 0));
     const motionScale = reducedMotion ? 0.35 : 1;
     for (let i = 0; i < 96; i += 1) {

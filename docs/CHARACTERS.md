@@ -1,0 +1,213 @@
+# Alternate unlockable characters
+
+**Status:** the retarget tool is built and `cyberpunk_yiqi` ships as the first
+playable alternate. Start with [Shipped: the retarget tool and the first playable
+alternate](#shipped-the-retarget-tool-and-the-first-playable-alternate); the
+sections below are the measurement work that produced it.
+
+Every model in the Drive folder **Runner Models** was measured, and the plausible ones
+were rendered. Numbers below come from parsing each GLB's JSON chunk
+(triangle count, joint count, embedded texture bytes, clip names) and from a
+headless three.js render (rest-pose height, material appearance).
+
+## What "usable" means here
+
+A character is only usable as a playable runner if it clears all of these:
+
+1. **Skinned humanoid.** A skeleton with hips/legs/arms, not a static statue.
+   A T-posed mesh with zero joints cannot run, jump, or slide.
+2. **Five full-body clips.** The runtime contract needs `Idle`, `Run`, `Jump`,
+   `SlideLeft`, `SlideRight`. Nothing in this folder has them; the shipped
+   `cyberpunk_runner_animated.glb` is the only asset that does.
+3. **Retargetable skeleton.** The slide pose is authored on the shipped rig, so
+   the runtime needs to find the same bones on whatever rig is loaded. Lookups are
+   by **role**, not by name (`importedBoneByRole` in `web/src/scene.js`):
+
+   | Runtime role | Shipped bone | Resolved on alternates by alias |
+   |---|---|---|
+   | `head` | `head_05` | `head`, `mixamorigHead`, … |
+   | magnet target | `spine3_03` | `spine3`, `spine_03`, … |
+   | slide-pose contract | `hips_00`, `l foot_049`, `r foot_053` | `hips`, `leftfoot`, `rightfoot`, … |
+
+   This is why measured results below matter: a rig that cannot resolve those
+   roles cannot be driven, whatever its joint count.
+4. **Same world scale.** The runner is normalised to 2.0625 units tall with
+   feet at y = 0. Rest heights below range from 1.61 to 504.78 units.
+5. **Texture budget.** Pages ships over a mobile connection; the current
+   character already carries 5.8 MB of embedded texture.
+
+## Initial shortlist (superseded, kept for the record)
+
+Chosen for humanoid rig, sensible scale, animation readiness, and visual
+variety against the blue/navy course palette.
+
+| # | Model | Tris | Joints | Texture | Rest height | Clips | Why it works |
+|---|---|---|---|---|---|---|---|
+| 1 | `cyberpunk_girl_low-poly_3d_model` | 39,026 | 66 | 0.5 MB | 1.61 | `idle` | **The only one closest to drop-in.** Full Mixamo humanoid (65 `mixamorig*` bones), already has an `idle` clip, light textures, clear silhouette. Magenta/blue against navy reads instantly. |
+| 2 | `cyberpunk_police_bot_animation_ready` | 30,104 | 66 | 6.3 MB | 504.78 | `Take 001` | Second Mixamo humanoid — retargets on the same binding as #1. A non-human silhouette for variety. **Rendered black in the viewer**, so its materials need checking before use, and its 505-unit rest height needs normalising. |
+| 3 | `cyberpunk_yiqi` | 18,508 | 83 | 3.0 MB | 1.73 | mixamo layer | Clean Mixamo-named humanoid (`Hips`, `Spine`, `LeftUpLeg`…), near-correct scale. Black/yellow techwear is distinct from every other option. |
+| 4 | `cyberpunk_guy` | 17,548 | 68 | 2.5 MB | 1.92 | none | Standard 68-joint humanoid, near game scale. Purple shirt, fur collar, cybernetic arm — reads strongly at distance. Rendering was clean and complete. |
+| 5 | `cyberpunk_beauty_with_cat_ears` | 17,778 | 111 | 4.1 MB | 1.76 | none | Biped (`Bip001-*`) skeleton with real joints, correct scale, vivid purple/green. The 111 joints include a weapon and accessories, so the extra bones need stripping. |
+| 6 | `cyberpunk_edgerunners_ii__talia_yang` | 72,075 | 55 | 1.0 MB | 3.4 | 2 clips | Clean humanoid chain (`hips_52`, `upper_leg.L_47`…). **Renders as a pure black silhouette** — no usable materials or textures. Needs a full retexture before it is worth adding. |
+| 7 | `sci-fi_cyberpunk_astronaut` | 3,132 | 25 | 3.2 MB | 1.71 | walk cycle | Cheapest of the set and the only one that already ships a locomotion clip. Hard-surface suit, very distinct from every human option. The 25-joint rig is minimal though — it may not carry a convincing slide. |
+
+## Ruled out, with reasons
+
+- **Zero-joint statues** (cannot animate at all): `cyberpunk_warrior_ii` (9,986),
+  `cyberpunkscifi_female_protagonist` (9,975), `stealth_man` (37,802),
+  `cyberpunk_robot-saber` (77,010), `cyberpunk_man_helmet` (241,717),
+  `cyberpunk_character (1)` (51,704), `cyberpunk_samurai` (92,585),
+  `cyberpunk_sasha_stylized` (274,874).
+- **Statues and far over budget**: `cyberpunk_female_character_warrior_girl`
+  (489,978 tris / 31 MB), `cyberpunk_graffiti_artist` (560,377 tris / 34 MB),
+  `cyberpunk_survivor` (673,131 tris / 21 MB), `cyberpunk_swordswoman_3d_model`
+  (714,875 tris / 39 MB). Each is 4–7× the current character's triangle count
+  and 3–5× its file size.
+- **Not a humanoid**: `cool_cyberpunk_looking_dude_rigged` measures 184.76 ×
+  175.98 units in rest pose (a scene, not a character), as does
+  `cyberpunk_police_bot` before normalising.
+- **Unusable rig layout**: `cyberpunk_assassin_girl_free_rigged` has 500 joints,
+  a single `rig|rigAction` clip, and renders untextured grey. It is a posed
+  prop, not a player character.
+- **Face-rig only**: `cyberpunk_girl` has 143 joints concentrated in facial
+  expressions (`RostoAni`, `Olho_Exprecoes`, `Boca_Gestos`); rest height 6.16.
+- **Redundant**: `avatar_fullbody_-_ready_player_me` and
+  `ankit_avatar_rigged_with_expression_shape_key` are the same 68-joint rig and
+  body plan as `cyberpunk_guy`, with plainer looks. `cyberpunk_character.glb` is
+  the shipped character without clips.
+- **No rig data recoverable**: `cyberpunk-guy.zip` is a 5.9 MB archive.
+
+## Verified by measurement: the animation data does retarget
+
+Rather than assume, I built a retargeting harness (three.js `SkeletonUtils` plus a
+rest-pose-delta path) and ran our authored `SlideRight` clip against every
+candidate in a headless renderer.
+
+**Two findings matter:**
+
+1. **Plain `SkeletonUtils.retargetClip` is not enough.** It copies raw local bone
+   rotations. Mapping succeeded (21 of 21 bones on the Mixamo-family rigs) and the
+   clip produced motion, but the resulting pose was wrong — the character ended up
+   on its back with splayed limbs, because the two rigs bind in different rest
+   poses.
+2. **Rest-pose-delta retargeting works.** Copying each bone's rotation *relative to
+   its own rest pose*, then applying that delta to the target's rest pose, gives a
+   readable slide: reclined, knees bent, head up, feet leading. This is the method
+   an asset pipeline should use.
+
+Verified results on the authored slide clip:
+
+| Model | Bones mapped | Tracks | Retargeted slide reads correctly? |
+|---|---|---|---|
+| `cyberpunk_yiqi` | 21 | 21 | **Yes** — clean reclined slide, best of the set |
+| `cyberpunk_girl_low-poly_3d_model` | 21 | 22 | **Yes** — correct pose, feet lead |
+| `cyberpunk_guy` | 21 | 21 | **Yes** — correct pose (hyper-extended arm is a rest-pose quirk) |
+| `sci-fi_cyberpunk_astronaut` | 20 | 21 | **Yes** — low crouch slide fits the hard-surface suit |
+| `avatar_fullbody_-_ready_player_me` | 21 | 21 | **Yes** (same rig family as `cyberpunk_guy`) |
+| `ankit_avatar_rigged_with_expression_shape_key` | 21 | 21 | **Yes** (same rig family) |
+| `cool_cyberpunk_looking_dude_rigged` | 21 | 22 | Poses correctly, but it is a scene at 184 units — needs extraction |
+| `cyberpunk_beauty_with_cat_ears` | 11 | 11 | **No** — legs unmapped, character folds at the waist |
+| `cyberpunk_police_bot_animation_ready` | 21 | 21 | **No** — renders black (materials emit nothing) |
+| `cyberpunk_edgerunners_ii__talia_yang` | 6 | 6 | **No** — arm/leg chains unmapped |
+| `cyberpunk_assassin_girl_free_rigged` | 5 | 6 | **No** — 500-bone DEF rig, no usable leg mapping |
+| `cyberpunk_girl` | 0 | 1 | **No** — facial rig only |
+
+### Corrected recommendation
+
+On measured evidence the six that both retarget **and** render correctly are:
+
+1. `cyberpunk_yiqi` — cleanest retarget of all, correct slide pose
+2. `cyberpunk_girl_low-poly_3d_model` — good retarget, lightest asset, has an idle clip
+3. `cyberpunk_guy` — good retarget, distinct silhouette
+4. `sci-fi_cyberpunk_astronaut` — good retarget, non-human look
+5. `avatar_fullbody_-_ready_player_me` — good retarget
+6. `ankit_avatar_rigged_with_expression_shape_key` — good retarget
+
+The seventh slot is a genuine choice: `cool_cyberpunk_looking_dude_rigged` retargets
+correctly but first needs its character extracted from a 184-unit scene, whereas
+`cyberpunk_beauty_with_cat_ears` needs a leg-bone mapping fixed. Either is workable;
+both need a fix before they ship.
+
+Note this replaces the earlier list, which ranked `cyberpunk_police_bot` and
+`cyberpunk_edgerunners_ii__talia_yang` on rig stats alone. Neither survives a real
+pose test.
+
+## Shipped: the retarget tool and the first playable alternate
+
+The pipeline is no longer a proposal. Two files implement it, with no
+dependencies beyond Node:
+
+- `tools/prepare_alternate_character.mjs` — CLI:
+  `node tools/prepare_alternate_character.mjs <in.glb> <out.glb>`. The bake is
+  byte-for-byte deterministic: re-running it on the same input reproduces the
+  shipped GLB exactly.
+- `tools/lib/retarget-core.mjs` — the shared core (from here, the browser and the
+  CLI use the same quaternion maths): `SHIPPED_CHAINS` (17 runtime roles plus
+  aliases), `planRetarget`, `applyRetarget`, `writeGlb`.
+
+The tool refuses to emit a bad asset. It fails the bake when fewer than 12 roles
+map, when a required limb bone is missing, when any clip has fewer than 12
+tracks, or when the peak rotation is under 0.25 rad (a clip that did nothing).
+
+What it does per character: samples the authored clips at 30 Hz, converts each
+sample to a **rest-pose delta** (`source_rest⁻¹ · source_q(t)`), reapplies it to
+the target's own rest pose (`target_rest · delta`), keeps the authored hips
+crouch, drops root translation, sample-and-holds before the clip starts rather
+than after it ends so loops close, normalises the character to the game's 2.0625
+units, and writes five clips (`Idle`, `Run`, `Jump`, `SlideLeft`, `SlideRight`)
+straight into the GLB.
+
+**`cyberpunk_yiqi` is now playable in-game** as the proof:
+
+| Baked property | Measured value |
+|---|---|
+| File | `assets/models/alternates/yiqi.glb`, 4.7 MB |
+| Roles mapped | 16 of 17 (`spine3_03` has no counterpart on this rig) |
+| Clips | 5 clips x 16 tracks |
+| Skeleton | 83 joints, 10 skinned meshes |
+| Normalised height | 2.0625 |
+| Ground offset | 7.7e-11 |
+| Triangles | 18,508 |
+
+The browser test now asserts the whole path: the roster is locked on a fresh save,
+unlocks at the shard threshold, the menu button is disabled while locked, the swap
+loads the baked GLB, all five clips carry 16 tracks, the height and grounding hold,
+the credit line and CC BY notice both follow the active character, the character
+runs and slides in play, the choice persists across a reload, and an unknown saved
+id falls back to the shipped operative.
+
+### Two integration findings worth keeping
+
+- **Optional meshes must be optional.** The shipped rig has `CPD_*` meshes that
+  alternates do not. `shatter()`, the snapshot readout, and the gear-panel list all
+  touched them directly, so loading an alternate threw on
+  `undefined.isSkinnedMesh` / `null.roughness`. Each optional source now falls
+  back, and the shatter uses whatever skinned meshes the loaded rig actually has.
+- **The CC BY notice was never in the build.** The menu credit pointed at
+  `../../assets/models/LICENSE-cyberpunk.txt`, which Vite never copies into
+  `dist/`, so production served a dead link (and the browser test could not run
+  without a repo-root server). `web/vite.config.js` now emits both notices into
+  `assets/models/` at build time and serves the same paths in dev and preview.
+
+## Remaining work per character
+
+1. ~~One shared retarget binding.~~ **Done** — role lookups plus the alias table
+   in `tools/lib/retarget-core.mjs`; the same bake works across rig families.
+2. ~~A bake step per character.~~ **Done** — `prepare_alternate_character.mjs`
+   normalises height, grounds the feet, keeps the authored hips crouch, and
+   bakes the five clips into the GLB. Remaining work is per-character fixes
+   (cat-ears leg mapping, police-bot materials, scene extraction for the dude).
+3. **Texture budget.** The seven add roughly 21 MB of embedded texture on top of
+   the existing 5.8 MB. Consider loading alternates on demand rather than
+   bundling all seven.
+4. **A retexture for Talia Yang**, and a material fix for the police bot, before
+   either is presentable.
+
+## Addendum: the slide orientation question
+
+While checking `SlideLeft` / `SlideRight` for the feet-forward contract, all
+three slide clips — the shipped pair and the original `Slide` in
+`google_drive/cyberpunk_character_with_idle-run-slide-jump.glb` — turned out to
+be **byte-identical**: 53/53 channels match exactly. `SlideLeft` is a straight
+copy of `Slide`, not a mirrored pose, which is why the left lane is handled by
+mirroring the model in presentation space rather than by a second authored clip.
