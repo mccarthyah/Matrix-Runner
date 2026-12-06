@@ -93,6 +93,31 @@ test('the hips crouch and jump rise survive the bake', () => {
   };
   assert.ok(travelOf('SlideRight') > travelOf('Jump'),
     'the slide crouch must be deeper than the jump rise, matching the source');
+
+  // Every clip must also START at the character's standing height.
+  //
+  // Travel alone does not pin this: anchoring the clip's lowest point at rest
+  // height still produces a big, correct-looking travel while the whole clip rides
+  // up by the crouch depth. That is how a slide popped to waist height on entry and
+  // dropped into the pose. The clips are authored starting from standing, so their
+  // first frame has to agree with each other and with the rest pose.
+  const firstY = (clip) => {
+    const track = baked.clips[clip].tracks.find((entry) => entry.name.endsWith('.position'));
+    return track.values[1];
+  };
+  const standing = firstY('Idle');
+  for (const clip of CLIPS) {
+    assert.ok(Math.abs(firstY(clip) - standing) < 0.02,
+      `${clip} must start at standing height ${standing.toFixed(3)}, got ${firstY(clip).toFixed(3)} - a clip whose entry is offset pops the character when it begins`);
+  }
+  // And the slide must actually spend its body on the floor, not in the air.
+  const slideYs = [];
+  {
+    const track = baked.clips.SlideRight.tracks.find((entry) => entry.name.endsWith('.position'));
+    for (let f = 0; f < track.frameCount; f += 1) slideYs.push(track.values[f * 3 + 1]);
+  }
+  assert.ok(Math.min(...slideYs) < standing - 0.6,
+    `the slide must get down to the floor (lowest hips ${Math.min(...slideYs).toFixed(3)} vs standing ${standing.toFixed(3)})`);
 });
 
 test('a rig whose rest pose points the other way is still driven correctly', () => {
