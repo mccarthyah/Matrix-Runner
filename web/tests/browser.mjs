@@ -1928,6 +1928,28 @@ try {
   );
   assert.match((await snapshot()).visual.character.animation, /^Slide/,
     'the alternate character slides with its baked slide clip');
+  // Switching back must remove the alternate rig, not leave it standing in the
+  // lane. The old group stayed parented and rendered as a frozen copy.
+  const beforeSwitch = await page.evaluate(() => window.__MATRIX_RUNNER__.countRunnerGroups());
+  assert.equal(beforeSwitch.groups, 1, 'exactly one runner group is parented before switching');
+  await page.evaluate(() => window.__MATRIX_RUNNER__.selectCharacter('operative'));
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  const afterSwitch = await page.evaluate(() => window.__MATRIX_RUNNER__.countRunnerGroups());
+  assert.equal(afterSwitch.groups, 1, 'switching characters leaves exactly one runner, never a ghost copy');
+  assert.equal(afterSwitch.activeAsset, 'cyberpunk_runner_animated.glb', 'the shipped rig is the one left in the scene');
+  const backToYiqi = await page.evaluate(() => window.__MATRIX_RUNNER__.selectCharacter('yiqi'));
+  assert.equal(backToYiqi, 'yiqi');
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  // Repeated swaps must not accumulate groups.
+  for (const id of ['operative', 'yiqi', 'operative']) {
+    await page.evaluate((c) => window.__MATRIX_RUNNER__.selectCharacter(c), id);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  const afterMany = await page.evaluate(() => window.__MATRIX_RUNNER__.countRunnerGroups());
+  assert.equal(afterMany.groups, 1, 'no runner groups accumulate after repeated swaps');
+  await page.evaluate(() => window.__MATRIX_RUNNER__.selectCharacter('yiqi'));
+  await new Promise((resolve) => setTimeout(resolve, 600));
+
   await page.evaluate(() => window.__MATRIX_RUNNER__.setInspectCamera({ x: 3.2, y: 1.6, z: 0.4 }, 1.05));
   await new Promise((resolve) => setTimeout(resolve, 250));
   await page.screenshot({ path: `${output}alternate-character-slide.png` });

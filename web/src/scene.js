@@ -501,6 +501,8 @@ export class Runner {
   constructor(scene, runnerAsset = null) {
     this.scene = scene;
     this.group = new THREE.Group();
+    // Tagged so the swap path can prove exactly one runner is ever parented.
+    this.group.userData.runnerGroup = true;
     this.group.position.set(0, 0, 4);
     scene.add(this.group);
     this.visual = new THREE.Group();

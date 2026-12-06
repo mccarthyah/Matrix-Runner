@@ -239,6 +239,49 @@ hip-relative limb directions against the source and the tool aborts above 20 deg
 mean or 70 deg worst. Verified in both directions: the shipped broken bake is
 rejected (31.9 / 144.8), the corrected one is accepted (9.6 / 15.4).
 
+### The bake was dropping half the animation: hips translation
+
+Rotations are not the whole clip. Every authored clip also drives the **hips
+translation**, and that track IS the slide's crouch and the jump's rise:
+
+| clip | authored hips travel |
+|---|---|
+| Idle | 2.5 units |
+| Run | 7.5 units |
+| Jump | 44.9 units |
+| SlideRight | 69.1 units |
+
+The bake emitted rotation channels only, so the character slid and jumped with a
+rigid, upright body - the legs bent but the character never dropped, which reads
+as a stiff stance rather than a slide. `prepare_authored_runner_asset.mjs` had
+already documented this for the shipped asset ("keep the authored hips
+translation, which is the clip's vertical crouch/bob"); the alternate bake simply
+never implemented it.
+
+Two traps made the fix non-obvious:
+
+- **Which axis is up.** The shipped rig sits under an armature carrying a -90
+  degree X rotation, so its authored vertical lives on local **Z** while glTF is
+  Y-up. Guessing a component yields a travel of exactly zero. The bake now takes
+  the hips' **world height by forward kinematics** at each authored key, with that
+  key's pose and its translation override.
+- **Absolute versus relative units.** Converting travel with one scale factor
+  silently produced a quarter-sized crouch. The runtime rescales every character
+  to the same collision height, so travel is carried as a **fraction of body
+  height** and applied in the target's own units.
+
+Measured after the fix, the slide now reclines and drops like the source:
+
+| | source | baked |
+|---|---|---|
+| hips height (slide) | 94.6 -> 42.0 -> 31.0 -> 42.0 | 1.60 -> 1.03 -> 0.92 -> 1.00 |
+| torso from vertical (slide) | 20 -> 73 -> 78 -> 37 deg | 9 -> 60 -> 55 -> 24 deg |
+| hips height (jump) | 88.7 -> 116.2 -> 133.4 -> 128.4 | 0.89 -> 1.18 -> 1.37 -> 1.31 |
+| torso from vertical (jump) | 16 -> 17 -> 20 -> 27 deg | 20 -> 14 -> 19 -> 27 deg |
+
+Only world vertical is carried across. Lateral and forward root motion stay
+forbidden, and gameplay keeps ownership of ground height and the jump arc.
+
 ### Known limitation: the elbow
 
 Forearms are the worst bone (worst 55 deg on the slide). The two rigs' forearms
@@ -261,6 +304,13 @@ hips' first child is the spine.
   touched them directly, so loading an alternate threw on
   `undefined.isSkinnedMesh` / `null.roughness`. Each optional source now falls
   back, and the shatter uses whatever skinned meshes the loaded rig actually has.
+- **Every character swap left a ghost.** `applyCharacter` built a replacement
+  `Runner` without detaching the old one, so the previous character stayed
+  parented to the course and rendered as a frozen copy in the middle lane -
+  most visible when switching back to the original. A `teardownRunner` existed
+  but was never called. Swaps now stop the old mixer, unparent the group, hide
+  it, dispose geometry/skeletons, and null the reference; a test asserts exactly
+  one runner group survives, including after repeated swaps.
 - **The CC BY notice was never in the build.** The menu credit pointed at
   `../../assets/models/LICENSE-cyberpunk.txt`, which Vite never copies into
   `dist/`, so production served a dead link (and the browser test could not run
