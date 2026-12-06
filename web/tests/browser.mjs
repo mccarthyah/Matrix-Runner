@@ -1496,6 +1496,45 @@ try {
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().shards === 1, { timeout: 5000 });
   assert.equal((await snapshot()).state, 'running', 'Magnet pulls a cross-lane elevated shard onto the runner');
 
+  // A junction rotates the course root by 90 degrees. The chest target is a
+  // world-space bone while shards live in course space, so a pull that mixes the
+  // two sends shards to the lane centre instead of the runner. Measure it from a
+  // turned course, which is where that bug lived.
+  const turnedHeading = await page.evaluate(() => window.__MATRIX_RUNNER__.forceTurn(-1));
+  assert.ok(Math.abs(Math.abs(turnedHeading.heading) - Math.PI / 2) < 0.01,
+    `the course turns by 90 degrees, got ${turnedHeading.heading}`);
+  for (const lane of [0, 2]) {
+    const turned = await page.evaluate((startLane) => new Promise((resolve) => {
+      const game = window.__MATRIX_RUNNER__;
+      game.clearEntities();
+      game.setNextRowAt(1e9);
+      game.setNextTurnAt(1e9);
+      game.setNextAreaAt(1e9);
+      game.setPlayer({ lane: startLane, x: (startLane - 1) * 2.8, slideTime: 0, grounded: true, y: 0, invulnerable: true });
+      game.setPowerupTimes({ magnet: 8 });
+      game.spawn('shard', 1 - startLane / 2, -11, 3.2);
+      game.spawn('shard', 1 - startLane / 2, -11.5, 6);
+      const trace = [];
+      const step = () => {
+        const shards = game.getEntities().filter((entity) => entity.kind === 'shard');
+        trace.push({ playerX: game.getSnapshot().player.x, shards: shards.map((shard) => ({ x: shard.x, y: shard.y })) });
+        const settled = trace.length > 45 || (!shards.length && trace.length > 2);
+        if (!settled) requestAnimationFrame(step);
+        else resolve(trace);
+      };
+      step();
+    }), lane);
+    const populated = turned.filter((sample) => sample.shards.length);
+    const last = populated[populated.length - 1];
+    const playerX = last.playerX;
+    for (const shard of last.shards) {
+      // Elevated shards sit high on the Y axis; a world/local mix tilts the pull
+      // sideways in proportion to that height, so height is asserted too.
+      assert.ok(Math.abs(shard.x - playerX) < 1.2,
+        `on a turned course the magnet still homes on the body in lane ${lane}, shard x ${shard.x.toFixed(2)} vs runner ${playerX.toFixed(2)}`);
+    }
+  }
+
   // The pull must converge on the body from every lane. Homing on a lane column
   // instead reads as shards lining up and drifting past when the runner is off
   // centre, so each lane is measured against the chest rather than the lane.

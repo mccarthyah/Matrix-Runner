@@ -254,6 +254,12 @@ func _reset_course() -> void:
 	camera.position = Vector3(1.2, 4.8, 12.5)
 	camera.look_at(Vector3(0, 1.35, -7), Vector3.UP)
 
+# Test-only: rotate the course exactly as a junction does, so course-space logic
+# (the magnet pull) can be checked from a non-zero heading.
+func _force_course_turn(direction: int) -> float:
+	_begin_turn(direction, _spawn_entity(EntityScript.Kind.TURN, 1, SPAWN_Z), false)
+	return course_heading
+
 func _begin_turn(direction: int, junction: Node3D, automatic: bool = false) -> void:
 	entities.erase(junction)
 	# Never carry pre-spawned rows onto the new heading. The complete exit is
@@ -848,7 +854,10 @@ func _update_entities(travel: float, delta: float) -> void:
 			if distance_ahead >= 0.0 and distance_ahead <= MAGNET_RANGE:
 				# Home on the runner's chest in all three axes: pulling only X/Y
 				# lined shards up in the player's lane instead of onto the body.
-				var offset: Vector3 = player.magnet_target() - entity.position
+				# The chest is a global bone position while shards live in course
+				# space, and a junction rotates the course root by 90 degrees;
+				# converting keeps the pull identical from any heading.
+				var offset: Vector3 = entity_root.to_local(player.magnet_target()) - entity.position
 				if offset.length() < MAGNET_COLLECT_RADIUS:
 					# _collect_shard() deactivates and frees the entity itself.
 					_collect_shard(entity)
@@ -2037,6 +2046,30 @@ func _run_smoke_test() -> void:
 	assert(chest_offset < 1.2 and chest_offset < initial_offset * 0.5,
 		"Magnet homes the shard on the runner's body, got %.2f from %.2f" % [chest_offset, initial_offset])
 	assert(shards == old_shards + 1, "Magnet collects an elevated shard two lanes away")
+
+	# A junction rotates the course root by 90 degrees, while the chest is a global
+	# bone position and shards live in course space. Mixing the two sent shards to
+	# the lane centre and grew with a shard's height, so assert on a turned course
+	# with elevated shards.
+	var turned := _force_course_turn(-1)
+	assert(absf(absf(turned) - PI * 0.5) < 0.01, "The course turns 90 degrees, got %.2f" % turned)
+	for lane in [0, 2]:
+		_clear_entities()
+		player.lane = lane
+		player.position = Vector3(float(lane - 1) * 2.8, 0, PLAYER_Z)
+		magnet_time = MAGNET_DURATION
+		var turned_shard := _spawn_entity(EntityScript.Kind.SHARD, 1, PLAYER_Z - 11.0, 3.2)
+		var high_shard := _spawn_entity(EntityScript.Kind.SHARD, 1, PLAYER_Z - 11.5, 6.0)
+		var closest_lane := 99.0
+		for i in 60:
+			await get_tree().physics_frame
+			if not is_instance_valid(turned_shard) or not turned_shard.active:
+				break
+			closest_lane = minf(closest_lane, absf(turned_shard.position.x - player.position.x))
+		if is_instance_valid(high_shard) and high_shard.active:
+			closest_lane = minf(closest_lane, absf(high_shard.position.x - player.position.x))
+		assert(closest_lane < 1.2,
+			"On a turned course the magnet homes on the body in lane %d, got %.2f" % [lane, closest_lane])
 
 	# The pull has to work from every lane, not only from a centred runner: a
 	# shard in another lane must still converge on the body when the runner is in
