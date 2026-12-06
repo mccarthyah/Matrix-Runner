@@ -255,23 +255,42 @@ function updateJunctionVisibility() {
  */
 let activeCharacter = null;
 
+/**
+ * Detach the current runner from the scene and drop its GPU resources.
+ *
+ * Every swap used to leave the previous group parented to the course, so choosing
+ * the original character left a frozen copy of the alternate standing in the
+ * middle lane. Unparenting is the part that matters; the mixer is stopped so a
+ * still-referenced action cannot keep posing a detached rig.
+ */
 function teardownRunner() {
   if (!player) return;
+  player.mixer?.stopAllAction();
   recoveryGlyphs?.reset();
   const parent = player.group.parent;
   if (parent) parent.remove(player.group);
+  player.group.visible = false;
   player.group.traverse((node) => {
+    if (node.isSkinnedMesh) {
+      node.skeleton?.dispose();
+      // A shared skeleton is disposed once; the second call is a no-op in three.
+      node.skeleton = null;
+    }
     if (node.geometry) node.geometry.dispose();
     const material = node.material;
     if (Array.isArray(material)) material.forEach((entry) => entry.dispose());
     else if (material) material.dispose();
   });
+  player = null;
 }
 
 async function applyCharacter(id) {
   const character = characterById(id);
   const asset = character.url ? await loadCharacterModel(character.url) : await loadRunnerModel();
   const previous = player;
+  // Remove the outgoing rig BEFORE building the replacement, or the old group
+  // stays parented and renders as a frozen copy in the lane.
+  teardownRunner();
   player = new Runner(courseRoot, asset);
   // Keep the live pose across the swap so a mid-run change never teleports the
   // runner to the lane centre or drops him out of a slide.
@@ -1337,6 +1356,17 @@ function installTestHooks() {
       id: character.id, name: character.name, unlocked: isUnlocked(character, progress),
       selected: progress.character === character.id, hasAsset: Boolean(character.url),
     })),
+    // Test-only: how many runner groups are actually parented to the course.
+    // A swap must leave exactly one, or the previous character renders as a ghost.
+    countRunnerGroups: () => {
+      let groups = 0;
+      let skinned = 0;
+      courseRoot.traverse((node) => {
+        if (node.userData?.runnerGroup) groups += 1;
+        if (node.isSkinnedMesh && node.visible) skinned += 1;
+      });
+      return { groups, skinned, activeAsset: player?.assetName ?? null };
+    },
     getActiveCharacter: () => ({
       id: activeCharacter?.id ?? null,
       asset: player?.imported ? player.assetName ?? null : null,

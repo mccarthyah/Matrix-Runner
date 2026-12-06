@@ -207,6 +207,27 @@ function rotationTrack(source, clip, nodeIndex) {
   return keyframes;
 }
 
+/**
+ * Read a clip's translation track for one node as one vector per keyframe.
+ *
+ * Rotations alone are not the whole animation. The authored clips also carry the
+ * hips translation, which IS the slide's crouch and the jump's rise: X and Y are
+ * constant and the armature's -90 degree basis makes local Z world vertical, so
+ * dropping this track pins the character upright and flat through both.
+ */
+function translationTrack(source, clip, nodeIndex) {
+  const channel = (clip.channels || []).find((c) => c.target.node === nodeIndex && c.target.path === 'translation');
+  if (!channel) return null;
+  const sampler = clip.samplers[channel.sampler];
+  const times = readAccessor(source, sampler.input);
+  const values = readAccessor(source, sampler.output);
+  const keyframes = [];
+  for (let i = 0; i < times.values.length; i += 1) {
+    keyframes.push({ t: times.values[i], v: values.values.slice(i * 3, i * 3 + 3) });
+  }
+  return keyframes;
+}
+
 // `source` here is the file wrapper ({ json, bin, binOffset }), since accessor
 // reads need the binary chunk.
 function readAccessor(source, accessorIndex) {
@@ -244,13 +265,18 @@ function worldRotations(json, parents, locals) {
   return world;
 }
 
-/** World position of every node: rest translations, chained down the hierarchy. */
-function worldPositions(json, parents, rotations) {
+/**
+ * World position of every node: rest translations, chained down the hierarchy.
+ * `translationOverrides` lets an animated translation track be evaluated, which is
+ * how hips travel is measured in true world space instead of by guessing which
+ * local component is "up".
+ */
+function worldPositions(json, parents, rotations, translationOverrides) {
   const world = new Array(parents.length).fill(null);
   const visit = (index) => {
     if (world[index]) return world[index];
     const parent = parents[index];
-    const translation = json.nodes[index].translation || [0, 0, 0];
+    const translation = translationOverrides?.get(index) || json.nodes[index].translation || [0, 0, 0];
     if (parent < 0) world[index] = translation;
     else {
       const shifted = qRotate(rotations[parent], translation);
@@ -274,6 +300,21 @@ function restDirection(json, positions, index) {
   const to = positions[children[0]];
   if (!from || !to) return null;
   return unit([to[0] - from[0], to[1] - from[1], to[2] - from[2]]);
+}
+
+/**
+ * Rest-pose height of a rig, in that rig's own units.
+ *
+ * Measured by walking the chain into world space, because a rig's local node
+ * translations say nothing about its height: the shipped runner's local values
+ * span 10 units while the character stands 167 of them tall under an armature
+ * that carries a -90 degree basis.
+ */
+function measureHeight(json, parents, restWorld) {
+  const positions = worldPositions(json, parents, restWorld);
+  const ys = positions.filter(Boolean).map((p) => p[1]);
+  if (!ys.length) return 1;
+  return Math.max(...ys) - Math.min(...ys) || 1;
 }
 
 /** Local rotations at rest for every node. */
@@ -331,6 +372,16 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30 })
 
   const baked = {};
   let height = 0;
+
+  // Both rigs' rest heights, so hips travel can be carried across as a fraction
+  // of body height rather than as raw units.
+  const sourceHeightUnits = measureHeight(source, sourceParents, sourceRestWorld);
+  const targetHeightUnits = measureHeight(target, targetParents, targetRestWorld);
+
+  // The clip's own hips bone on the target side, which carries the crouch/bob.
+  const hips = plan.map[SHIPPED_CHAINS.hips]
+    ? targetNodes[targetIndex(plan.map[SHIPPED_CHAINS.hips])]?.name ?? null
+    : null;
 
   for (const name of clips) {
     const clip = (source.animations || []).find((a) => a.name === name);
@@ -390,6 +441,71 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30 })
       sampled.set(f, targetLocal);
     }
 
+    // --- hips translation: the authored crouch and jump rise ---
+    //
+    // Rotations alone are not the animation. The authored clips also drive the
+    // hips translation, and that track IS the slide's crouch and the jump's rise;
+    // dropping it pins the character upright and flat through both.
+    //
+    // Travel is measured by forward kinematics in world space, not by reading a
+    // fixed component of the local translation: the shipped rig sits under a
+    // -90 degree armature, so its authored vertical lives on local Z while glTF is
+    // Y-up, and guessing wrongly yields a travel of exactly zero.
+    let hipsTranslation = null;
+    let crouchDrop = 0;
+    if (hips) {
+      const sourceHipsNode = sourceIndex(SHIPPED_CHAINS.hips);
+      const authored = sourceHipsNode >= 0 ? translationTrack(sourceText, clip, sourceHipsNode) : null;
+      const targetHipsNode = targetIndex(hips);
+      const restTranslation = targetNodes[targetHipsNode].translation || [0, 0, 0];
+      if (authored && authored.length >= 2) {
+        // World height of the hips at every authored key, with that key's pose.
+        const heights = authored.map((key) => {
+          const locals = sourceRestLocals.slice();
+          for (const pair of pairs) {
+            const nearest = pair.track.reduce(
+              (best, k) => (Math.abs(k.t - key.t) < Math.abs(best.t - key.t) ? k : best), pair.track[0],
+            );
+            locals[pair.sourceNode] = qUnit(nearest.q);
+          }
+          const rotations = worldRotations(source, sourceParents, locals);
+          const overrides = new Map([[sourceHipsNode, key.v]]);
+          const positions = worldPositions(source, sourceParents, rotations, overrides);
+          return positions[sourceHipsNode] ? positions[sourceHipsNode][1] : 0;
+        });
+
+        // Carry the travel as a FRACTION of body height: the runtime rescales every
+        // character to the same collision height, so a share of height stays right
+        // on any target whatever its units. An absolute conversion silently
+        // produced a quarter-sized crouch.
+        const heightScale = targetHeightUnits / sourceHeightUnits;
+        const floor = Math.min(...heights);
+        crouchDrop = (Math.max(...heights) - floor) * heightScale;
+
+        // Direction of travel, in the target's own hips frame.
+        const localUp = [0, 1, 0];
+
+        const times = new Float32Array(frames);
+        const values = new Float32Array(frames * 3);
+        for (let f = 0; f < frames; f += 1) {
+          const t = (f / (frames - 1)) * duration;
+          const key = authored.reduce(
+            (best, k) => (Math.abs(k.t - t) < Math.abs(best.t - t) ? k : best), authored[0],
+          );
+          const heightAt = heights[authored.indexOf(key)];
+          // Offset so the lowest point sits at the rig's rest translation: the rest
+          // pose is the character standing, so a slide drops below it and a jump
+          // rises above it rather than shifting the whole equilibrium.
+          const scaled = (heightAt - floor) * heightScale;
+          values[f * 3] = restTranslation[0] + localUp[0] * scaled;
+          values[f * 3 + 1] = restTranslation[1] + localUp[1] * scaled;
+          values[f * 3 + 2] = restTranslation[2] + localUp[2] * scaled;
+          times[f] = t;
+        }
+        hipsTranslation = { name: `${hips}.position`, times, values, frameCount: frames };
+      }
+    }
+
     const tracks = [];
     let maxRotation = 0;
     for (const pair of pairs) {
@@ -408,7 +524,9 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30 })
       tracks.push({ name: `${pair.candidate}.quaternion`, times, values, frameCount: frames });
     }
 
-    baked[name] = { tracks, duration, fps, maxRotationRad: maxRotation };
+    if (hipsTranslation) tracks.push(hipsTranslation);
+
+    baked[name] = { tracks, duration, fps, maxRotationRad: maxRotation, crouchDrop };
   }
 
   // Rest-pose height, used to normalise the character to the game's contract.
@@ -467,13 +585,21 @@ export function writeGlb({ source, plan, clips }) {
     const channels = [];
     const samplers = [];
     for (const track of clip.tracks) {
-      const boneName = track.name.replace(/\.quaternion$/, '');
+      // Track names follow three.js ("<bone>.quaternion" / "<bone>.position"); the
+      // GLB stores the bare node name plus a channel path.
+      const rotational = track.name.endsWith('.quaternion');
+      const boneName = track.name.replace(/\.(quaternion|position)$/, '');
       const node = nodeIndex(boneName);
       if (node < 0) continue;
       const input = addAccessor(Array.from(track.times), 'SCALAR', 1);
-      const output = addAccessor(Array.from(track.values), 'VEC4', 4);
+      const output = rotational
+        ? addAccessor(Array.from(track.values), 'VEC4', 4)
+        : addAccessor(Array.from(track.values), 'VEC3', 3);
       samplers.push({ input, output, interpolation: 'LINEAR' });
-      channels.push({ sampler: samplers.length - 1, target: { node, path: 'rotation' } });
+      channels.push({
+        sampler: samplers.length - 1,
+        target: { node, path: rotational ? 'rotation' : 'translation' },
+      });
     }
     if (!channels.length) continue;
     json.animations.push({ name: clipName, channels, samplers });

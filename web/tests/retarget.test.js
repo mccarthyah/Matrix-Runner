@@ -67,6 +67,34 @@ test('retargeting a rig onto itself is a no-op - the stride must survive intact'
   assert.ok(deg > 45, `the knee must sweep through a stride (got ${deg.toFixed(1)} deg)`);
 });
 
+test('the hips crouch and jump rise survive the bake', () => {
+  const target = readGlb(new URL('../../assets/models/cyberpunk_runner.glb', import.meta.url));
+  const plan = planRetarget({ source: SHIPPED.json, target: target.json });
+  const baked = applyRetarget({
+    sourceText: SHIPPED, targetText: target, plan, clips: CLIPS, fps: 30,
+  });
+  // Rotations alone are not the animation: the slide's crouch and the jump's rise
+  // live entirely in the hips translation track. Dropping it pins the character
+  // upright and flat, which is exactly how a "slide" reads as a stiff stance.
+  for (const clip of ['Jump', 'SlideRight']) {
+    const track = baked.clips[clip].tracks.find((entry) => entry.name.endsWith('.position'));
+    assert.ok(track, `${clip} must carry a hips translation track`);
+    const ys = [];
+    for (let f = 0; f < track.frameCount; f += 1) ys.push(track.values[f * 3 + 1]);
+    const travel = Math.max(...ys) - Math.min(...ys);
+    assert.ok(travel > 0.05, `${clip} hips must actually travel vertically (got ${travel.toFixed(3)})`);
+  }
+  // A slide drops further than a jump rises: it is a crouch, not a hop.
+  const travelOf = (clip) => {
+    const track = baked.clips[clip].tracks.find((entry) => entry.name.endsWith('.position'));
+    const ys = [];
+    for (let f = 0; f < track.frameCount; f += 1) ys.push(track.values[f * 3 + 1]);
+    return Math.max(...ys) - Math.min(...ys);
+  };
+  assert.ok(travelOf('SlideRight') > travelOf('Jump'),
+    'the slide crouch must be deeper than the jump rise, matching the source');
+});
+
 test('a rig whose rest pose points the other way is still driven correctly', () => {
   // The alignment step exists because these two rigs disagree by up to 120 deg at
   // rest. Guard the premise: if a future asset change makes them agree, the test
