@@ -209,6 +209,70 @@ test('the baked character faces the same way as the shipped runner', () => {
     `baked rig faces ${delta.toFixed(1)} deg away from the shipped runner's hips (expected ~0)`);
 });
 
+test('the torso yaw turns the spine chain and the hips axis turns only the pelvis', () => {
+  // Two different complaints that need two different axes, and it took a wrong
+  // answer to tell them apart.
+  //
+  // "The whole body is turned, not the hips" is a torso twist: the solve sets each
+  // mapped bone's world orientation from the source, absolutely, so a candidate
+  // whose rest pose carries a twist keeps it for the whole clip and rotating the
+  // hips cannot remove it. torsoYawDeg turns spine/chest/neck/head about their own
+  // up axis, which means the same thing on any humanoid rig.
+  //
+  // facingOffsetDeg is the other thing: a whole-character turn about the vertical,
+  // which moves the pelvis too.
+  const target = readGlb(new URL('../../assets/models/alternates/yiqi.glb', import.meta.url));
+  const plan = planRetarget({ source: SHIPPED.json, target: target.json });
+  const bake = (extra) => applyRetarget({
+    sourceText: SHIPPED, targetText: target, plan, clips: ['Run'], fps: 30, ...extra,
+  }).clips.Run;
+
+  const plain = bake({});
+  const twisted = bake({ torsoYawDeg: -10 });
+
+  const find = (clip, re) => clip.tracks.filter((t) => re.test(t.name) && t.name.endsWith('.quaternion'));
+  const startsWith = (a, b) => {
+    // A quaternion track that did not move at all is bit-identical.
+    if (a.values.length !== b.values.length) return false;
+    for (let i = 0; i < a.values.length; i += 1) if (Math.abs(a.values[i] - b.values[i]) > 1e-6) return false;
+    return true;
+  };
+
+  const spineNames = /spine|chest|neck|head/i;
+  const legNames = /leg|thigh|shin|foot|upleg/i;
+
+  // The twist moves the spine and leaves the legs alone.
+  for (const t of find(plain, spineNames)) {
+    const other = twisted.tracks.find((x) => x.name === t.name);
+    assert.ok(!startsWith(t, other), `${t.name} must turn when the torso yaw is applied`);
+  }
+  for (const t of find(plain, legNames)) {
+    const other = twisted.tracks.find((x) => x.name === t.name);
+    assert.ok(startsWith(t, other), `${t.name} must be untouched by a torso yaw - it is not a leg fix`);
+  }
+
+  // The whole-character turn is a different axis and must not be silently the same
+  // knob. It is carried by the root frame, not by the bone tracks, which is exactly
+  // why a torso twist cannot be produced by it: turning the root spins the pelvis
+  // with the shoulders, so the twist between them - the thing being complained
+  // about - survives untouched.
+  const turnedBake = applyRetarget({
+    sourceText: SHIPPED, targetText: target, plan, clips: ['Run'], fps: 30, facingOffsetDeg: 10,
+  });
+  const plainBake = applyRetarget({
+    sourceText: SHIPPED, targetText: target, plan, clips: ['Run'], fps: 30,
+  });
+  // Compare the rotation itself, not the quaternion arrays component-wise: a
+  // length-4 array minus a length-4 array is NaN, not a difference.
+  const yawOf = (q) => 2 * Math.atan2(q[1], q[3]) * 180 / Math.PI;
+  assert.ok(Math.abs(yawOf(turnedBake.rootFrameAlignment) - yawOf(plainBake.rootFrameAlignment)) > 5,
+    'a whole-character turn must show up in the root frame');
+  for (const t of find(plain, spineNames).concat(find(plain, legNames))) {
+    const other = turnedBake.clips.Run.tracks.find((x) => x.name === t.name);
+    assert.ok(startsWith(t, other), `${t.name} must not carry the whole-character turn`);
+  }
+});
+
 test('the arm tuck narrows the upper arms and leaves the legs alone', () => {
   // A chunky rig can read as running with its elbows out even though the motion is
   // identical to the shipped runner's - the difference is the candidate's build, not

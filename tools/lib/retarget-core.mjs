@@ -324,7 +324,7 @@ const restLocals = (json) => (json.nodes || []).map((node) => qUnit(node.rotatio
  * Build target-space clips. Returns tracks in three.js naming
  * ("<bone>.quaternion"), which the runtime can play directly.
  */
-export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30, armTuck = 0, facingOffsetDeg = 0 }) {
+export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30, armTuck = 0, facingOffsetDeg = 0, torsoYawDeg = 0 }) {
   // `source`/`target` are the parsed file wrappers; the JSON is what we traverse.
   const source = sourceText.json;
   const target = targetText.json;
@@ -375,6 +375,19 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30, a
     // read as running with its elbows out even though the motion is identical. The
     // tug is applied as a rotation about the body's own forward axis at rest, so it
     // narrows the arms without tipping them forwards or back.
+    // Optional torso yaw: turn the upper body about its own vertical axis.
+    //
+    // This exists because the solve below sets each mapped bone's WORLD orientation
+    // from the source, absolutely. Rotating the hips therefore turns the pelvis and
+    // leaves the spine where it was, and a candidate whose rest pose carries a
+    // torso twist relative to the shipped runner keeps that twist for the whole
+    // clip. Aligning the spine's rest direction does not help - its child is the next
+    // spine bone, and those point differently on different rigs, so the attempt folds
+    // the torso into the stride. A yaw about the torso's own up axis is the axis that
+    // genuinely means "turn the upper body" on any humanoid rig.
+    if (torsoYawDeg && (role === 'spine' || role === 'chest' || role === 'neck' || role === 'head')) {
+      aligned = qUnit(qMul(aligned, [0, Math.sin((torsoYawDeg * Math.PI) / 360), 0, Math.cos((torsoYawDeg * Math.PI) / 360)]));
+    }
     if (armTuck && (role === 'leftUpperArm' || role === 'rightUpperArm')) {
       const sign = role === 'leftUpperArm' ? -1 : 1;
       aligned = qUnit(qMul(aligned, [0, 0, sign * Math.sin(armTuck / 2), Math.cos(armTuck / 2)]));

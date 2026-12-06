@@ -181,6 +181,37 @@ hardcoded, since each candidate names its bones differently.
 Verified to fail, not just pass: dropping the old waist-height yiqi bake back in
 makes the suite fail with `lowest hips 1.622 vs runner height 2.0625`.
 
+### "Not the hips - the whole body"
+
+Rotating the hips was never going to fix a turned body, and it took a correction in
+those words to see why. The solve sets every mapped bone's **world** orientation from
+the source, absolutely. A rotation of the hips therefore turns the pelvis and leaves
+the spine exactly where it was; the character's torso keeps whatever twist its own
+rest pose has relative to the shipped runner, for the whole clip.
+
+That is what was being seen. Measured on the running character, in world space:
+
+|           | shoulder-line yaw | vs operative |
+|-----------|-------------------|--------------|
+| operative | +0.8 deg          | -            |
+| yiqi      | -19.3 deg         | -20.1 deg    |
+| girl      | -5.6 deg          | -6.4 deg     |
+
+`torsoYawDeg` turns the spine, chest, neck and head about their own up axis, which is
+the axis that means "turn the upper body" on any humanoid rig - unlike rest-direction
+alignment, it does not depend on two rigs agreeing about where a spine bone points.
+At -10 degrees yiqi's shoulder line comes to 0.0 against the operative's +0.8.
+
+The two knobs are now deliberately distinct and tested as such: `facingOffsetDeg`
+turns the whole character through the root frame, so it spins the pelvis with the
+shoulders and cannot remove a twist; `torsoYawDeg` moves the torso tracks only and
+leaves the legs untouched.
+
+Also worth writing down: "head over hips" is useless as a defect metric on these
+rigs. It read ~21 degrees for yiqi and did not change at all when the torso yaw moved
+the shoulders by 19 degrees - it is a constant rest-pose bias, so it reports a number
+whether or not anything is wrong.
+
 ### Three wrong metrics in a row
 
 A character kept being reported as "askew" and another as "arms not tucked" while
