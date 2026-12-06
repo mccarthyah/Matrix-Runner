@@ -181,6 +181,43 @@ hardcoded, since each candidate names its bones differently.
 Verified to fail, not just pass: dropping the old waist-height yiqi bake back in
 makes the suite fail with `lowest hips 1.622 vs runner height 2.0625`.
 
+### Three wrong metrics in a row
+
+A character kept being reported as "askew" and another as "arms not tucked" while
+every measurement I had said otherwise. Worth recording, because the metrics were not
+subtly wrong - they were measuring different quantities from the ones being seen.
+
+1. **Pelvis yaw.** Aligned to the operative within a quarter of a degree. It read as
+   askew anyway. The pelvis is not what you look at.
+2. **Humerus angle from vertical.** "Tucked" was measured this way and reported as
+   matching the operative at 9 vs 6 degrees. It was measuring forward/back swing, not
+   sideways flare - which is the entire visible difference.
+3. **Elbow distance from the midline.** Closer to the right idea, and it ranked the
+   characters in the order the player ranked them - but it averages left and right,
+   so it cannot see one arm sticking out.
+
+What finally worked was measuring the render: take the character's pixels out of the
+screenshot, find the torso centroids top and bottom, and read the angle between them.
+Screen space is the space the complaint was made in.
+
+That immediately showed the previous "fix" was the cause. Two rounds had added yaw to
+make her match the operative, and the offsets **moved her further from her own
+natural stance** - the un-offset bake sits at +5.8 degrees lean like the operative's
++3.9, while +/-10 landed at -4.8 and -5.3. The deliberate turn has been removed; the
+knob remains for when a turn is actually wanted.
+
+It also pointed at a real structural gap: the spine chain is excluded from rest-pose
+alignment (as is the hips), with a note that it "costs a few degrees". On this rig it
+costs about twenty - the pelvis lines up and the shoulders do not, which is precisely
+what "askew" looks like. Aligning the spine was tried and rejected: a spine bone's
+child direction is not comparable across these two rigs either, and the torso folded
+into the stride. Closing that gap needs a proper swing-and-twist decomposition of a
+shoulder-width axis, not a shortest-arc alignment.
+
+The lesson that generalises: when a visual complaint survives a passing measurement,
+the measurement is answering the wrong question. Change the question to match the
+complaint - ideally by measuring the pixels.
+
 ### Aligned is not the same as looking right
 
 Worth keeping as a lesson, because it cost a round trip. After the axis fix, yiqi's
