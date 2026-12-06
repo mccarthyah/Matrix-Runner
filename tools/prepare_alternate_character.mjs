@@ -70,7 +70,11 @@ if (plan.mapped < 12) {
   throw new Error('Rig is not compatible enough to retarget; see docs/CHARACTERS.md');
 }
 
+// Optional arm tuck, in degrees. A chunky rig can read as running with its elbows
+// out even when the motion is identical; this pulls the upper arms toward the ribs.
+const armTuck = Number(process.env.ARM_TUCK_DEG || 0) * Math.PI / 180;
 const baked = applyRetarget({
+  armTuck,
   sourceText: source,
   targetText: target,
   plan,
