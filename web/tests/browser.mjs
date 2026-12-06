@@ -1857,18 +1857,19 @@ try {
   }
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
-  console.log('BROWSER_STAGE: alternate-characters');
+  console.log('BROWSER_STAGE: alternate-characters/alternate-characters-contract');
 
   // The roster is earned: a fresh save must not offer the alternate operative.
   await page.evaluate(() => localStorage.removeItem('matrix-runner-web-v1'));
   await page.reload({ waitUntil: 'networkidle0' });
   await page.waitForFunction(() => window.__MATRIX_RUNNER__, { timeout: 90_000 });
   let roster = await page.evaluate(() => window.__MATRIX_RUNNER__.getCharacters());
-  assert.deepEqual(roster.map((entry) => entry.id), ['operative', 'yiqi'], 'the roster ships the shipped operative and one baked alternate');
+  assert.deepEqual(roster.map((entry) => entry.id), ['operative', 'yiqi', 'girl'], 'the roster ships the operative and both baked alternates');
   assert.equal(roster[0].unlocked, true, 'the shipped operative is always available');
-  assert.equal(roster[1].unlocked, false, 'the alternate character stays locked behind its unlock condition');
+  assert.equal(roster[1].unlocked, false, 'the alternate characters stay locked behind their unlock conditions');
+  assert.equal(roster[2].unlocked, false, 'the second alternate is locked too');
   const lockedButtons = await page.$$eval('.character-option', (nodes) => nodes.map((node) => node.disabled));
-  assert.deepEqual(lockedButtons, [false, true], 'the menu disables the locked entry instead of hiding it');
+  assert.deepEqual(lockedButtons, [false, true, true], 'the menu disables locked entries instead of hiding them');
   await page.screenshot({ path: `${output}character-roster-locked.png` });
 
   // Grant the unlock, then switch operatives from the menu.
@@ -1879,8 +1880,9 @@ try {
   await page.waitForFunction(() => window.__MATRIX_RUNNER__, { timeout: 90_000 });
   roster = await page.evaluate(() => window.__MATRIX_RUNNER__.getCharacters());
   assert.equal(roster[1].unlocked, true, 'meeting the shard threshold unlocks the alternate character');
+  assert.equal(roster[2].unlocked, true, 'the second alternate unlocks on its own threshold');
   const unlockedButtons = await page.$$eval('.character-option', (nodes) => nodes.map((node) => node.disabled));
-  assert.deepEqual(unlockedButtons, [false, false], 'an unlocked entry becomes selectable');
+  assert.deepEqual(unlockedButtons, [false, false, false], 'an unlocked entry becomes selectable');
 
   await page.evaluate(() => window.__MATRIX_RUNNER__.selectCharacter('yiqi'));
   await new Promise((resolve) => setTimeout(resolve, 400));
@@ -1904,6 +1906,87 @@ try {
     `the baked alternate is normalised to the collision height (got ${alternateVisual.modelHeight} vs ${alternateSnapshot.visual.runnerHeight})`);
   assert.ok(Math.abs(alternateVisual.modelGroundOffset) < 0.001, 'the baked alternate stands on the ground plane');
   assert.equal(alternateVisual.gearPanels, 0, 'procedural armour detailing stays off for an alternate rig');
+
+  // Every alternate has to satisfy the same contract. Checking only the one baked
+  // most recently is how a rig that faces the camera, or one whose slide floats at
+  // waist height, reaches production: both look plausible in isolation.
+  const ALTERNATES = [
+    { id: 'yiqi', asset: /yiqi.*\.glb$/, credit: /yiqi.*CC BY 4\.0/, creator: /Creator: yiqi/ },
+    { id: 'girl', asset: /girl.*\.glb$/, credit: /girl_low-poly.*CC BY 4\.0/, creator: /Creator: Q\.SARDOR/ },
+  ];
+  for (const alternate of ALTERNATES) {
+    await page.evaluate((c) => window.__MATRIX_RUNNER__.selectCharacter(c), alternate.id);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const active = await page.evaluate(() => window.__MATRIX_RUNNER__.getActiveCharacter());
+    assert.equal(active.id, alternate.id, `${alternate.id} becomes active`);
+    assert.match(String(active.asset), alternate.asset, `${alternate.id} loads its own baked GLB`);
+
+    const visual = (await snapshot()).visual.character;
+    assert.equal(visual.imported, true, `${alternate.id} drives the runtime skeleton`);
+    assert.deepEqual(visual.animationClips, ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight'],
+      `${alternate.id} carries the canonical five clips`);
+    for (const [name, tracks] of Object.entries(visual.animationTracks)) {
+      assert.equal(tracks, 17, `${alternate.id} ${name} animates every mapped bone plus the hips crouch (got ${tracks})`);
+    }
+    assert.ok(Math.abs(visual.modelHeight - (await snapshot()).visual.runnerHeight) < 0.001,
+      `${alternate.id} is normalised to the collision height`);
+    assert.ok(Math.abs(visual.modelGroundOffset) < 0.001, `${alternate.id} stands on the ground plane`);
+
+    // Credit, licence and the notice actually shipping with the build.
+    const credit = await page.$eval('#character-credit', (node) => ({ text: node.textContent, href: node.href }));
+    assert.match(credit.text, alternate.credit, `${alternate.id} credit names the creator and licence`);
+    const license = await fetch(credit.href);
+    assert.equal(license.status, 200, `${alternate.id} CC BY notice ships with the build`);
+    assert.match(new URL(credit.href).pathname, /\/assets\/models\/alternates\/LICENSE-[a-z-]+\.txt$/,
+      `${alternate.id} notice resolves under the site base path`);
+    assert.match(await license.text(), alternate.creator, `${alternate.id} notice names its creator`);
+  }
+
+  // The slide must actually get the character down on the floor. Hips height is
+  // measured in world space, because that is what a player sees; a bake whose
+  // travel is anchored on the crouch instead of on standing rides at waist height
+  // and still reports a correct-looking travel curve.
+  // The slide has to be played in-game, so put the runner on the course first.
+  await page.evaluate(() => window.__MATRIX_RUNNER__.start());
+  await waitForState('running');
+  await page.waitForFunction(
+    () => window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'Run',
+    { timeout: 20_000 },
+  );
+  for (const alternate of ALTERNATES) {
+    await page.evaluate((c) => window.__MATRIX_RUNNER__.selectCharacter(c), alternate.id);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    // The hips bone is named per rig, so find it in the loaded skeleton rather than
+    // hardcoding either naming convention.
+    const hipsName = await page.evaluate(() => {
+      const names = window.__MATRIX_RUNNER__.getBoneNames();
+      return names.find((name) => /hips/i.test(name) && !/spine/i.test(name)) || null;
+    });
+    assert.ok(hipsName, `${alternate.id} exposes a hips bone`);
+    const running = (await snapshot()).visual.character;
+    await page.evaluate(() => window.__MATRIX_RUNNER__.slide());
+    await page.waitForFunction(
+      () => /^Slide/.test(window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation),
+      { timeout: 15_000 },
+    );
+    const height = (await snapshot()).visual.runnerHeight;
+    let lowest = Infinity;
+    for (let i = 0; i < 14; i += 1) {
+      const position = await page.evaluate((bone) => window.__MATRIX_RUNNER__.sampleBonePositions([bone]), hipsName);
+      if (position) lowest = Math.min(lowest, position[hipsName][1]);
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+    // A standing runner carries the hips at roughly half the collision height, so a
+    // slide that reaches the floor has to bring them well below that. Anchoring the
+    // bake's travel on the crouch instead of on standing leaves them at about
+    // two-thirds of standing height - visibly floating - which this catches.
+    assert.ok(lowest < height * 0.45,
+      `${alternate.id} slide puts the body on the floor (lowest hips ${lowest.toFixed(3)} vs runner height ${height})`);
+  }
+  await page.evaluate(() => window.__MATRIX_RUNNER__.selectCharacter('yiqi'));
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  await page.evaluate(() => window.__MATRIX_RUNNER__.menu());
+  await waitForState('menu');
 
   const alternateCredit = await page.$eval('#character-credit', (node) => ({ text: node.textContent, href: node.href }));
   assert.match(alternateCredit.text, /yiqi.*CC BY 4\.0/, 'the credit line names the alternate character creator and license');
@@ -1973,7 +2056,7 @@ try {
     'an unknown saved character falls back to the shipped operative');
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/jump-pad-high-arc/high-barrier-runway/short-barrier-top-powerup/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/platform-lane-side-impact/causeway-edge-hits/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/reduced-speed-forward-turns/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides/alternate-characters');
+  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/jump-pad-high-arc/high-barrier-runway/short-barrier-top-powerup/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/platform-lane-side-impact/causeway-edge-hits/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/reduced-speed-forward-turns/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides/alternate-characters/alternate-characters-contract');
   console.log(`Screenshots: ${output}`);
 } catch (error) {
   const diagnostic = String(error?.stack || error).replace(/\r/g, '').replace(/\n/g, '%0A');

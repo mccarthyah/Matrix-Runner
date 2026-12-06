@@ -29,6 +29,16 @@ export const CHARACTERS = [
     unlock: { shards: 60 },
     unlockLabel: 'COLLECT 60 SHARDS',
   },
+  {
+    id: 'girl',
+    name: 'STREET RUNNER',
+    subtitle: 'girl_low-poly · CC BY 4.0',
+    url: new URL('../../assets/models/alternates/girl.glb', import.meta.url).href,
+    credit: 'CHARACTER: girl_low-poly  /  CC BY 4.0  ↗',
+    license: 'alternates/LICENSE-girl.txt',
+    unlock: { shards: 120 },
+    unlockLabel: 'COLLECT 120 SHARDS',
+  },
 ];
 
 /**
