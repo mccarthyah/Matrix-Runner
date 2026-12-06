@@ -297,6 +297,48 @@ thing on both rigs. The root is excluded - aligning the hips would spin the whol
 body 180 degrees, because the shipped hips' first child is a leg and a Mixamo
 hips' first child is the spine.
 
+### The slide popped up to waist height
+
+Reported after the facing fix: the slide lifted the character to waist height and
+then dropped. The hips translation track was measured at the source and the bake,
+and the shapes matched - same entry, same deep bottom, same recovery. The fault
+was an offset, not a curve.
+
+Travel was anchored on the clip's **lowest point**:
+
+    const floor = Math.min(...heights);
+    scaled = (heightAt - floor) * heightScale;
+
+The comment claimed this put the lowest pose at rest height because "the rest pose
+is the character standing". That is only true for a clip whose lowest pose is also
+its first, which is exactly the jump's anticipation crouch. The slide starts
+standing (94.6 of 167) and its lowest point is the deep crouch (28.3), so anchoring
+the minimum lifted the entire clip by the difference - about 66 source units, which
+lands at waist height on a normalised rig. It then dropped into the real slide and
+climbed back to the elevated start: the reported pop, in both directions.
+
+The entry frame is what "standing" means, so the entry is what the track is now
+offset from. Measured on the feet rather than the hips, which is what a player
+actually sees:
+
+| clip | foot height before | after |
+|---|---|---|
+| Idle | 0.039 | 0.033 |
+| Run | 0.150 | 0.129 |
+| Jump | 0.206 | 0.206 (untouched) |
+| Slide | **0.821** | **0.113** |
+
+The slide had been running nearly a metre off the floor.
+
+Jump is bit-for-bit unchanged, because for the jump the old anchor and the new one
+coincide. Run and Idle sit about 2 cm lower at entry - their entries were slightly
+floating too.
+
+The existing test only checked travel magnitude, which stays correct under this
+bug, so it could not catch it. There are now two more assertions: every clip must
+start within 2 cm of Idle's entry height, and the slide must actually get down to
+the floor. Both are verified to fail against the previous anchor.
+
 ### The character ran at the camera
 
 The first bake of yiqi faced the opposite way to the shipped runner: from the

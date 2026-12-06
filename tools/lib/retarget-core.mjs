@@ -479,8 +479,19 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30 })
         // on any target whatever its units. An absolute conversion silently
         // produced a quarter-sized crouch.
         const heightScale = targetHeightUnits / sourceHeightUnits;
-        const floor = Math.min(...heights);
-        crouchDrop = (Math.max(...heights) - floor) * heightScale;
+        // Anchor on the clip's OWN entry height, not on its lowest point.
+        //
+        // Every clip starts with the character standing, so its first frame is the
+        // rest height; what the clip then does is a departure from standing. For the
+        // jump those two happen to coincide - the anticipation crouch is the lowest
+        // pose and also the first - which is why anchoring on the minimum ever
+        // looked correct. The slide is the case that exposes it: it starts standing
+        // and its lowest point is a deep crouch, so anchoring the minimum at rest
+        // height lifted the whole clip by the difference and the character popped up
+        // to waist height on entry before dropping into the slide.
+        const entry = heights[0];
+        const floor = Math.min(...heights, entry);
+        crouchDrop = (Math.max(...heights) - entry) * heightScale;
 
         // Direction of travel, in the target's own hips frame.
         const localUp = [0, 1, 0];
@@ -493,10 +504,10 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30 })
             (best, k) => (Math.abs(k.t - t) < Math.abs(best.t - t) ? k : best), authored[0],
           );
           const heightAt = heights[authored.indexOf(key)];
-          // Offset so the lowest point sits at the rig's rest translation: the rest
-          // pose is the character standing, so a slide drops below it and a jump
-          // rises above it rather than shifting the whole equilibrium.
-          const scaled = (heightAt - floor) * heightScale;
+          // Offset from standing: a slide drops below the rest translation and a
+          // jump rises above it, and either way the clip begins and ends level with
+          // the character's normal standing height instead of jumping to it.
+          const scaled = (heightAt - entry) * heightScale;
           values[f * 3] = restTranslation[0] + localUp[0] * scaled;
           values[f * 3 + 1] = restTranslation[1] + localUp[1] * scaled;
           values[f * 3 + 2] = restTranslation[2] + localUp[2] * scaled;
