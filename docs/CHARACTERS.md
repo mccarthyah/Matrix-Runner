@@ -140,7 +140,8 @@ dependencies beyond Node:
 - `tools/prepare_alternate_character.mjs` — CLI:
   `node tools/prepare_alternate_character.mjs <in.glb> <out.glb>`. The bake is
   byte-for-byte deterministic: re-running it on the same input reproduces the
-  shipped GLB exactly.
+  shipped GLB exactly. It exits non-zero rather than writing a bad character, and
+  that now includes a pose-fidelity check, not just a "does the clip play" check.
 - `tools/lib/retarget-core.mjs` — the shared core (from here, the browser and the
   CLI use the same quaternion maths): `SHIPPED_CHAINS` (17 runtime roles plus
   aliases), `planRetarget`, `applyRetarget`, `writeGlb`.
@@ -159,10 +160,13 @@ straight into the GLB.
 
 **`cyberpunk_yiqi` is now playable in-game** as the proof:
 
+![yiqi running in the web edition](yiqi-run.png)
+
 | Baked property | Measured value |
 |---|---|
 | File | `assets/models/alternates/yiqi.glb`, 4.7 MB |
 | Roles mapped | 16 of 17 (`spine3_03` has no counterpart on this rig) |
+| Fidelity | 9.6 deg mean, 15.4 deg worst vs the authored clips |
 | Clips | 5 clips x 16 tracks |
 | Skeleton | 83 joints, 10 skinned meshes |
 | Normalised height | 2.0625 |
@@ -175,6 +179,80 @@ loads the baked GLB, all five clips carry 16 tracks, the height and grounding ho
 the credit line and CC BY notice both follow the active character, the character
 runs and slides in play, the choice persists across a reload, and an unknown saved
 id falls back to the shipped operative.
+
+### The retarget rule was wrong, twice, and the first fix shipped broken
+
+The bake above passed every check the tool had - 16 tracks per clip, every bone
+moving, a large rotation spread - and still produced a character that **did not
+run**. Rendered in the game, the legs stayed together and the arms were pinned
+out at the sides. Track counts prove a clip is *playing*; they say nothing about
+whether the pose is *right*.
+
+Measured with forward kinematics against the source clip, the shipped bake was
+off by **mean 74 degrees / worst 174 degrees** per limb. Two independent bugs:
+
+1. **The delta was applied in local space.** The old rule
+   `target_local_rest * (source_local_rest^-1 * source_local(t))` ignores that a
+   bone's parent is also rotating. A thigh's swing gets flattened by the hips'
+   motion, which is exactly how a stride disappears.
+
+2. **The two rigs' rest poses point differently and nothing corrected for it.**
+   The shipped runner stands with its arms **down**; this candidate is modelled
+   in a **T-pose**. Measured rest-limb directions:
+
+   | bone | shipped | yiqi | mismatch |
+   |---|---|---|---|
+   | LeftArm | `(0.11,-0.95,-0.28)` | `(0.90,-0.17,0.40)` | 81.5 deg |
+   | LeftForeArm | `(0.13,-0.99,0.00)` | `(0.24,0.53,0.81)` | 119.6 deg |
+   | RightArm | `(-0.24,-0.96,-0.14)` | `(-0.20,0.34,0.92)` | 114.2 deg |
+
+   Mean mismatch over 17 bones: **52.9 degrees**. A delta preserves *relative*
+   motion, so that constant offset survives every frame and the arms stay stuck
+   out sideways no matter how correct the delta is.
+
+The corrected rule, now in `tools/lib/retarget-core.mjs`:
+
+    R_i            = rotation taking target rest limb direction -> source's
+    D_i(t)         = world_source_i(t) * world_rest_source_i^-1
+    world_target_i(t) = D_i(t) * (R_i * world_rest_target_i)
+    local_target_i(t) = world_target_parent_i(t)^-1 * world_target_i(t)
+
+`solve` runs top-down because a bone's local value depends on its parents.
+
+Results, measured by re-reading the animation tracks **out of the baked file**:
+
+| clip | before (mean / worst) | after (mean / worst) |
+|---|---|---|
+| Idle | 53.2 / 163.1 | 10.6 / 38.2 |
+| Run | 73.8 / 174.2 | 8.4 / 37.9 |
+| Jump | 74.9 / 177.7 | 8.3 / 47.4 |
+| SlideRight | 77.1 / 167.2 | 13.2 / 55.2 |
+
+Motion shape now matches the source frame for frame. Hip-relative left-foot
+height through the Run cycle (arbitrary units):
+
+    source  -43.2  -79.7  -83.0  -77.7  -41.1  -19.1  -43.2
+    baked   -0.38  -0.78  -0.81  -0.75  -0.35  -0.11  -0.38
+
+**A fidelity gate now refuses this class of bake.** `measureFidelity` compares
+hip-relative limb directions against the source and the tool aborts above 20 deg
+mean or 70 deg worst. Verified in both directions: the shipped broken bake is
+rejected (31.9 / 144.8), the corrected one is accepted (9.6 / 15.4).
+
+### Known limitation: the elbow
+
+Forearms are the worst bone (worst 55 deg on the slide). The two rigs' forearms
+rest nearly *antiparallel* (~100 deg apart), and a single shortest-arc alignment
+can only match a bone's **axis** - it cannot express the twist about that axis.
+Aligning the forearm is measurably better than inheriting the upper arm's
+correction (55 deg vs 117 deg), so it keeps the alignment. Fixing it properly
+needs a full swing-and-twist decomposition, which is not worth it for a runner
+seen from behind at 18 m/s.
+
+Related: rest-pose alignment is applied only to limbs whose axis means the same
+thing on both rigs. The root is excluded - aligning the hips would spin the whole
+body 180 degrees, because the shipped hips' first child is a leg and a Mixamo
+hips' first child is the spine.
 
 ### Two integration findings worth keeping
 

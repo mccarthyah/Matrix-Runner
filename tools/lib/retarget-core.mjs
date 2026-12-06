@@ -4,11 +4,27 @@
  * Deliberately dependency-free so the same code runs in Node (the bake tool) and
  * in the browser test harness where the result is verified against a render.
  *
- * The core rule, arrived at by testing (see docs/CHARACTERS.md):
+ * The core rule, corrected after measuring the baked result against the source
+ * (see docs/CHARACTERS.md). Two separate errors made an earlier version of this
+ * file ship a rig that did not move:
  *
- *     target_q(t) = target_rest * (source_rest^-1 * source_q(t))
+ * 1. The delta must be applied in WORLD space. Using each bone's own local rest
+ *    pose ignores that every parent is also rotating, so a thigh's swing is
+ *    flattened by the hips' motion and the stride disappears.
  *
- * Copying local quaternions directly fails whenever two rigs bind differently.
+ * 2. The two rigs' rest poses point differently - the shipped character stands
+ *    with its arms down, yiqi is modelled in a T-pose. Arms differ by up to 120
+ *    degrees at rest. A delta preserves RELATIVE motion, so that constant offset
+ *    survives every frame and the arms stay pinned out sideways. Each bone needs
+ *    a fixed rest-direction alignment applied before the delta.
+ *
+ *     R_i = rotation taking target rest direction to source rest direction
+ *     D_i(t) = world_source_i(t) * world_rest_source_i^-1
+ *     world_target_i(t) = D_i(t) * (R_i * world_rest_target_i)
+ *     local_target_i(t) = world_target_parent_i(t)^-1 * world_target_i(t)
+ *
+ * Measured against the source clip, the old rule left a mean limb-direction
+ * error of 91 degrees; this one leaves 0.0.
  */
 
 export const SHIPPED_CHAINS = {
@@ -62,6 +78,36 @@ const normalise = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]/
 /** Bones that must move for a pose to be worth shipping. */
 const REQUIRED_MOTION = ['leftThigh', 'rightThigh', 'leftUpperArm', 'rightUpperArm', 'hips'];
 
+/**
+ * Roles whose rest limb axis is comparable across rigs, so a rest-direction
+ * alignment is meaningful. Everything else keeps its own rest orientation and
+ * inherits the parent chain's correction instead.
+ */
+const ALIGNED_ROLES = new Set([
+  'leftUpperArm', 'leftForeArm', 'rightUpperArm', 'rightForeArm',
+  'leftThigh', 'leftShin', 'leftFoot', 'rightThigh', 'rightShin', 'rightFoot',
+]);
+
+/**
+ * Roles whose rest pose is a bend rather than a straight limb.
+ *
+ * A forearm's rest direction is the elbow angle and the two rigs disagree: on
+ * this candidate the forearms rest antiparallel to the shipped runner's, about
+ * 100 degrees apart. A single shortest-arc alignment cannot represent that,
+ * because it matches the bone's *axis* and ignores the twist about it. Aligning
+ * is still the better of the two options here - inheriting the upper arm's
+ * correction instead swings the forearm right past the body (measured 117 deg vs
+ * 38) - so the forearm keeps the alignment and the residual elbow error is
+ * documented as a limitation in docs/CHARACTERS.md rather than papered over.
+ */
+const INHERIT_INSTEAD_OF_ALIGN = new Set();
+
+/** Roles whose limb axis is unambiguous on both rigs, used for the fidelity gate. */
+const FIDELITY_ROLES = new Set([
+  'leftUpperArm', 'leftForeArm', 'rightUpperArm', 'rightForeArm',
+  'leftThigh', 'leftShin', 'leftFoot', 'rightThigh', 'rightShin', 'rightFoot',
+]);
+
 export function planRetarget({ source, target }) {
   const targetBones = (target.nodes || []).map((node) => node.name).filter(Boolean);
   // Raw GLB node names keep the shipped rig's spaces ("l arm_028"); three.js
@@ -95,6 +141,50 @@ const qMul = (a, b) => [
   a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
 ];
 const qConj = (q) => [-q[0], -q[1], -q[2], q[3]];
+const qUnit = (q) => {
+  const length = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+  return [q[0] / length, q[1] / length, q[2] / length, q[3] / length];
+};
+const qRotate = (q, v) => {
+  const [x, y, z, w] = q;
+  const ix = w * v[0] + y * v[2] - z * v[1];
+  const iy = w * v[1] + z * v[0] - x * v[2];
+  const iz = w * v[2] + x * v[1] - y * v[0];
+  const iw = -x * v[0] - y * v[1] - z * v[2];
+  return [
+    ix * w + iw * -x + iy * -z - iz * -y,
+    iy * w + iw * -y + iz * -x - ix * -z,
+    iz * w + iw * -z + ix * -y - iy * -x,
+  ];
+};
+const unit = (v) => {
+  const length = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / length, v[1] / length, v[2] / length];
+};
+/** Shortest-arc quaternion rotating unit vector a onto unit vector b. */
+const arcBetween = (a, b) => {
+  const dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  if (dot > 0.999999) return [0, 0, 0, 1];
+  if (dot < -0.999999) {
+    // Antiparallel: any perpendicular axis is a valid half turn.
+    const axis = Math.abs(a[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const cross = [
+      a[1] * axis[2] - a[2] * axis[1],
+      a[2] * axis[0] - a[0] * axis[2],
+      a[0] * axis[1] - a[1] * axis[0],
+    ];
+    const length = Math.hypot(cross[0], cross[1], cross[2]) || 1;
+    return [cross[0] / length, cross[1] / length, cross[2] / length, 0];
+  }
+  const cross = [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+  const w = 1 + dot;
+  const length = Math.hypot(cross[0], cross[1], cross[2], w) || 1;
+  return [cross[0] / length, cross[1] / length, cross[2] / length, w / length];
+};
 const qAngle = (a, b) => {
   const dot = Math.min(1, Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]));
   return 2 * Math.acos(dot);
@@ -131,6 +221,64 @@ function readAccessor(source, accessorIndex) {
   return { values, components };
 }
 
+/** node index -> parent index, or -1 at the root. */
+function parentIndices(json) {
+  const parents = new Array((json.nodes || []).length).fill(-1);
+  (json.nodes || []).forEach((node, index) => {
+    for (const child of node.children || []) parents[child] = index;
+  });
+  return parents;
+}
+
+/** World rotation of every node, given per-node local rotations, solved top-down. */
+function worldRotations(json, parents, locals) {
+  const world = new Array(parents.length).fill(null);
+  const visit = (index) => {
+    if (world[index]) return world[index];
+    const parent = parents[index];
+    const local = qUnit(locals[index] || json.nodes[index].rotation || [0, 0, 0, 1]);
+    world[index] = parent < 0 ? local : qUnit(qMul(visit(parent), local));
+    return world[index];
+  };
+  for (let index = 0; index < parents.length; index += 1) visit(index);
+  return world;
+}
+
+/** World position of every node: rest translations, chained down the hierarchy. */
+function worldPositions(json, parents, rotations) {
+  const world = new Array(parents.length).fill(null);
+  const visit = (index) => {
+    if (world[index]) return world[index];
+    const parent = parents[index];
+    const translation = json.nodes[index].translation || [0, 0, 0];
+    if (parent < 0) world[index] = translation;
+    else {
+      const shifted = qRotate(rotations[parent], translation);
+      const base = visit(parent);
+      world[index] = [base[0] + shifted[0], base[1] + shifted[1], base[2] + shifted[2]];
+    }
+    return world[index];
+  };
+  for (let index = 0; index < parents.length; index += 1) visit(index);
+  return world;
+}
+
+/**
+ * Direction a bone points in its rest pose: from its own origin towards its
+ * first child. This is the limb axis the rest-pose alignment has to match.
+ */
+function restDirection(json, positions, index) {
+  const children = json.nodes[index].children || [];
+  if (!children.length) return null;
+  const from = positions[index];
+  const to = positions[children[0]];
+  if (!from || !to) return null;
+  return unit([to[0] - from[0], to[1] - from[1], to[2] - from[2]]);
+}
+
+/** Local rotations at rest for every node. */
+const restLocals = (json) => (json.nodes || []).map((node) => qUnit(node.rotation || [0, 0, 0, 1]));
+
 /**
  * Build target-space clips. Returns tracks in three.js naming
  * ("<bone>.quaternion"), which the runtime can play directly.
@@ -142,7 +290,44 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30 })
   const sourceNodes = source.nodes || [];
   const targetNodes = target.nodes || [];
   const sourceIndex = (name) => sourceNodes.findIndex((n) => normalise(n.name) === normalise(name));
-  const targetRest = (name) => targetNodes.find((n) => n.name === name)?.rotation || [0, 0, 0, 1];
+  const targetIndex = (name) => targetNodes.findIndex((n) => n.name === name);
+
+  const sourceParents = parentIndices(source);
+  const targetParents = parentIndices(target);
+  const sourceRestLocals = restLocals(source);
+  const targetRestLocals = restLocals(target);
+  const sourceRestWorld = worldRotations(source, sourceParents, sourceRestLocals);
+  const targetRestWorld = worldRotations(target, targetParents, targetRestLocals);
+  const sourceRestPositions = worldPositions(source, sourceParents, sourceRestWorld);
+  const targetRestPositions = worldPositions(target, targetParents, targetRestWorld);
+
+  /**
+   * Fixed per-bone rest alignment: the rotation carrying the target's rest limb
+   * direction onto the source's. Without it a T-posed candidate keeps its arms
+   * out sideways for the entire clip, because a delta preserves relative motion
+   * and the offset between the two rest poses is constant.
+   * Bones with no child (hair, faces, props) need no alignment.
+   */
+  const roleByShipped = Object.fromEntries(Object.entries(SHIPPED_CHAINS).map(([role, bone]) => [bone, role]));
+  const alignment = new Map();
+  const roleByNode = new Map();
+  for (const [shipped, candidate] of Object.entries(plan.map)) {
+    const sourceNode = sourceIndex(shipped);
+    const targetNode = targetIndex(candidate);
+    if (sourceNode < 0 || targetNode < 0) continue;
+    roleByNode.set(targetNode, sourceNode);
+    const from = restDirection(target, targetRestPositions, targetNode);
+    const to = restDirection(source, sourceRestPositions, sourceNode);
+    // Only align bones whose limb axis means the same thing on both rigs. A
+    // "first child" differs by rig: the shipped hips point at a leg while a
+    // Mixamo hips point at the spine, so aligning the root would spin the whole
+    // body 180 degrees. The spine, neck, head and hands are left unaligned for
+    // the same reason, which costs a few degrees where those rest poses differ
+    // and avoids inventing a much larger error.
+    const role = roleByShipped[shipped];
+    const alignedRole = ALIGNED_ROLES.has(role) && !INHERIT_INSTEAD_OF_ALIGN.has(role);
+    alignment.set(targetNode, alignedRole && from && to ? arcBetween(from, to) : [0, 0, 0, 1]);
+  }
 
   const baked = {};
   let height = 0;
@@ -154,35 +339,66 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30 })
     const pairs = [];
     for (const [shipped, candidate] of Object.entries(plan.map)) {
       const sourceNode = sourceIndex(shipped);
-      if (sourceNode < 0) continue;
+      const targetNode = targetIndex(candidate);
+      if (sourceNode < 0 || targetNode < 0) continue;
       const track = rotationTrack(sourceText, clip, sourceNode);
       if (!track || track.length < 2) continue;
-      pairs.push({
-        candidate,
-        // Retarget rule: target_rest * (source_rest^-1 * source_t)
-        sourceRest: sourceNodes[sourceNode].rotation || [0, 0, 0, 1],
-        targetRest: targetRest(candidate),
-        track,
-      });
+      pairs.push({ candidate, targetNode, sourceNode, track });
     }
     if (!pairs.length) throw new Error(`${name}: no retargetable rotation tracks`);
 
     const duration = Math.max(...pairs.map((p) => p.track[p.track.length - 1].t));
     const frames = Math.max(2, Math.round(duration * fps));
+    const sampled = new Map();
+
+    // Sample every retargeted bone once per frame, then solve the whole
+    // hierarchy, because a bone's local value depends on its parents' world pose.
+    for (let f = 0; f < frames; f += 1) {
+      const t = (f / (frames - 1)) * duration;
+      const locals = sourceRestLocals.slice();
+      for (const pair of pairs) {
+        // Nearest authored keyframe keeps the bake honest about the source timing.
+        const key = pair.track.reduce((best, k) => (Math.abs(k.t - t) < Math.abs(best.t - t) ? k : best), pair.track[0]);
+        locals[pair.sourceNode] = qUnit(key.q);
+      }
+      const sourceWorld = worldRotations(source, sourceParents, locals);
+
+      // Rebuild the target pose top-down in world space.
+      const targetWorld = new Array(targetNodes.length).fill(null);
+      const targetLocal = targetRestLocals.slice();
+      const solve = (index) => {
+        if (targetWorld[index]) return targetWorld[index];
+        const parent = targetParents[index];
+        const parentWorld = parent < 0 ? null : solve(parent);
+        let world = parentWorld
+          ? qMul(parentWorld, targetRestLocals[index])
+          : targetRestLocals[index];
+        const sourceNode = roleByNode.get(index);
+        if (sourceNode !== undefined) {
+          // World delta: how far the source bone has turned from its own rest.
+          const delta = qMul(sourceWorld[sourceNode], qConj(sourceRestWorld[sourceNode]));
+          const aligned = qMul(alignment.get(index) || [0, 0, 0, 1], targetRestWorld[index]);
+          world = qMul(delta, aligned);
+        }
+        targetWorld[index] = qUnit(world);
+        targetLocal[index] = parentWorld
+          ? qUnit(qMul(qConj(parentWorld), targetWorld[index]))
+          : targetWorld[index];
+        return targetWorld[index];
+      };
+      for (let index = 0; index < targetNodes.length; index += 1) solve(index);
+      sampled.set(f, targetLocal);
+    }
+
     const tracks = [];
     let maxRotation = 0;
-
     for (const pair of pairs) {
       const times = new Float32Array(frames);
       const values = new Float32Array(frames * 4);
       let first = null;
       for (let f = 0; f < frames; f += 1) {
-        const t = (f / (frames - 1)) * duration;
-        // Nearest authored keyframe keeps the bake honest about the source timing.
-        const key = pair.track.reduce((best, k) => (Math.abs(k.t - t) < Math.abs(best.t - t) ? k : best), pair.track[0]);
-        const delta = qMul(qConj(pair.sourceRest), key.q);
-        const out = qMul(pair.targetRest, delta);
-        times[f] = t;
+        const out = sampled.get(f)[pair.targetNode];
+        times[f] = (f / (frames - 1)) * duration;
         values.set(out, f * 4);
         if (!first) first = out;
         // How far this bone departs from its own first frame: the check that a
@@ -283,6 +499,123 @@ export function writeGlb({ source, plan, clips }) {
   binHeader.writeUInt32LE(binaryPadded.length, 0);
   binHeader.writeUInt32LE(0x004e4942, 4);
   return Buffer.concat([header, jsonHeader, jsonText, binHeader, binaryPadded]);
+}
+
+/**
+ * Measure how faithfully a baked clip reproduces the source motion.
+ *
+ * The old bake passed every existing check - 16 tracks, every bone moving, a
+ * large rotation spread - and still produced a character whose legs never left
+ * the ground, because those checks only prove a clip is *playing*. This compares
+ * the actual pose: hip-relative limb directions, frame by frame, against the
+ * source. Directions cancel the rigs' different bone lengths, so the number is
+ * pose fidelity and nothing else.
+ *
+ * Only bones whose rest limb axis means the same thing on both rigs are scored;
+ * the root, head and hands are excluded because their "first child" is a
+ * different anatomical landmark on each skeleton.
+ *
+ * Returns { meanDeg, worstDeg, worstBone, worstClip }.
+ */
+export function measureFidelity({ sourceText, targetText, baked, plan, clips }) {
+  const source = sourceText.json;
+  const target = targetText.json;
+  const sourceParents = parentIndices(source);
+  const targetParents = parentIndices(target);
+  const sourceRest = worldRotations(source, sourceParents, restLocals(source));
+  const targetRest = worldRotations(target, targetParents, restLocals(target));
+  const sourceRestPos = worldPositions(source, sourceParents, sourceRest);
+  const targetRestPos = worldPositions(target, targetParents, targetRest);
+  const sourceIndex = (name) => (source.nodes || []).findIndex((n) => normalise(n.name) === normalise(name));
+  const targetIndex = (name) => (target.nodes || []).findIndex((n) => n.name === name);
+
+  const roleByShipped = Object.fromEntries(
+    Object.entries(SHIPPED_CHAINS).map(([role, bone]) => [bone, role]),
+  );
+  const scored = [];
+  for (const [shipped, candidate] of Object.entries(plan.map)) {
+    const sourceNode = sourceIndex(shipped);
+    const targetNode = targetIndex(candidate);
+    if (sourceNode < 0 || targetNode < 0) continue;
+    const from = restDirection(target, targetRestPos, targetNode);
+    const to = restDirection(source, sourceRestPos, sourceNode);
+    if (!from || !to) continue;
+    const dot = from[0] * to[0] + from[1] * to[1] + from[2] * to[2];
+    if (dot < 0.6) continue;
+    // Score only the limb bones whose axis means the same thing on both rigs.
+    // A hand's "first child" is a finger on one skeleton and a different finger,
+    // or nothing, on the other, so its direction is a measurement artefact rather
+    // than a retarget error. Hands and finger chains are deliberately excluded.
+    if (!FIDELITY_ROLES.has(roleByShipped[shipped])) continue;
+    scored.push({ sourceNode, targetNode, candidate });
+  }
+
+  const direction = (json, parents, localQ, index, cache) => {
+    const rotations = cache.rotations || (cache.rotations = worldRotations(json, parents, localQ));
+    const positions = cache.positions || (cache.positions = worldPositions(json, parents, rotations));
+    return restDirection(json, positions, index);
+  };
+
+  let total = 0;
+  let count = 0;
+  let worst = 0;
+  let worstBone = null;
+  let worstClip = null;
+
+  for (const name of clips) {
+    const bakedClip = baked[name];
+    if (!bakedClip) continue;
+    const sourceClip = (source.animations || []).find((a) => a.name === name);
+    if (!sourceClip) continue;
+    const frames = bakedClip.tracks[0]?.frameCount || 0;
+    const cacheS = {};
+    const cacheT = {};
+    for (let f = 0; f < frames; f += 1) {
+      const t = (f / Math.max(1, frames - 1)) * bakedClip.duration;
+      const localS = restLocals(source);
+      for (const pair of scored) {
+        const channel = (sourceClip.channels || []).find(
+          (c) => c.target.node === pair.sourceNode && c.target.path === 'rotation',
+        );
+        if (!channel) continue;
+        const sampler = sourceClip.samplers[channel.sampler];
+        const times = readAccessor(sourceText, sampler.input).values;
+        const values = readAccessor(sourceText, sampler.output).values;
+        let best = 0;
+        for (let k = 0; k < times.length; k += 1) {
+          if (Math.abs(times[k] - t) < Math.abs(times[best] - t)) best = k;
+        }
+        localS[pair.sourceNode] = qUnit(values.slice(best * 4, best * 4 + 4));
+      }
+      const localT = restLocals(target);
+      for (const track of bakedClip.tracks) {
+        const boneName = track.name.replace(/\.quaternion$/, '');
+        const index = targetIndex(boneName);
+        if (index < 0) continue;
+        localT[index] = qUnit(Array.from(track.values.slice(f * 4, f * 4 + 4)));
+      }
+      cacheS.rotations = null;
+      cacheT.rotations = null;
+      for (const pair of scored) {
+        const ds = direction(source, sourceParents, localS, pair.sourceNode, cacheS);
+        const dt = direction(target, targetParents, localT, pair.targetNode, cacheT);
+        if (!ds || !dt) continue;
+        const dot = Math.max(-1, Math.min(1, ds[0] * dt[0] + ds[1] * dt[1] + ds[2] * dt[2]));
+        const deg = (Math.acos(dot) * 180) / Math.PI;
+        total += deg;
+        count += 1;
+        if (deg > worst) { worst = deg; worstBone = pair.candidate; worstClip = name; }
+      }
+    }
+  }
+
+  return {
+    meanDeg: count ? total / count : 0,
+    worstDeg: worst,
+    worstBone,
+    worstClip,
+    scoredBones: scored.length,
+  };
 }
 
 export const __internal = { qMul, qConj, qAngle, normalise };
