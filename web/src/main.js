@@ -13,9 +13,13 @@ import {
   hitsRaisedPlatformSide, supportHeightAt, terrainDepth, turnEase, nextAreaDistance, nextTurnDistance, wouldLeaveCauseway,
   baseRowSpacing, jumpPadTerrainExtra,
 } from './gameLogic.js';
-import { AREA_PROFILES, DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer, loadRunnerModel } from './scene.js';
+import {
+  AREA_PROFILES, DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer,
+  loadRunnerModel, loadCharacterModel,
+} from './scene.js';
 import { SynthAudio } from './audio.js';
 import { loadProgress, saveProgress } from './storage.js';
+import { CHARACTERS, isUnlocked, characterById, licenseUrl } from './characters.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -25,7 +29,10 @@ const progress = loadProgress();
 const testMode = new URLSearchParams(location.search).has('test');
 // Ship the CC BY notice with the production bundle and keep the visible menu
 // credit functional on both GitHub Pages and local previews.
-$('character-credit').href = new URL('../../assets/models/LICENSE-cyberpunk.txt?no-inline', import.meta.url).href;
+function syncCharacterCredit(character) {
+  $('character-credit').textContent = character.credit;
+  $('character-credit').href = licenseUrl(character);
+}
 
 const State = Object.freeze({ MENU: 'menu', RUNNING: 'running', DYING: 'dying', PAUSED: 'paused', GAME_OVER: 'gameover' });
 let state = State.MENU;
@@ -239,6 +246,80 @@ function updateJunctionVisibility() {
   world.setForwardLimit(junction ? junction.position.z - TURN_BARRIER_OFFSET : null);
 }
 
+/**
+ * Rebuild the runner with another character's asset.
+ *
+ * Alternate characters are baked with the same five clip names on their own bone
+ * names, so the only thing that changes is the loaded GLB. The old visual is
+ * removed so the two skeletons cannot both drive the same Runner.
+ */
+let activeCharacter = null;
+
+function teardownRunner() {
+  if (!player) return;
+  recoveryGlyphs?.reset();
+  const parent = player.group.parent;
+  if (parent) parent.remove(player.group);
+  player.group.traverse((node) => {
+    if (node.geometry) node.geometry.dispose();
+    const material = node.material;
+    if (Array.isArray(material)) material.forEach((entry) => entry.dispose());
+    else if (material) material.dispose();
+  });
+}
+
+async function applyCharacter(id) {
+  const character = characterById(id);
+  const asset = character.url ? await loadCharacterModel(character.url) : await loadRunnerModel();
+  const previous = player;
+  player = new Runner(courseRoot, asset);
+  // Keep the live pose across the swap so a mid-run change never teleports the
+  // runner to the lane centre or drops him out of a slide.
+  if (previous) {
+    player.group.position.copy(previous.group.position);
+    player.lane = previous.lane;
+    player.slideTime = previous.slideTime;
+    player.verticalVelocity = previous.verticalVelocity;
+    player.grounded = previous.grounded;
+    player.enabled = previous.enabled;
+  }
+  recoveryGlyphs = new RecoveryGlyphs(player.group);
+  activeCharacter = character;
+  syncCharacterCredit(character);
+  return player;
+}
+
+function renderCharacterPicker() {
+  const host = $('character-options');
+  if (!host) return;
+  host.textContent = '';
+  for (const character of CHARACTERS) {
+    const unlocked = isUnlocked(character, progress);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'character-option';
+    button.setAttribute('role', 'radio');
+    button.setAttribute('aria-checked', String(progress.character === character.id));
+    button.disabled = !unlocked;
+    button.dataset.character = character.id;
+    const label = document.createElement('span');
+    label.textContent = character.name;
+    const subtitle = document.createElement('span');
+    subtitle.className = 'character-subtitle';
+    subtitle.textContent = unlocked ? character.subtitle : character.unlockLabel;
+    button.append(label, subtitle);
+    button.addEventListener('click', async () => {
+      if (!unlocked || progress.character === character.id) return;
+      audio.play('click');
+      progress.character = character.id;
+      saveProgress(progress);
+      await applyCharacter(character.id);
+      renderCharacterPicker();
+    });
+    host.append(button);
+  }
+}
+
 function showMenu() {
   clearEntities();
   resetCourse();
@@ -251,6 +332,7 @@ function showMenu() {
   $('gameover-screen').classList.add('is-hidden');
   $('touch-controls').classList.add('is-hidden');
   $('menu-best').textContent = formatScore(progress.best);
+  renderCharacterPicker();
   countdownTime = 0;
   deathTime = 0;
   deathScale = 1;
@@ -592,8 +674,16 @@ function updateEntities(travel, delta) {
   }
 }
 
+let inspectCamera = null;
+
 function updateCamera(delta) {
   const smoothing = 1 - Math.exp(-delta * (activeTurn ? 12 : 4));
+  if (inspectCamera) {
+    const origin = player.group.getWorldPosition(new THREE.Vector3());
+    camera.position.copy(origin).add(inspectCamera.offset);
+    camera.lookAt(origin.x, origin.y + inspectCamera.lookY, origin.z);
+    return;
+  }
   if (state === State.MENU) {
     const targetX = 1.2 + Math.sin(menuTime * 0.16) * (progress.reducedMotion ? 0 : 0.3);
     camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetX, 1 - Math.exp(-delta * 2));
@@ -929,9 +1019,9 @@ function installTestHooks() {
       player.visual.updateMatrixWorld(true);
       const point = new THREE.Vector3();
       const bounds = player.importedBounds();
-      const hips = player.importedBone('hips_00').getWorldPosition(new THREE.Vector3());
-      const feet = player.importedBone('l foot_049').getWorldPosition(point.clone())
-        .add(player.importedBone('r foot_053').getWorldPosition(new THREE.Vector3()))
+      const hips = player.importedHipsBone.getWorldPosition(new THREE.Vector3());
+      const feet = player.importedFootBones[0].getWorldPosition(point.clone())
+        .add(player.importedFootBones[1].getWorldPosition(new THREE.Vector3()))
         .multiplyScalar(0.5);
       const head = player.importedHeadBone.getWorldPosition(new THREE.Vector3());
       // Measured from the runner's own support height so ramps and platforms
@@ -974,9 +1064,9 @@ function installTestHooks() {
         player.mixer.setTime(time);
         player.model.updateMatrixWorld(true);
         const bounds = player.importedBounds();
-        const hips = player.importedBone('hips_00').getWorldPosition(new THREE.Vector3());
-        const feet = player.importedBone('l foot_049').getWorldPosition(point.clone())
-          .add(player.importedBone('r foot_053').getWorldPosition(new THREE.Vector3()))
+        const hips = player.importedHipsBone.getWorldPosition(new THREE.Vector3());
+        const feet = player.importedFootBones[0].getWorldPosition(point.clone())
+          .add(player.importedFootBones[1].getWorldPosition(new THREE.Vector3()))
           .multiplyScalar(0.5);
         const head = player.importedHeadBone.getWorldPosition(new THREE.Vector3());
         return {
@@ -1095,7 +1185,10 @@ function installTestHooks() {
             fogChannels: [world.scene.fog.color.r, world.scene.fog.color.g, world.scene.fog.color.b],
           },
           rainStreams: world.streams.length, signalGlyphs: world.glyphCount,
-          runnerHead: player.head.isSkinnedMesh ? 'SkinnedMesh' : player.head.geometry.type,
+          // Alternate characters have no CPD_* meshes, so these stay optional.
+          runnerHead: player.head
+            ? (player.head.isSkinnedMesh ? 'SkinnedMesh' : player.head.geometry.type)
+            : 'none',
           runnerHeight: player.height, headRadius: player.headRadius, runnerVisible: player.visual.visible,
           shatter: {
             active: player.shatterActive,
@@ -1113,12 +1206,12 @@ function installTestHooks() {
             animationTracks: Object.fromEntries(Object.entries(player.actions || {})
               .map(([name, action]) => [name, action.getClip().tracks.length])),
             animationTimeScale: player.currentAction?.timeScale ?? 0,
-            torso: player.torso.geometry.type,
+            torso: player.torso?.geometry.type ?? 'none',
             gearPanels: player.gearPanels.length,
-            visorVisible: player.visor.visible,
-            hoodVisible: player.hood.visible,
-            faceVisible: player.head.visible,
-            fabricRoughness: player.fabricMat.roughness,
+            visorVisible: player.visor?.visible ?? false,
+            hoodVisible: player.hood?.visible ?? false,
+            faceVisible: player.head?.visible ?? false,
+            fabricRoughness: player.fabricMat?.roughness ?? null,
             skinnedMeshes: player.skinnedMeshCount || 0,
             skeletonBones: player.skeletonBoneCount || 0,
             modelHeight: player.modelHeight || player.height,
@@ -1239,6 +1332,28 @@ function installTestHooks() {
       beginTurn(direction, spawnEntity(EntityKind.TURN, 1, SPAWN_Z), false);
       return { heading: courseHeading, turns: turnCount };
     },
+    // Test-only: the roster, unlock state, and the live character for assertions.
+    getCharacters: () => CHARACTERS.map((character) => ({
+      id: character.id, name: character.name, unlocked: isUnlocked(character, progress),
+      selected: progress.character === character.id, hasAsset: Boolean(character.url),
+    })),
+    getActiveCharacter: () => ({
+      id: activeCharacter?.id ?? null,
+      asset: player?.imported ? player.assetName ?? null : null,
+      animationClips: player?.animationClips ?? [],
+      bones: player?.skeletonBoneCount ?? 0,
+    }),
+    selectCharacter: async (id) => {
+      const character = characterById(id);
+      if (!isUnlocked(character, progress)) throw new Error(`${id} is locked`);
+      progress.character = character.id;
+      saveProgress(progress);
+      await applyCharacter(character.id);
+      renderCharacterPicker();
+      return character.id;
+    },
+    // Test-only: freeze the chase camera and inspect the runner from an angle.
+    setInspectCamera: (offset, lookY = 1.1) => { inspectCamera = offset ? { offset, lookY } : null; },
     setNextRowAt: (value) => {
       nextRowAt = Math.max(0, Number(value) || 0);
     },
@@ -1282,7 +1397,15 @@ async function init() {
     scene.add(courseRoot);
     world = new DigitalWorld(courseRoot);
     world.reducedMotion = progress.reducedMotion;
-    const runnerAsset = await loadRunnerModel();
+    // Validate the saved character before it is used, so a save written by an
+    // older build can never boot into a character that no longer exists.
+    const savedCharacter = characterById(progress.character);
+    if (!isUnlocked(savedCharacter, progress)) progress.character = 'operative';
+    const runnerAsset = progress.character === 'operative'
+      ? await loadRunnerModel()
+      : (await loadCharacterModel(characterById(progress.character).url)) || await loadRunnerModel();
+    activeCharacter = characterById(progress.character);
+    syncCharacterCredit(activeCharacter);
     player = new Runner(courseRoot, runnerAsset);
     recoveryGlyphs = new RecoveryGlyphs(player.group);
     particles = new ParticlePool(courseRoot);

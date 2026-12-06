@@ -97,6 +97,27 @@ h1 strong { color: var(--blue); font-weight: 700; text-shadow: 0 0 28px rgba(67,
 #start-button { min-height: 56px; font-size: 14px; }
 .best-line { margin: 16px 0 24px; color: var(--muted); font-size: 10px; }
 .best-line output { color: #a9c8e8; }
+/* Operative picker: a compact roster under the personal best. */
+.character-picker { margin: 0 0 22px; padding: 0; border: 0; }
+.character-picker legend {
+  padding: 0; margin-bottom: 8px; color: var(--muted);
+  font-size: 9px; letter-spacing: 0.18em; text-transform: uppercase;
+}
+.character-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.character-option {
+  flex: 1 1 128px; padding: 9px 11px; text-align: left; cursor: pointer;
+  background: rgba(12, 26, 48, 0.72); border: 1px solid rgba(70, 130, 210, 0.34);
+  color: #b8d2ee; font: 10px/1.4 'DejaVu Sans Mono', monospace;
+  letter-spacing: 0.1em; text-transform: uppercase;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+.character-option:hover:not(:disabled) { border-color: rgba(120, 200, 255, 0.75); color: #e6f4ff; }
+.character-option[aria-checked='true'] {
+  border-color: #78e7ff; background: rgba(30, 92, 140, 0.5); color: #eaf8ff;
+}
+.character-option:disabled { cursor: not-allowed; opacity: 0.48; }
+.character-option .character-subtitle { display: block; margin-top: 3px; color: var(--muted); font-size: 9px; letter-spacing: 0.06em; }
+.character-option:disabled .character-subtitle { color: #6d86a4; }
 .menu-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 15px; color: var(--muted); }
 .menu-controls p { display: flex; align-items: center; gap: 4px; margin: 0; white-space: nowrap; }
 .menu-controls p span { margin-left: 5px; font-size: 8px; }

@@ -1853,8 +1853,90 @@ try {
   }
   await page.screenshot({ path: `${output}mobile-right-slide.png` });
 
+  console.log('BROWSER_STAGE: alternate-characters');
+
+  // The roster is earned: a fresh save must not offer the alternate operative.
+  await page.evaluate(() => localStorage.removeItem('matrix-runner-web-v1'));
+  await page.reload({ waitUntil: 'networkidle0' });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__, { timeout: 90_000 });
+  let roster = await page.evaluate(() => window.__MATRIX_RUNNER__.getCharacters());
+  assert.deepEqual(roster.map((entry) => entry.id), ['operative', 'yiqi'], 'the roster ships the shipped operative and one baked alternate');
+  assert.equal(roster[0].unlocked, true, 'the shipped operative is always available');
+  assert.equal(roster[1].unlocked, false, 'the alternate character stays locked behind its unlock condition');
+  const lockedButtons = await page.$$eval('.character-option', (nodes) => nodes.map((node) => node.disabled));
+  assert.deepEqual(lockedButtons, [false, true], 'the menu disables the locked entry instead of hiding it');
+  await page.screenshot({ path: `${output}character-roster-locked.png` });
+
+  // Grant the unlock, then switch operatives from the menu.
+  await page.evaluate(() => localStorage.setItem('matrix-runner-web-v1', JSON.stringify({
+    best: 0, totalShards: 999, sound: false, reducedMotion: true, character: 'operative',
+  })));
+  await page.reload({ waitUntil: 'networkidle0' });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__, { timeout: 90_000 });
+  roster = await page.evaluate(() => window.__MATRIX_RUNNER__.getCharacters());
+  assert.equal(roster[1].unlocked, true, 'meeting the shard threshold unlocks the alternate character');
+  const unlockedButtons = await page.$$eval('.character-option', (nodes) => nodes.map((node) => node.disabled));
+  assert.deepEqual(unlockedButtons, [false, false], 'an unlocked entry becomes selectable');
+
+  await page.evaluate(() => window.__MATRIX_RUNNER__.selectCharacter('yiqi'));
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  let active = await page.evaluate(() => window.__MATRIX_RUNNER__.getActiveCharacter());
+  assert.equal(active.id, 'yiqi', 'the alternate character becomes active');
+  assert.match(String(active.asset), /yiqi.*\.glb$/, 'the baked alternate GLB is the loaded asset');
+
+  const alternateSnapshot = await snapshot();
+  const alternateVisual = alternateSnapshot.visual.character;
+  assert.equal(alternateVisual.imported, true, 'the alternate character drives the runtime skeleton');
+  assert.deepEqual(alternateVisual.animationClips, ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight'],
+    'the baked alternate carries the canonical five clips');
+  for (const [name, tracks] of Object.entries(alternateVisual.animationTracks)) {
+    assert.equal(tracks, 16, `baked ${name} animates every mapped bone channel (got ${tracks})`);
+  }
+  assert.ok(alternateVisual.skeletonBones >= 12, `the alternate rig is a real skeleton (got ${alternateVisual.skeletonBones})`);
+  assert.ok(Math.abs(alternateVisual.modelHeight - alternateSnapshot.visual.runnerHeight) < 0.001,
+    `the baked alternate is normalised to the collision height (got ${alternateVisual.modelHeight} vs ${alternateSnapshot.visual.runnerHeight})`);
+  assert.ok(Math.abs(alternateVisual.modelGroundOffset) < 0.001, 'the baked alternate stands on the ground plane');
+  assert.equal(alternateVisual.gearPanels, 0, 'procedural armour detailing stays off for an alternate rig');
+
+  const alternateCredit = await page.$eval('#character-credit', (node) => ({ text: node.textContent, href: node.href }));
+  assert.match(alternateCredit.text, /yiqi.*CC BY 4\.0/, 'the credit line names the alternate character creator and license');
+  const alternateLicense = await fetch(alternateCredit.href);
+  assert.equal(alternateLicense.status, 200, 'the alternate CC BY notice ships with the build');
+  const alternateLicenseText = await alternateLicense.text();
+  assert.match(alternateLicenseText, /Creator: yiqi/);
+  assert.match(alternateLicenseText, /Creative Commons Attribution 4\.0 International/);
+
+  // The alternate must survive a reload and actually play, not just load.
+  await page.evaluate(() => window.__MATRIX_RUNNER__.start());
+  await waitForState('running');
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const running = (await snapshot()).visual.character;
+  assert.equal(running.animation, 'Run', 'the alternate character plays the run cycle in-game');
+  await page.evaluate(() => window.__MATRIX_RUNNER__.slide());
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.match((await snapshot()).visual.character.animation, /^Slide/,
+    'the alternate character slides with its baked slide clip');
+  await page.evaluate(() => window.__MATRIX_RUNNER__.setInspectCamera({ x: 3.2, y: 1.6, z: 0.4 }, 1.05));
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  await page.screenshot({ path: `${output}alternate-character-slide.png` });
+  await page.evaluate(() => window.__MATRIX_RUNNER__.setInspectCamera(null));
+  await page.evaluate(() => window.__MATRIX_RUNNER__.menu());
+  await waitForState('menu');
+
+  const persisted = await page.evaluate(() => JSON.parse(localStorage.getItem('matrix-runner-web-v1')).character);
+  assert.equal(persisted, 'yiqi', 'the chosen alternate character persists between sessions');
+
+  // An unknown saved id must not brick the boot.
+  await page.evaluate(() => localStorage.setItem('matrix-runner-web-v1', JSON.stringify({
+    best: 0, totalShards: 999, sound: false, reducedMotion: true, character: 'not-a-character',
+  })));
+  await page.reload({ waitUntil: 'networkidle0' });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__, { timeout: 90_000 });
+  assert.equal((await page.evaluate(() => window.__MATRIX_RUNNER__.getActiveCharacter())).id, 'operative',
+    'an unknown saved character falls back to the shipped operative');
+
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/jump-pad-high-arc/high-barrier-runway/short-barrier-top-powerup/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/platform-lane-side-impact/causeway-edge-hits/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/reduced-speed-forward-turns/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides');
+  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/jump-pad-high-arc/high-barrier-runway/short-barrier-top-powerup/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/platform-lane-side-impact/causeway-edge-hits/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/reduced-speed-forward-turns/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides/alternate-characters');
   console.log(`Screenshots: ${output}`);
 } catch (error) {
   const diagnostic = String(error?.stack || error).replace(/\r/g, '').replace(/\n/g, '%0A');

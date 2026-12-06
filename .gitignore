@@ -31,6 +31,9 @@ mono_crash.*.json
 # Test and capture artifacts
 /test-results/
 /web/test-results/
+# Local screenshot/verification harness - scratch only, never shipped
+/web/_v/
+/web/shots/
 
 # Parallel web edition
 /web/node_modules/
