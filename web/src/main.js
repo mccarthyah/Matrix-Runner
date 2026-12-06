@@ -1240,6 +1240,9 @@ function installTestHooks() {
       stumbleTime = Math.max(0, Number(value) || 0);
       updateHUD();
     },
+    // The magnet homes on the runner's chest, so tests can compare a shard's
+    // flight against the body rather than against a lane column.
+    getMagnetTarget: () => player.magnetTarget().toArray(),
     setPowerupTimes: ({ magnet, boost }) => {
       if (magnet !== undefined) magnetTime = Math.max(0, Number(magnet) || 0);
       if (boost !== undefined) boostTime = Math.max(0, Number(boost) || 0);

@@ -527,6 +527,28 @@ try {
   assert.ok(slidePose.rightThigh > 0.7, 'raised thigh keeps the bent knee visible');
   assert.equal((await snapshot()).visual.character.animation, 'SlideRight',
     'the accepted right-directed authored clip drives the mirrored left slide');
+  // A slide has to hold the authored crouch, not just dip into it: the running
+  // gait must not stay enabled alongside it, or the blender renders an averaged
+  // half-crouch that reads as a duck and the slide window feels far too short.
+  const slideSilhouette = await page.evaluate(() => new Promise((resolve) => {
+    const game = window.__MATRIX_RUNNER__;
+    game.setPlayer({ lane: 0, x: -2.8, y: 0, slideTime: 0, invulnerable: true });
+    game.slide();
+    const samples = [];
+    const step = () => {
+      const pose = game.sampleSlidePose();
+      const live = game.getSnapshot().player;
+      if (pose) samples.push({ top: pose.top, time: live.animationTime });
+      if (live.slideTime > 0 && samples.length < 400) requestAnimationFrame(step);
+      else resolve({ samples, slideTime: live.slideTime });
+    };
+    step();
+  }));
+  const lowest = Math.min(...slideSilhouette.samples.map((sample) => sample.top));
+  assert.ok(lowest < 0.95, `the authored slide reaches its full crouch, lowest top ${lowest.toFixed(2)}`);
+  const lowFrames = slideSilhouette.samples.filter((sample) => sample.top < 1.2).length;
+  assert.ok(lowFrames / slideSilhouette.samples.length > 0.35,
+    `the slide holds its low silhouette, ${lowFrames}/${slideSilhouette.samples.length} low frames`);
   await page.screenshot({ path: `${output}slide.png` });
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideTime === 0);
   await page.screenshot({ path: `${output}gameplay.png` });
@@ -1473,6 +1495,38 @@ try {
     `the shard rises to the runner\'s chest, got y ${lastShard.y}`);
   await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().shards === 1, { timeout: 5000 });
   assert.equal((await snapshot()).state, 'running', 'Magnet pulls a cross-lane elevated shard onto the runner');
+
+  // The pull must converge on the body from every lane. Homing on a lane column
+  // instead reads as shards lining up and drifting past when the runner is off
+  // centre, so each lane is measured against the chest rather than the lane.
+  for (const lane of [0, 1, 2]) {
+    const flight = await page.evaluate((startLane) => new Promise((resolve) => {
+      const game = window.__MATRIX_RUNNER__;
+      game.clearEntities();
+      game.setPowerupTimes({ magnet: 8 });
+      game.setPlayer({ lane: startLane, x: (startLane - 1) * 2.8, y: 0, slideTime: 0, invulnerable: false });
+      game.spawn('shard', 1, -9, 1.2);
+      const trace = [];
+      const started = performance.now();
+      const step = () => {
+        const shard = game.getEntities().find((entity) => entity.kind === 'shard');
+        const target = game.getMagnetTarget();
+        if (shard) trace.push({ gap: Math.hypot(shard.x - target[0], shard.y - target[1], shard.z - target[2]) });
+        if (shard && performance.now() - started < 6000) requestAnimationFrame(step);
+        else resolve({ trace, collected: !shard });
+      };
+      step();
+    }), lane);
+    // Collected on contact, so the last observable frame is up to one pull step
+    // short of the chest; how short depends on the frame rate, so the pull is
+    // measured as convergence on the body rather than as an absolute distance.
+    assert.ok(flight.trace.length > 1, `the magnetized shard is observable from lane ${lane}`);
+    const [first, ...rest] = flight.trace.map((sample) => sample.gap);
+    const closest = Math.min(...rest);
+    assert.ok(closest < first * 0.5,
+      `the magnet homes on the body from lane ${lane}, gap ${first.toFixed(2)} -> ${closest.toFixed(2)}`);
+    assert.ok(flight.collected, `the magnet collects the shard from lane ${lane}`);
+  }
 
   // A real Boost pickup multiplies speed and runs independently of Magnet.
   await page.evaluate(() => {
