@@ -9,7 +9,11 @@ const LANE_X := [-2.8, 0.0, 2.8]
 const GRAVITY := 30.0
 const JUMP_VELOCITY := 11.5
 const JUMP_APEX_TIME := JUMP_VELOCITY / GRAVITY
-const SLIDE_DURATION := 0.78
+# The slide window and the authored clip's driven length are deliberately equal:
+# the clip dips into its crouch and comes back up, so stretching it across the
+# whole slide holds a low silhouette for the sliding duration instead of dipping
+# once and popping back to the run.
+const SLIDE_DURATION := 1.15
 const RUNNER_HEIGHT := 2.75 * 0.75
 const HALO_OPACITY := 0.75
 const HEAD_RADIUS := 0.145
@@ -472,7 +476,7 @@ func _update_imported_animation(delta: float, speed: float, sliding: bool, airbo
 	if clip == "Run":
 		animation_player.speed_scale = (7.5 + speed * 0.12) * animation_player.get_animation("Run").length / TAU
 	elif authored_animation and clip == "SlideRight":
-		animation_player.speed_scale = animation_player.get_animation(clip).length / 0.78
+		animation_player.speed_scale = animation_player.get_animation(clip).length / SLIDE_DURATION
 	else:
 		animation_player.speed_scale = 1.0
 	animation_player.advance(delta)

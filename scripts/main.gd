@@ -2021,9 +2021,40 @@ func _run_smoke_test() -> void:
 	for i in 3:
 		await get_tree().physics_frame
 	assert(attracted_shard.position.x > -2.8 and attracted_shard.position.y < 3.15)
+	# The shard has to close on the body itself. Pulling X only would park it in a
+	# column ahead of the runner and carry it along without ever reaching him.
+	var chest_offset := absf(attracted_shard.position.x - player.magnet_target().x)
+	var initial_offset := chest_offset
 	for i in 55:
 		await get_tree().physics_frame
+		if not is_instance_valid(attracted_shard) or not attracted_shard.active:
+			break
+		chest_offset = minf(chest_offset, absf(attracted_shard.position.x - player.magnet_target().x))
+	# The shard is collected as soon as it is inside MAGNET_COLLECT_RADIUS, so the
+	# last frame it is still observable sits a pull step short of the body; the
+	# closer it converges, the more clearly it is homing on the body rather than
+	# lining up in a lane column.
+	assert(chest_offset < 1.2 and chest_offset < initial_offset * 0.5,
+		"Magnet homes the shard on the runner's body, got %.2f from %.2f" % [chest_offset, initial_offset])
 	assert(shards == old_shards + 1, "Magnet collects an elevated shard two lanes away")
+
+	# The pull has to work from every lane, not only from a centred runner: a
+	# shard in another lane must still converge on the body when the runner is in
+	# an outer lane, which is where a lane-column pull used to look wrong.
+	for lane in [0, 2]:
+		_clear_entities()
+		player.lane = lane
+		player.position = Vector3(float(lane - 1) * 2.8, 0, PLAYER_Z)
+		old_shards = shards
+		var lane_shard := _spawn_entity(EntityScript.Kind.SHARD, 1, PLAYER_Z - 9.0, 1.2)
+		var lane_closest := 99.0
+		for i in 45:
+			await get_tree().physics_frame
+			if not is_instance_valid(lane_shard) or not lane_shard.active:
+				break
+			lane_closest = minf(lane_closest, absf(lane_shard.position.x - player.magnet_target().x))
+		assert(lane_closest < 1.2, "Magnet homes on the body from lane %d, got %.2f" % [lane, lane_closest])
+		assert(shards == old_shards + 1, "Magnet collects a cross-lane shard from lane %d" % lane)
 
 	# Boost coexists with Magnet, freezes on pause, and smashes every hazard.
 	_clear_entities()

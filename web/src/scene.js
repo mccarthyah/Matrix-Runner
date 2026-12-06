@@ -35,6 +35,12 @@ const HEAD_RADIUS = 0.145;
 const BODY_SCALE = RUNNER_HEIGHT / 2.0625;
 const HEAD_Y = 1.86 * BODY_SCALE;
 const HEAD_OFFSET = HEAD_Y - 1.69 * BODY_SCALE;
+// The slide window and the authored clip's driven length are deliberately equal:
+// the clip dips into its crouch and comes back up, so stretching it across the
+// whole slide is what makes the runner hold a low silhouette for the sliding
+// duration instead of dipping once and popping back to the run.
+const SLIDE_DURATION = 1.15;
+const SLIDE_CLIP_LENGTH = SLIDE_DURATION;
 const JUMP_STRIDE_ANGLE = 0.72;
 const JUMP_LEAD_KNEE_BEND = -0.12;
 const JUMP_TRAIL_KNEE_BEND = -0.68;
@@ -666,13 +672,19 @@ export class Runner {
     if (name === 'Run') {
       this.actions.Run.setEffectiveTimeScale((7.5 + speed * 0.12) * this.actions.Run.getClip().duration / (Math.PI * 2));
     } else if (this.authoredAnimation && name === 'SlideRight') {
-      this.actions[name].setEffectiveTimeScale(this.actions[name].getClip().duration / 0.78);
+      // The authored clip enters and exits its crouch, so it is driven across the
+      // whole slide rather than once: a short playback read as a single dip.
+      this.actions[name].setEffectiveTimeScale(this.actions[name].getClip().duration / SLIDE_CLIP_LENGTH);
     } else {
       this.actions[name].setEffectiveTimeScale(1);
     }
     if (this.restartSlideClip && name === 'SlideRight') {
-      // A fresh slide always plays from the top of the accepted clip.
+      // A fresh slide always plays from the top of the accepted clip. The other
+      // actions have to be stopped as well: the running gait is still playing at
+      // full weight, and three.js blends every enabled action, so the slide would
+      // render as a half-weighted crouch instead of the authored pose.
       this.restartSlideClip = false;
+      this.mixer.stopAllAction();
       const action = this.actions[name];
       action.reset();
       action.enabled = true;
@@ -1027,7 +1039,7 @@ export class Runner {
       this.slideMirror = this.slideDirection < 0 ? -1 : 1;
       this.visual.scale.x = this.slideMirror;
     }
-    this.slideTime = 0.78;
+    this.slideTime = SLIDE_DURATION;
     return true;
   }
 
