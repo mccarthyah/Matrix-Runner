@@ -181,6 +181,35 @@ hardcoded, since each candidate names its bones differently.
 Verified to fail, not just pass: dropping the old waist-height yiqi bake back in
 makes the suite fail with `lowest hips 1.622 vs runner height 2.0625`.
 
+### Aligned is not the same as looking right
+
+Worth keeping as a lesson, because it cost a round trip. After the axis fix, yiqi's
+pelvis matched the operative's to within a quarter of a degree - measured, and
+verified again in the running build. It was reported as "I see no changes" anyway.
+
+Both things were true. The measurement was right and the change was live; four
+degrees was simply not enough to see. Aligning a candidate to the operative also
+quietly assumes the operative's own stance is the target, and it is not: he is one
+arbitrary choice of stand. Matching him is a fine default, not an answer.
+
+So the bake now takes an explicit `facingOffsetDeg` (CLI `FACING_OFFSET_DEG`) on top
+of the alignment, and yiqi is turned **10 degrees toward the player's right**. The
+sign was settled by measurement rather than by looking at a screenshot: project the
+hips' forward axis onto world X, which is screen-right for a camera behind the
+runner. Positive offset turns toward that side.
+
+A related trap, since it is easy to get backwards: from *above*, a yaw toward the
+player's right rotates the model clockwise, because you are looking down the -Y axis.
+Do not read the sign off a top-down screenshot.
+
+### Knowing which build is loaded
+
+Twice a change was reported as invisible with no way to tell whether the deployed
+bundle had reached the browser or the change was too small to see. The menu now
+shows a build stamp - short commit and build time - and the test hook exposes
+`buildStamp()`. If that string does not match the deployed commit, the page is stale
+and nothing else is worth investigating.
+
 ### Facing was measured on the wrong axis
 
 Because it was checked against the operative's own axis instead of per-rig, this one

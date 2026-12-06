@@ -32,6 +32,10 @@ const testMode = new URLSearchParams(location.search).has('test');
 function syncCharacterCredit(character) {
   $('character-credit').textContent = character.credit;
   $('character-credit').href = licenseUrl(character);
+  // Show which build is loaded, so "I see no changes" can be answered in one glance
+  // rather than by rebuilding and guessing.
+  const stamp = $('build-stamp');
+  if (stamp) stamp.textContent = typeof __BUILD_STAMP__ === 'string' ? __BUILD_STAMP__ : '';
 }
 
 const State = Object.freeze({ MENU: 'menu', RUNNING: 'running', DYING: 'dying', PAUSED: 'paused', GAME_OVER: 'gameover' });
@@ -1376,6 +1380,9 @@ function installTestHooks() {
       });
       return { groups, skinned, activeAsset: player?.assetName ?? null };
     },
+    // Which build this browser is actually running. If this string does not match
+    // the deployed commit, the page is stale and no amount of tuning will show up.
+    buildStamp: () => (typeof __BUILD_STAMP__ === 'string' ? __BUILD_STAMP__ : 'unknown'),
     getActiveCharacter: () => ({
       id: activeCharacter?.id ?? null,
       asset: player?.imported ? player.assetName ?? null : null,
