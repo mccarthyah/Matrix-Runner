@@ -88,7 +88,7 @@ for (const [name, clip] of Object.entries(baked.clips)) {
 }
 
 fs.mkdirSync(path.dirname(output), { recursive: true });
-const glb = writeGlb({ source: target, plan, clips: baked.clips });
+const glb = writeGlb({ source: target, plan, clips: baked.clips, rootFrameAlignment: baked.rootFrameAlignment });
 fs.writeFileSync(output, glb);
 
 const sizeMB = (glb.length / 1048576).toFixed(2);

@@ -111,3 +111,65 @@ test('a rig whose rest pose points the other way is still driven correctly', () 
   });
   assert.ok(fidelity.meanDeg < 20, 'alignment must cancel the rest-pose offset');
 });
+
+test('the baked character faces the same way as the shipped runner', () => {
+  // A runner who faces the camera looks completely fine in isolation: every bone
+  // moves and every clip plays. Only a comparison against the shipped character
+  // catches it, so that is what this pins - the foot->toe axis, measured in world
+  // space through the whole node chain (glTF rigs often carry their armature
+  // rotation as a `matrix`, which a rotation-only walk silently skips).
+  const target = readGlb(new URL('../../assets/models/alternates/yiqi.glb', import.meta.url));
+  const FOOT = 'LeftFoot_78';
+  const TOE = 'LeftToeBase_77';
+  const SHIPPED_FOOT = 'l foot_049';
+  const SHIPPED_TOE = 'l toes_050';
+
+  const facing = (json, footName, toeName) => {
+    const nodes = json.nodes;
+    const local = (n) => {
+      if (!Array.isArray(n.matrix)) return n.rotation || [0, 0, 0, 1];
+      const col = (i) => { const v = [n.matrix[i * 4], n.matrix[i * 4 + 1], n.matrix[i * 4 + 2]]; const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
+      const [c0, c1, c2] = [col(0), col(1), col(2)];
+      const [r00, r10, r20] = c0; const [r01, r11, r21] = c1; const [r02, r12, r22] = c2;
+      const tr = r00 + r11 + r22;
+      if (tr > 0) { const k = Math.sqrt(tr + 1) * 2; return [(r21 - r12) / k, (r02 - r20) / k, (r10 - r01) / k, 0.25 * k]; }
+      if (r00 > r11 && r00 > r22) { const k = Math.sqrt(1 + r00 - r11 - r22) * 2; return [0.25 * k, (r01 + r10) / k, (r02 + r20) / k, (r21 - r12) / k]; }
+      if (r11 > r22) { const k = Math.sqrt(1 + r11 - r00 - r22) * 2; return [(r01 + r10) / k, 0.25 * k, (r12 + r21) / k, (r02 - r20) / k]; }
+      const k = Math.sqrt(1 + r22 - r00 - r11) * 2; return [(r02 + r20) / k, (r12 + r21) / k, 0.25 * k, (r10 - r01) / k];
+    };
+    const qMul = (a, b) => [
+      a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+      a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+      a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+      a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+    const qRot = (q, v) => { const t = qMul(qMul(q, [v[0], v[1], v[2], 0]), [-q[0], -q[1], -q[2], q[3]]); return [t[0], t[1], t[2]]; };
+    const parents = new Array(nodes.length).fill(-1);
+    nodes.forEach((n, i) => (n.children || []).forEach((c) => { parents[c] = i; }));
+    const rot = new Array(nodes.length).fill(null);
+    const pos = new Array(nodes.length).fill(null);
+    const visit = (i) => {
+      if (rot[i]) return;
+      const p = parents[i];
+      const t = nodes[i].translation || [0, 0, 0];
+      if (p < 0) { rot[i] = local(nodes[i]); pos[i] = [...t]; return; }
+      visit(p);
+      rot[i] = qMul(rot[p], local(nodes[i]));
+      const off = qRot(rot[p], t);
+      pos[i] = [pos[p][0] + off[0], pos[p][1] + off[1], pos[p][2] + off[2]];
+    };
+    nodes.forEach((_, i) => visit(i));
+    const name = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const f = nodes.findIndex((n) => name(n.name) === name(footName));
+    const idx = nodes[f]?.children?.findIndex((c) => name(nodes[c].name) === name(toeName));
+    if (f < 0 || idx === undefined || idx < 0) return null;
+    const toe = nodes[f].children[idx];
+    return Math.atan2(pos[toe][0] - pos[f][0], pos[toe][2] - pos[f][2]);
+  };
+
+  const shipped = facing(SHIPPED.json, SHIPPED_FOOT, SHIPPED_TOE);
+  const baked = facing(target.json, FOOT, TOE);
+  assert.ok(shipped !== null && baked !== null, 'both rigs must expose a foot/toe pair');
+  // Same hemisphere is what matters; a few degrees of stance difference is normal.
+  const delta = Math.abs(Math.atan2(Math.sin(shipped - baked), Math.cos(shipped - baked))) * 180 / Math.PI;
+  assert.ok(delta < 40, `baked rig faces ${delta.toFixed(0)} deg away from the shipped runner (it must run away from the camera)`);
+});

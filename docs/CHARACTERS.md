@@ -297,6 +297,47 @@ thing on both rigs. The root is excluded - aligning the hips would spin the whol
 body 180 degrees, because the shipped hips' first child is a leg and a Mixamo
 hips' first child is the spine.
 
+### The character ran at the camera
+
+The first bake of yiqi faced the opposite way to the shipped runner: from the
+front she showed her back, and in play she sprinted straight at the camera.
+
+Two separate mistakes, one hiding the other.
+
+**The measurement was wrong first.** glTF lets a node carry its local transform
+as a `matrix` instead of a `translation`/`rotation`/`scale` triple, and both rigs
+do exactly that for their armature roots. `restLocals()` only ever read
+`rotation`, so every `matrix` node measured as identity. That made the shipped
+runner look like it faced one way and the candidate another, inconsistently, and
+sent me chasing a rest-pose offset that was not the cause. Any world-space
+measurement has to decode `matrix`; `localRotationOf()` now does.
+
+**Then the frame itself.** The shipped file hides a -90 degree X rotation in its
+armature chain; the candidate rig was authored straight in glTF space and has no
+such node. Rotations retargeted against the shipped frame therefore land 180
+degrees out. The fix is a single yaw, `measureFacingAlignment()`, derived from the
+foot -> toe axis of each rig - a real parent/child pair, so it says which way the
+skeleton is pointed, unlike head or hand positions which read backwards between
+rigs. It is applied to the hips in the rest pose *and* to every sampled value of
+the baked hips track, because the clips drive that rotation outright; a rest-only
+fix leaves the character facing forward standing still and backwards in motion.
+
+Two approaches that do not work, for the record:
+
+- Rotating the mesh or armature nodes pre-rotates the skin while the bones keep
+  their bind transforms. The character folds in half mid-stride.
+- Matching the hips' full rest orientations instead of a yaw drags the shipped
+  rig's -90 degree basis along and lays the character on its back.
+
+Turning the hips bone is enough on its own: it is the skeleton root, so the body
+follows, and every bone's own translation - the crouch, the slide, the jump rise -
+is left untouched. Hips Y travel is identical before and after (Idle .03, Run .08,
+Jump .48, Slide .74).
+
+`web/tests/retarget.test.js` now pins the facing by comparing the committed bake
+against the shipped runner's foot->toe axis. It fails on the previous asset at
+164 degrees off, so it is a real guard rather than a smoke test.
+
 ### Two integration findings worth keeping
 
 - **Optional meshes must be optional.** The shipped rig has `CPD_*` meshes that
