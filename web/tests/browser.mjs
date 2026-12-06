@@ -1963,19 +1963,37 @@ try {
       return names.find((name) => /hips/i.test(name) && !/spine/i.test(name)) || null;
     });
     assert.ok(hipsName, `${alternate.id} exposes a hips bone`);
-    const running = (await snapshot()).visual.character;
     await page.evaluate(() => window.__MATRIX_RUNNER__.slide());
     await page.waitForFunction(
       () => /^Slide/.test(window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation),
       { timeout: 15_000 },
     );
     const height = (await snapshot()).visual.runnerHeight;
-    let lowest = Infinity;
-    for (let i = 0; i < 14; i += 1) {
-      const position = await page.evaluate((bone) => window.__MATRIX_RUNNER__.sampleBonePositions([bone]), hipsName);
-      if (position) lowest = Math.min(lowest, position[hipsName][1]);
-      await new Promise((resolve) => setTimeout(resolve, 80));
-    }
+    // Sample INSIDE the page, on every animation frame.
+    //
+    // Polling from here instead lost the deepest frames: each round trip costs a few
+    // milliseconds, and under CI's software WebGL the drift was enough to miss the
+    // bottom of the slide entirely. That made a correct bake fail - the hips read
+    // 0.98 where the real low is 0.34 - so this measures the whole slide window
+    // rather than hoping the samples land on it.
+    const lowest = await page.evaluate(async (bone) => {
+      const game = window.__MATRIX_RUNNER__;
+      let min = Infinity;
+      let frames = 0;
+      await new Promise((resolve) => {
+        const tick = () => {
+          const position = game.sampleBonePositions([bone]);
+          if (position) min = Math.min(min, position[bone][1]);
+          frames += 1;
+          const animation = game.getSnapshot().visual.character.animation;
+          // Stop once the slide is over, with a hard cap so a stuck clip cannot hang.
+          if ((frames > 5 && !/^Slide/.test(animation)) || frames > 400) resolve();
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      return min;
+    }, hipsName);
     // A standing runner carries the hips at roughly half the collision height, so a
     // slide that reaches the floor has to bring them well below that. Anchoring the
     // bake's travel on the crouch instead of on standing leaves them at about
