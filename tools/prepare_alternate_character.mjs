@@ -73,8 +73,12 @@ if (plan.mapped < 12) {
 // Optional arm tuck, in degrees. A chunky rig can read as running with its elbows
 // out even when the motion is identical; this pulls the upper arms toward the ribs.
 const armTuck = Number(process.env.ARM_TUCK_DEG || 0) * Math.PI / 180;
+// A deliberate per-character turn, on top of matching the shipped runner. Positive
+// turns the character toward the player's right as seen from behind.
+const facingOffsetDeg = Number(process.env.FACING_OFFSET_DEG || 0);
 const baked = applyRetarget({
   armTuck,
+  facingOffsetDeg,
   sourceText: source,
   targetText: target,
   plan,

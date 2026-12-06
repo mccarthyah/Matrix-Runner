@@ -324,7 +324,7 @@ const restLocals = (json) => (json.nodes || []).map((node) => qUnit(node.rotatio
  * Build target-space clips. Returns tracks in three.js naming
  * ("<bone>.quaternion"), which the runtime can play directly.
  */
-export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30, armTuck = 0 }) {
+export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30, armTuck = 0, facingOffsetDeg = 0 }) {
   // `source`/`target` are the parsed file wrappers; the JSON is what we traverse.
   const source = sourceText.json;
   const target = targetText.json;
@@ -568,7 +568,13 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30, a
     }
   }
   height = ys.length ? Math.max(...ys) - Math.min(...ys) : 1;
-  return { clips: baked, height, rootFrameAlignment: measureFacingAlignment({ source, target, plan }) };
+  return {
+    clips: baked,
+    height,
+    rootFrameAlignment: measureFacingAlignment({
+      source, target, plan, facingOffset: facingOffsetDeg * Math.PI / 180,
+    }),
+  };
 }
 
 /**
@@ -617,7 +623,7 @@ const localRotationOf = (node) => {
  * the identity when the measurement cannot be taken, so an oddly named rig is
  * left alone rather than turned at random.
  */
-function measureFacingAlignment({ source, target, plan }) {
+function measureFacingAlignment({ source, target, plan, facingOffset = 0 }) {
   const identity = [0, 0, 0, 1];
 
   const name = (n) => normalise(n);
@@ -661,7 +667,13 @@ function measureFacingAlignment({ source, target, plan }) {
 
   // The candidate, turned by delta, must end up facing where the shipped one does.
   // (Sign verified against the baked files: the opposite order turns it away.)
-  const delta = candidateFacing - shippedFacing;
+  //
+  // `facingOffset` is a deliberate per-character turn on top of matching the shipped
+  // runner. Aligning to the operative is not the same thing as looking right: the
+  // operative's own stance is one choice among several, and a character can be
+  // perfectly aligned to him and still read as turned. Positive turns the model
+  // toward +X, which is the player's right when seen from behind.
+  const delta = candidateFacing - shippedFacing + facingOffset;
   return [0, Math.sin(delta / 2), 0, Math.cos(delta / 2)];
 }
 
