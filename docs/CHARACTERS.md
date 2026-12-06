@@ -132,6 +132,55 @@ Note this replaces the earlier list, which ranked `cyberpunk_police_bot` and
 `cyberpunk_edgerunners_ii__talia_yang` on rig stats alone. Neither survives a real
 pose test.
 
+## Shipped: the second alternate (`girl_low-poly`)
+
+Second character off the documented queue - the lightest of the verified rigs, and
+the one that already carried an idle clip.
+
+No tool changes were needed. The two bugs fixed for yiqi are both now properties of
+the pipeline rather than of that one asset, and this bake inherited the fixes:
+
+- **Facing** is measured per rig (`measureFacingAlignment`) and applied to the hips,
+  so a new skeleton does not have to be reasoned about by hand. Measured against
+  the shipped runner's foot->toe axis, all four sampled clips agree in direction.
+- **Clip entry height** is anchored on the pose the clip starts from, so the slide
+  enters at standing height and drops, rather than riding up.
+
+Measured on the bake before wiring it in:
+
+| clip | entry hips Y (of 615.16 standing) | travel |
+|---|---|---|
+| Idle | 615.162 | 0.027 |
+| Run | 615.162 | 0.073 |
+| Jump | 615.162 | 0.445 |
+| Slide | 615.162 | 0.688 |
+
+And in-game, hips world height during a slide: **1.315 standing down to 0.437**, a
+drop of 0.878 (yiqi drops 0.839), with the head reaching 0.746.
+
+Attribution is taken from the GLB's own embedded metadata rather than guessed:
+author Q.SARDOR, CC BY 4.0, with the Sketchfab source recorded in
+`assets/models/alternates/LICENSE-girl.txt`. The Vite config carries an explicit
+licence allowlist, so a new notice that is not added there 404s in production while
+working locally - `LICENSE-girl.txt` is now listed.
+
+### The roster contract is now tested per character
+
+The browser suite previously asserted the full contract against yiqi only, because
+there was only one alternate. Checking just the most recently baked rig is exactly
+how a backwards-facing or waist-height character reaches production: both look
+plausible in isolation.
+
+`alternate-characters-contract` now loops over every alternate and asserts, per
+character: the canonical five clips, 17 tracks each, collision-height
+normalisation, ground offset, credit line, a licence notice that ships and resolves
+under the site subpath, and that the slide actually puts the body on the floor.
+Bone names are discovered from the loaded skeleton (`getBoneNames`) rather than
+hardcoded, since each candidate names its bones differently.
+
+Verified to fail, not just pass: dropping the old waist-height yiqi bake back in
+makes the suite fail with `lowest hips 1.622 vs runner height 2.0625`.
+
 ## Shipped: the retarget tool and the first playable alternate
 
 The pipeline is no longer a proposal. Two files implement it, with no

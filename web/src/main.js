@@ -1356,6 +1356,15 @@ function installTestHooks() {
       id: character.id, name: character.name, unlocked: isUnlocked(character, progress),
       selected: progress.character === character.id, hasAsset: Boolean(character.url),
     })),
+    // Test-only: bone names on whichever rig is loaded. Each candidate names its
+    // bones differently, so assertions about the pose have to discover them rather
+    // than hardcode one rig's convention.
+    getBoneNames: () => {
+      if (!player?.imported || !player.model) return [];
+      const names = [];
+      player.model.traverse((node) => { if (node.isBone) names.push(node.name); });
+      return names;
+    },
     // Test-only: how many runner groups are actually parented to the course.
     // A swap must leave exactly one, or the previous character renders as a ghost.
     countRunnerGroups: () => {
