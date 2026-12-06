@@ -545,7 +545,83 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30 })
     }
   }
   height = ys.length ? Math.max(...ys) - Math.min(...ys) : 1;
-  return { clips: baked, height };
+  return { clips: baked, height, rootFrameAlignment: measureFacingAlignment({ source, target, plan }) };
+}
+
+/**
+ * Quaternion for a node's local transform. glTF lets a node carry its transform
+ * as a `matrix` instead of translation/rotation/scale, and both rigs in play do
+ * exactly that for their armature roots. Reading only `rotation` treats those
+ * nodes as identity, which silently makes any world-space measurement wrong -
+ * that is what produced a runner who faced the camera.
+ */
+const localRotationOf = (node) => {
+  if (!Array.isArray(node.matrix)) return qUnit(node.rotation || [0, 0, 0, 1]);
+  // Column-major 4x4; drop scale by normalising each basis vector.
+  const col = (i) => {
+    const v = [node.matrix[i * 4], node.matrix[i * 4 + 1], node.matrix[i * 4 + 2]];
+    const len = Math.hypot(...v) || 1;
+    return v.map((x) => x / len);
+  };
+  const [c0, c1, c2] = [col(0), col(1), col(2)];
+  const [r00, r10, r20] = c0;
+  const [r01, r11, r21] = c1;
+  const [r02, r12, r22] = c2;
+  const trace = r00 + r11 + r22;
+  if (trace > 0) {
+    const k = Math.sqrt(trace + 1) * 2;
+    return qUnit([(r21 - r12) / k, (r02 - r20) / k, (r10 - r01) / k, 0.25 * k]);
+  }
+  if (r00 > r11 && r00 > r22) {
+    const k = Math.sqrt(1 + r00 - r11 - r22) * 2;
+    return qUnit([0.25 * k, (r01 + r10) / k, (r02 + r20) / k, (r21 - r12) / k]);
+  }
+  if (r11 > r22) {
+    const k = Math.sqrt(1 + r11 - r00 - r22) * 2;
+    return qUnit([(r01 + r10) / k, 0.25 * k, (r12 + r21) / k, (r02 - r20) / k]);
+  }
+  const k = Math.sqrt(1 + r22 - r00 - r11) * 2;
+  return qUnit([(r02 + r20) / k, (r12 + r21) / k, 0.25 * k, (r10 - r01) / k]);
+};
+
+/**
+ * How far the whole candidate rig must turn, about world Y, to face the same way
+ * as the shipped character.
+ *
+ * Measured from the foot -> toe axis. That is a genuine parent/child hierarchy,
+ * so it says which way the skeleton is pointed; arm and head positions are too
+ * easily read backwards because their bone frames differ between rigs. Returns
+ * the identity when the measurement cannot be taken, so an oddly named rig is
+ * left alone rather than turned at random.
+ */
+function measureFacingAlignment({ source, target, plan }) {
+  const identity = [0, 0, 0, 1];
+
+  const facingOf = (json, footName) => {
+    const nodes = json.nodes || [];
+    const parents = parentIndices(json);
+    const rotations = worldRotations(json, parents, nodes.map(localRotationOf));
+    const positions = worldPositions(json, parents, rotations);
+    const foot = nodes.findIndex((n) => normalise(n.name) === normalise(footName));
+    if (foot < 0) return null;
+    const toe = (nodes[foot].children || [])[0];
+    if (toe === undefined) return null;
+    const from = positions[foot];
+    const to = positions[toe];
+    if (!from || !to) return null;
+    const dx = to[0] - from[0];
+    const dz = to[2] - from[2];
+    return Math.hypot(dx, dz) < 1e-9 ? null : Math.atan2(dx, dz);
+  };
+
+  const shippedFacing = facingOf(source, SHIPPED_CHAINS.leftFoot);
+  const candidateName = plan.map?.[SHIPPED_CHAINS.leftFoot];
+  const candidateFacing = candidateName ? facingOf(target, candidateName) : null;
+  if (shippedFacing === null || candidateFacing === null) return identity;
+
+  // The candidate, turned by delta, must end up facing where the shipped one does.
+  const delta = shippedFacing - candidateFacing;
+  return [0, Math.sin(delta / 2), 0, Math.cos(delta / 2)];
 }
 
 /**
@@ -553,8 +629,48 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30 })
  * of whatever it shipped with. The runtime then treats it exactly like the
  * authored asset: same clip names, same bone tracks.
  */
-export function writeGlb({ source, plan, clips }) {
+export function writeGlb({ source, plan, clips, rootFrameAlignment }) {
+  // Re-express the candidate rig in the SHIPPED character's frame.
+  //
+  // The shipped file hides its frame behind armature nodes carrying a -90 degree
+  // X rotation; a rig authored straight in glTF space has no such node, so the
+  // retargeted rotations - which were derived against the shipped frame - come
+  // out facing the opposite way and the character runs at the camera.
+  //
+  // Turn the hips bone itself, and nothing else. The hips are the skeleton's
+  // root, so a world-space turn of the hips carries the whole body with it, while
+  // every bone's own translation - and therefore the crouch and the slide - is
+  // left exactly as baked. Turning the mesh or armature nodes instead breaks
+  // skinning; that was tried and the character collapsed.
   const json = JSON.parse(JSON.stringify(source.json));
+  const hipsName = plan?.map?.[SHIPPED_CHAINS.hips];
+  const hipsIndex = hipsName ? json.nodes.findIndex((n) => n.name === hipsName) : -1;
+  if (rootFrameAlignment && hipsIndex >= 0) {
+    const parents = parentIndices(json);
+    // World rotation of the hips' parent chain, so the turn can be expressed in
+    // the parent's frame (a local rotation is applied after the parent's).
+    let parentWorld = [0, 0, 0, 1];
+    for (let chain = parents[hipsIndex]; chain >= 0; chain = parents[chain]) {
+      parentWorld = qUnit(qMul(localRotationOf(json.nodes[chain]), parentWorld));
+    }
+    const toLocal = qUnit(qMul(qMul(qConj(parentWorld), rootFrameAlignment), parentWorld));
+    json.nodes[hipsIndex].rotation = qUnit(qMul(toLocal, qUnit(json.nodes[hipsIndex].rotation || [0, 0, 0, 1])));
+    delete json.nodes[hipsIndex].matrix;
+    // The baked clips drive the hips rotation outright, so the same turn has to go
+    // into every sampled value - otherwise the file only faces forward at rest.
+    for (const clip of Object.values(clips)) {
+      for (const track of clip.tracks) {
+        if (track.name !== `${hipsName}.quaternion`) continue;
+        for (let i = 0; i < track.values.length; i += 4) {
+          const turned = qUnit(qMul(toLocal, qUnit(Array.from(track.values.slice(i, i + 4)))));
+          track.values[i] = turned[0];
+          track.values[i + 1] = turned[1];
+          track.values[i + 2] = turned[2];
+          track.values[i + 3] = turned[3];
+        }
+      }
+    }
+  }
   const chunks = [Buffer.from(source.bin)];
   let byteOffset = source.bin.length;
 
