@@ -15,7 +15,7 @@ export const CHARACTERS = [
     subtitle: '4d_Bob · CC BY 4.0',
     url: null,
     credit: 'CHARACTER: 4d_Bob  /  CC BY 4.0  ↗',
-    license: '../../assets/models/LICENSE-cyberpunk.txt',
+    license: 'LICENSE-cyberpunk.txt',
     unlock: 'default',
     unlockLabel: 'STARTER',
   },
@@ -25,21 +25,32 @@ export const CHARACTERS = [
     subtitle: 'yiqi · CC BY 4.0',
     url: new URL('../../assets/models/alternates/yiqi.glb', import.meta.url).href,
     credit: 'CHARACTER: yiqi  /  CC BY 4.0  ↗',
-    license: '../../assets/models/alternates/LICENSE-yiqi.txt',
+    license: 'alternates/LICENSE-yiqi.txt',
     unlock: { shards: 60 },
     unlockLabel: 'COLLECT 60 SHARDS',
   },
 ];
 
 /**
- * Resolve a licence notice next to the module, not against the page.
+ * Resolve a licence notice against the page, never against the module bundle.
  *
- * The notice ships with the bundle so the visible credit works on GitHub Pages
- * and on a local preview without leaving the game.
+ * Two traps, both of which broke the live site while passing locally:
+ *
+ * 1. Walking `../../` from the module only worked where the chunk sits two levels
+ *    below the repo root. GitHub Pages serves the site from a `/Matrix-Runner/`
+ *    subpath, so the walk landed outside it and 404'd the CC BY notice.
+ * 2. Vite cannot statically resolve `new URL(template, import.meta.url)` and
+ *    rewrites it to `Object.assign({})[...]`, i.e. `undefined`, so any dynamic
+ *    path built against `import.meta.url` silently dies in the bundle.
+ *
+ * `document.baseURI` is the page the player actually loaded, so it is correct in
+ * dev, in preview, and under a project subpath. The build copies every notice to
+ * `<site root>/assets/models/`.
  */
 export function licenseUrl(character) {
   if (!character.license) return null;
-  return new URL(`${character.license}?no-inline`, import.meta.url).href;
+  const base = typeof document === 'undefined' ? 'http://localhost/' : document.baseURI;
+  return new URL(`assets/models/${character.license}?no-inline`, base).href;
 }
 
 /** True when the player has met this character's unlock condition. */

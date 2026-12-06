@@ -401,6 +401,10 @@ try {
   assert.match(characterCredit.href, /^https?:\/\//, 'the credit opens a navigable local license file');
   const licenseResponse = await fetch(characterCredit.href);
   assert.equal(licenseResponse.status, 200, 'the CC BY notice is bundled with the production game');
+  // Pages serves the site from a subpath, so a notice resolved against the bundle
+  // instead of the page 404'd in production while passing locally.
+  assert.match(new URL(characterCredit.href).pathname, /\/assets\/models\/LICENSE-[a-z-]+\.txt$/,
+    'the CC BY notice resolves as a site-relative asset, never outside the base path');
   const licenseText = await licenseResponse.text();
   assert.match(licenseText, /Creator: 4d_Bob/);
   assert.match(licenseText, /Creative Commons Attribution 4\.0 International/);
@@ -1902,6 +1906,8 @@ try {
   assert.match(alternateCredit.text, /yiqi.*CC BY 4\.0/, 'the credit line names the alternate character creator and license');
   const alternateLicense = await fetch(alternateCredit.href);
   assert.equal(alternateLicense.status, 200, 'the alternate CC BY notice ships with the build');
+  assert.match(new URL(alternateCredit.href).pathname, /\/assets\/models\/alternates\/LICENSE-[a-z-]+\.txt$/,
+    'the alternate notice resolves under the site base path, not the module path');
   const alternateLicenseText = await alternateLicense.text();
   assert.match(alternateLicenseText, /Creator: yiqi/);
   assert.match(alternateLicenseText, /Creative Commons Attribution 4\.0 International/);
