@@ -1909,11 +1909,17 @@ try {
   // The alternate must survive a reload and actually play, not just load.
   await page.evaluate(() => window.__MATRIX_RUNNER__.start());
   await waitForState('running');
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  const running = (await snapshot()).visual.character;
-  assert.equal(running.animation, 'Run', 'the alternate character plays the run cycle in-game');
+  // The run cycle starts once the count-in hands over, which lags `running` on a
+  // slow CI runner, so wait for the clip rather than assuming a fixed delay.
+  await page.waitForFunction(
+    () => window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'Run',
+    { timeout: 15_000 },
+  );
   await page.evaluate(() => window.__MATRIX_RUNNER__.slide());
-  await new Promise((resolve) => setTimeout(resolve, 120));
+  await page.waitForFunction(
+    () => /^Slide/.test(window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation),
+    { timeout: 15_000 },
+  );
   assert.match((await snapshot()).visual.character.animation, /^Slide/,
     'the alternate character slides with its baked slide clip');
   await page.evaluate(() => window.__MATRIX_RUNNER__.setInspectCamera({ x: 3.2, y: 1.6, z: 0.4 }, 1.05));
