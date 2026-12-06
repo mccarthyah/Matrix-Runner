@@ -499,7 +499,14 @@ function updateEntities(travel, delta) {
         // Home on the runner's chest in all three axes. Leaning on X/Y alone
         // only pulled shards into the player's lane, where they scrolled past
         // as a column instead of flying into the body.
-        const target = player.magnetTarget();
+        //
+        // The chest is a world-space bone position, but shards live in course
+        // space: a junction rotates the course root by 90 degrees. Mixing the two
+        // spaces sends the pull sideways, and because the world offset grows with
+        // a shard's height the error reads as "worse when the shard is higher".
+        // Converting the target into course space keeps the pull identical from
+        // any heading.
+        const target = entityRoot.worldToLocal(player.magnetTarget());
         const offset = target.sub(entity.position);
         const distance = offset.length();
         if (distance < MAGNET_COLLECT_RADIUS) {
@@ -1222,6 +1229,15 @@ function installTestHooks() {
     setDistance: (value) => {
       distance = Math.max(0, Number(value) || 0);
       nextRowAt = distance + 24;
+    },
+    // Test-only: the course heading after junction turns. The magnet pull runs in
+    // course space, so a turned course is the case that exposes a world/local mix.
+    getCourseHeading: () => ({ heading: courseHeading, turns: turnCount }),
+    // Test-only: rotate the course exactly as a junction does, so course-space
+    // logic (the magnet pull) can be checked from a non-zero heading.
+    forceTurn: (direction = 1) => {
+      beginTurn(direction, spawnEntity(EntityKind.TURN, 1, SPAWN_Z), false);
+      return { heading: courseHeading, turns: turnCount };
     },
     setNextRowAt: (value) => {
       nextRowAt = Math.max(0, Number(value) || 0);
