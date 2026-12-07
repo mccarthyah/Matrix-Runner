@@ -215,10 +215,10 @@ jobs:
               echo "::notice::stamped: $plist -> $MARKETING_VERSION (${{ github.run_number }})"
               stamped=$((stamped + 1))
             fi
-          done < <(find "$EXPORT_DIR" "$(dirname "$EXPORT_DIR")" -name 'Info.plist' 2>/dev/null | sort -u)
+          done < <(find "$EXPORT_DIR" "$(dirname "$EXPORT_DIR")" \( -name '*-Info.plist' -o -name 'Info.plist' \) 2>/dev/null | sort -u)
           if [ "$stamped" -eq 0 ]; then
             echo "::error::No Info.plist under the export tree could be stamped"
-            find "$EXPORT_DIR" "$(dirname "$EXPORT_DIR")" -maxdepth 2 | head -40 \
+            find "$EXPORT_DIR" "$(dirname "$EXPORT_DIR")" -maxdepth 2 | head -8 \
               | while IFS= read -r line; do echo "::notice::export tree: $line"; done
             exit 1
           fi
