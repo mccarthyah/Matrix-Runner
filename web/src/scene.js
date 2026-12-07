@@ -513,7 +513,7 @@ export class Runner {
     this.groundHeight = 0;
     this.shatterFloor = 0;
     this.slideTime = 0;
-    this.slideDirection = -1;
+    this.slideDirection = 1;
     this.runTime = 0;
     this.enabled = false;
     this.invulnerable = false;
@@ -1032,7 +1032,7 @@ export class Runner {
     this.grounded = true;
     this.groundHeight = 0;
     this.slideTime = 0;
-    this.slideDirection = -1;
+    this.slideDirection = 1;
     this.slideMirror = 1;
     this.mirrorSide = 1;
     this.enabled = false;
@@ -1100,7 +1100,13 @@ export class Runner {
       this.verticalVelocity = Math.min(this.verticalVelocity, -15);
       return false;
     }
+    // One side memory drives every mirror decision: an outer lane sets the
+    // direction outright, and a centre-lane slide inherits the side the
+    // runner entered the centre from (mirrorSide) - never the direction of
+    // some earlier slide elsewhere on the course. From spawn, with no side
+    // visited, the centre slide is the unmirrored pose, like the model.
     if (this.lane !== 1) this.slideDirection = this.lane === 0 ? -1 : 1;
+    else this.slideDirection = this.mirrorSide;
     // Both lanes share one authored clip, so a repeat slide has to restart its
     // action explicitly; otherwise it would resume wherever it left off.
     this.restartSlideClip = true;
@@ -1195,16 +1201,15 @@ export class Runner {
       ? (this.authoredAnimation ? 0 : 0.16)
       : running ? Math.abs(Math.sin(this.runTime)) * 0.045 : this.enabled ? 0 : Math.sin(time * 1.2) * 0.025;
     this.visual.position.y = THREE.MathUtils.lerp(this.visual.position.y, targetY, 1 - Math.exp(-delta * 15));
-    // Mirror bookkeeping for the authored rigs: the model stays mirrored for
-    // as long as it is on the left side of the course - the left lane, and the
-    // centre lane when it arrived from the left - and only flips back when it
-    // crosses to the right lane. The mirror target therefore follows the
-    // lane, never the end of a slide; a slide keeps the direction slide()
-    // snapped until it ends. (slideDirection remembers the same outward side
-    // for a slide begun in the centre lane.)
+    // Mirror bookkeeping: mirrorSide remembers which side of the course the
+    // runner is on - set by the outer lanes, inherited by the centre - and
+    // every mirror decision reads it. For the authored rigs the model stays
+    // mirrored for as long as it is on the left side (running, jumping,
+    // idle), flipping only when it crosses to the right lane; a slide keeps
+    // the direction slide() snapped from the same memory until it ends.
+    if (this.lane === 0) this.mirrorSide = -1;
+    else if (this.lane === 2) this.mirrorSide = 1;
     if (this.authoredAnimation) {
-      if (this.lane === 0) this.mirrorSide = -1;
-      else if (this.lane === 2) this.mirrorSide = 1;
       if (!sliding) {
         const mirrorTarget = this.mirrorSide;
         this.slideMirror = THREE.MathUtils.lerp(this.slideMirror, mirrorTarget, 1 - Math.exp(-delta * 24));

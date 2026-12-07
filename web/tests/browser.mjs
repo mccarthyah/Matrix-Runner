@@ -521,16 +521,16 @@ try {
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
     return Math.abs(pose.bodyTilt) < 0.1 && Math.abs(pose.bodyYaw) < 0.05 && pose.headTilt < -1.2
-      && pose.rightKnee < -1.2 && pose.slideMirror < -0.9
+      && pose.rightKnee < -1.2 && pose.slideMirror > 0.9
       && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideRight';
   });
   const slidePose = (await snapshot()).player;
-  assert.equal(slidePose.slideDirection, -1, 'the deterministic initial slide direction is left');
-  assert.ok(slidePose.slideMirror < -0.9, 'the left slide mirrors the accepted authored pose');
+  assert.equal(slidePose.slideDirection, 1, 'the initial centre slide takes the model\'s unmirrored side');
+  assert.ok(slidePose.slideMirror > 0.9, 'the spawn centre slide is the unmirrored accepted pose');
   assert.ok(slidePose.rightKnee < slidePose.leftKnee - 1, 'one knee folds up while the other leg extends');
   assert.ok(slidePose.rightThigh > 0.7, 'raised thigh keeps the bent knee visible');
   assert.equal((await snapshot()).visual.character.animation, 'SlideRight',
-    'the accepted right-directed authored clip drives the mirrored left slide');
+    'the accepted right-directed authored clip drives the spawn centre slide');
   // A slide has to hold the authored crouch, not just dip into it: the running
   // gait must not stay enabled alongside it, or the blender renders an averaged
   // half-crouch that reads as a duck and the slide window feels far too short.
@@ -657,6 +657,44 @@ try {
   assert.equal(centreAfterRight.slideDirection, 1, 'right -> centre remembers right');
   assert.ok(Math.abs(centreAfterRight.bodyYaw) < 0.05, 'no presentation yaw is needed for the accepted slide');
   assert.ok(centreAfterRight.slideMirror > 0.9, 'right -> centre stays unmirrored');
+
+  // The centre slide follows the side the runner ENTERED from, never the
+  // direction of an earlier slide elsewhere: standing in a lane without
+  // sliding must be enough to set the centre slide's side, even against a
+  // contradictory slide history.
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.setPlayer({ lane: 0, x: -2.8, y: 0, slideTime: 0, invulnerable: true, grounded: true, verticalVelocity: 0 });
+  });
+  // Wait for the running model itself to take the left side before sliding.
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideMirror < -0.9);
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0 });
+    game.slide();
+  });
+  await page.waitForFunction(() => {
+    const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
+    return pose.slideTime > 0 && pose.slideMirror < -0.9;
+  });
+  const centreEnteredFromLeft = (await snapshot()).player;
+  assert.equal(centreEnteredFromLeft.slideDirection, -1, 'centre entered from the left slides mirrored, whatever slid before');
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.setPlayer({ lane: 2, x: 2.8, y: 0, slideTime: 0, grounded: true, verticalVelocity: 0 });
+  });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideMirror > 0.9);
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0 });
+    game.slide();
+  });
+  await page.waitForFunction(() => {
+    const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
+    return pose.slideTime > 0 && pose.slideMirror > 0.9;
+  });
+  const centreEnteredFromRight = (await snapshot()).player;
+  assert.equal(centreEnteredFromRight.slideDirection, 1, 'centre entered from the right slides unmirrored, whatever slid before');
   console.log('BROWSER_STAGE: mirrored-slides');
 
   // The mirror belongs to the side of the course, not to the slide: ending a
