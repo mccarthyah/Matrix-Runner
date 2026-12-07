@@ -34,6 +34,16 @@ export const CHARACTERS = [
     unlock: { shards: 60 },
     unlockLabel: 'COLLECT 60 SHARDS',
   },
+  {
+    id: 'police-bot',
+    name: 'POLICE BOT',
+    subtitle: 'everlasting17th · CC BY 4.0',
+    url: new URL('../../assets/models/alternates/police-bot.glb', import.meta.url).href,
+    credit: 'CHARACTER: everlasting17th  /  CC BY 4.0  ↗',
+    license: 'alternates/LICENSE-police-bot.txt',
+    unlock: { shards: 120 },
+    unlockLabel: 'COLLECT 120 SHARDS',
+  },
 ];
 
 /**

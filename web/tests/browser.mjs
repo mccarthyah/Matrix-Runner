@@ -1885,11 +1885,11 @@ try {
   await page.reload({ waitUntil: 'networkidle0' });
   await page.waitForFunction(() => window.__MATRIX_RUNNER__, { timeout: 90_000 });
   let roster = await page.evaluate(() => window.__MATRIX_RUNNER__.getCharacters());
-  assert.deepEqual(roster.map((entry) => entry.id), ['operative', 'yiqi'], 'the roster ships the shipped operative and one baked alternate');
+  assert.deepEqual(roster.map((entry) => entry.id), ['operative', 'yiqi', 'police-bot'], 'the roster ships the shipped operative and the baked alternates');
   assert.equal(roster[0].unlocked, true, 'the shipped operative is always available');
   assert.equal(roster[1].unlocked, true, 'the alternate character is unlocked on a fresh save');
   const lockedButtons = await page.$$eval('.character-option', (nodes) => nodes.map((node) => node.disabled));
-  assert.deepEqual(lockedButtons, [false, false], 'the menu offers every entry on a fresh save');
+  assert.deepEqual(lockedButtons, [false, false, false], 'the menu offers every entry on a fresh save');
   await page.screenshot({ path: `${output}character-roster-open.png` });
 
   // Grant the unlock, then switch operatives from the menu.
@@ -1901,7 +1901,7 @@ try {
   roster = await page.evaluate(() => window.__MATRIX_RUNNER__.getCharacters());
   assert.equal(roster[1].unlocked, true, 'meeting the shard threshold unlocks the alternate character');
   const unlockedButtons = await page.$$eval('.character-option', (nodes) => nodes.map((node) => node.disabled));
-  assert.deepEqual(unlockedButtons, [false, false], 'an unlocked entry becomes selectable');
+  assert.deepEqual(unlockedButtons, [false, false, false], 'an unlocked entry becomes selectable');
 
   await page.evaluate(() => window.__MATRIX_RUNNER__.selectCharacter('yiqi'));
   await new Promise((resolve) => setTimeout(resolve, 400));
@@ -1971,6 +1971,18 @@ try {
   }
   const afterMany = await page.evaluate(() => window.__MATRIX_RUNNER__.countRunnerGroups());
   assert.equal(afterMany.groups, 1, 'no runner groups accumulate after repeated swaps');
+  // The police bot is selectable and drives the runtime with the same five
+  // clips; it is the roster's second baked alternate.
+  await page.evaluate(() => window.__MATRIX_RUNNER__.selectCharacter('police-bot'));
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  const botActive = await page.evaluate(() => window.__MATRIX_RUNNER__.getActiveCharacter());
+  assert.equal(botActive.id, 'police-bot', 'the police bot becomes active');
+  assert.match(String(botActive.asset), /police-bot.*\.glb$/, 'the baked police bot GLB is the loaded asset');
+  const botVisual = (await snapshot()).visual.character;
+  assert.equal(botVisual.imported, true, 'the police bot drives the runtime skeleton');
+  assert.deepEqual(botVisual.animationClips, ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight'],
+    'the police bot carries the canonical five clips');
+  await page.screenshot({ path: `${output}alternate-police-bot.png` });
   await page.evaluate(() => window.__MATRIX_RUNNER__.selectCharacter('yiqi'));
   await new Promise((resolve) => setTimeout(resolve, 600));
 
