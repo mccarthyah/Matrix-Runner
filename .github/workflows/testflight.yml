@@ -86,19 +86,43 @@ jobs:
           TEMPLATE_DIR="$HOME/Library/Application Support/Godot/export_templates/${TEMPLATE_VERSION}"
           mkdir -p "$TEMPLATE_DIR"
           cp -R /tmp/templates/templates/. "$TEMPLATE_DIR/"
+          # Surface the installed templates as annotations so a bad install
+          # is diagnosable without downloading the job log.
+          ls "$TEMPLATE_DIR" | while IFS= read -r entry; do
+            echo "::notice::export template installed: $entry"
+          done
 
       - name: Import project assets
-        run: '"$GODOT_BIN" --headless --import --path .'
+        run: |
+          set -euo pipefail
+          set +e
+          "$GODOT_BIN" --headless --import --path . 2>&1 | tee /tmp/godot-import.log
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            tail -30 /tmp/godot-import.log | while IFS= read -r line; do
+              echo "::error::import: ${line//'%'/'%25'}"
+            done
+            exit "$status"
+          fi
 
       - name: Export the iOS Xcode project
         run: |
           set -euo pipefail
           mkdir -p "$EXPORT_DIR"
-          "$GODOT_BIN" --headless --path . --export-release "$EXPORT_PRESET" "$EXPORT_DIR"
+          set +e
+          "$GODOT_BIN" --headless --path . --export-release "$EXPORT_PRESET" "$EXPORT_DIR" 2>&1 | tee /tmp/godot-export.log
+          status=${PIPESTATUS[0]}
+          set -e
           XCODEPROJ="$(find "$EXPORT_DIR" -name '*.xcodeproj' | head -1)"
-          if [ -z "$XCODEPROJ" ]; then
-            echo "::error::Godot did not produce an Xcode project under $EXPORT_DIR"
-            find "$EXPORT_DIR" -maxdepth 3 | head -50
+          if [ "$status" -ne 0 ] || [ -z "$XCODEPROJ" ]; then
+            echo "::error::Godot iOS export failed (exit $status); last log lines follow"
+            tail -30 /tmp/godot-export.log | while IFS= read -r line; do
+              echo "::error::export: ${line//'%'/'%25'}"
+            done
+            find "$EXPORT_DIR" -maxdepth 3 | while IFS= read -r line; do
+              echo "::error::export produced: ${line//'%'/'%25'}"
+            done
             exit 1
           fi
           echo "XCODEPROJ=$XCODEPROJ" >> "$GITHUB_ENV"
