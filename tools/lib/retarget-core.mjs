@@ -324,7 +324,7 @@ const restLocals = (json) => (json.nodes || []).map((node) => qUnit(node.rotatio
  * Build target-space clips. Returns tracks in three.js naming
  * ("<bone>.quaternion"), which the runtime can play directly.
  */
-export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30 }) {
+export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30, legYawDeg = 0 }) {
   // `source`/`target` are the parsed file wrappers; the JSON is what we traverse.
   const source = sourceText.json;
   const target = targetText.json;
@@ -352,6 +352,7 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30 })
   const roleByShipped = Object.fromEntries(Object.entries(SHIPPED_CHAINS).map(([role, bone]) => [bone, role]));
   const alignment = new Map();
   const roleByNode = new Map();
+  const roleByTarget = new Map();
   for (const [shipped, candidate] of Object.entries(plan.map)) {
     const sourceNode = sourceIndex(shipped);
     const targetNode = targetIndex(candidate);
@@ -366,8 +367,35 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30 })
     // the same reason, which costs a few degrees where those rest poses differ
     // and avoids inventing a much larger error.
     const role = roleByShipped[shipped];
+    roleByTarget.set(targetNode, role);
     const alignedRole = ALIGNED_ROLES.has(role) && !INHERIT_INSTEAD_OF_ALIGN.has(role);
     alignment.set(targetNode, alignedRole && from && to ? arcBetween(from, to) : [0, 0, 0, 1]);
+  }
+
+  // Leg-chain yaw, about the solve frame's up axis (hips -> head at rest; the
+  // solve frame is armature-relative, so its up is read from the rig rather
+  // than assumed to be +Y). A candidate's legs can swing in a plane rotated
+  // relative to its own pelvis - the axis-only rest alignment leaves that
+  // twist in - and this turns the whole leg chain (thigh, shin, foot, both
+  // sides) back onto the body's facing without touching the pelvis, torso
+  // or arms. Measured per candidate; zero for a rig that does not need it.
+  // The angle is in world terms (a negative value turns the stride toward
+  // the character's right when viewed from behind); the solve frame's yaw
+  // sense runs opposite to the world's through these armature chains, so
+  // the sign is inverted here. The baked file's stride is what is pinned
+  // by test, not this convention.
+  const LEG_ROLES = new Set(['leftThigh', 'rightThigh', 'leftShin', 'rightShin', 'leftFoot', 'rightFoot']);
+  let legYawQuat = null;
+  if (legYawDeg) {
+    const hipsName = plan.map[SHIPPED_CHAINS.hips];
+    const headName = plan.map[SHIPPED_CHAINS.head];
+    const hipsPos = hipsName ? targetRestPositions[targetIndex(hipsName)] : null;
+    const headPos = headName ? targetRestPositions[targetIndex(headName)] : null;
+    if (hipsPos && headPos) {
+      const up = unit([headPos[0] - hipsPos[0], headPos[1] - hipsPos[1], headPos[2] - hipsPos[2]]);
+      const half = (-legYawDeg * Math.PI) / 360;
+      legYawQuat = [up[0] * Math.sin(half), up[1] * Math.sin(half), up[2] * Math.sin(half), Math.cos(half)];
+    }
   }
 
   const baked = {};
@@ -430,6 +458,9 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30 })
           const delta = qMul(sourceWorld[sourceNode], qConj(sourceRestWorld[sourceNode]));
           const aligned = qMul(alignment.get(index) || [0, 0, 0, 1], targetRestWorld[index]);
           world = qMul(delta, aligned);
+          if (legYawQuat && LEG_ROLES.has(roleByTarget.get(index))) {
+            world = qUnit(qMul(legYawQuat, world));
+          }
         }
         targetWorld[index] = qUnit(world);
         targetLocal[index] = parentWorld

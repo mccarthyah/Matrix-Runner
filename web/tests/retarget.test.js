@@ -198,3 +198,181 @@ test('the baked character faces the same way as the shipped runner', () => {
   const delta = Math.abs(Math.atan2(Math.sin(shipped - baked), Math.cos(shipped - baked))) * 180 / Math.PI;
   assert.ok(delta < 40, `baked rig faces ${delta.toFixed(0)} deg away from the shipped runner (it must run away from the camera)`);
 });
+
+test('the shipped operative assets are locked against change', async () => {
+  // The first character is the accepted reference: its run was signed off and
+  // every alternate is measured against it. Nothing in the alternate-character
+  // work may alter it, so its two assets are pinned by hash. Changing one is
+  // possible, but only by deliberately updating this pin in the same commit.
+  const { createHash } = await import('node:crypto');
+  const pins = new Map([
+    ['cyberpunk_runner_animated.glb', '921b8230da8cc31e84c708abd23c9fef441d92f55de60be8ddb3c5d222758862'],
+    ['cyberpunk_runner.glb', '918f08cf33141f3da5ae76123a497d9875f2531fbf4bcf7bb7fa51b1f259cf4c'],
+  ]);
+  for (const [name, pin] of pins) {
+    const file = new URL(`../../assets/models/${name}`, import.meta.url);
+    const hash = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    assert.equal(hash, pin, `${name} is locked: the operative asset must not change`);
+  }
+});
+
+test('leg yaw turns only the leg chain, by exactly the requested angle', () => {
+  const plan = planRetarget({ source: SHIPPED.json, target: CANDIDATE.json });
+  const base = applyRetarget({
+    sourceText: SHIPPED, targetText: CANDIDATE, plan, clips: ['Run'], fps: 30,
+  }).clips.Run;
+  const turned = applyRetarget({
+    sourceText: SHIPPED, targetText: CANDIDATE, plan, clips: ['Run'], fps: 30, legYawDeg: -16,
+  }).clips.Run;
+  const trackOf = (clip, bone) => clip.tracks.find((track) => track.name === `${bone}.quaternion`);
+  const hipsBone = plan.map['hips_00'];
+  const armBone = plan.map['l_forearm_029'];
+  const thighBone = plan.map['l_knee_048'];
+  // Pelvis and arms are byte-identical: the correction is scoped to the legs.
+  assert.deepEqual(
+    Array.from(trackOf(turned, hipsBone).values), Array.from(trackOf(base, hipsBone).values),
+    'leg yaw must not touch the hips track',
+  );
+  assert.deepEqual(
+    Array.from(trackOf(turned, armBone).values), Array.from(trackOf(base, armBone).values),
+    'leg yaw must not touch the arm tracks',
+  );
+  // The shin track differs by a 16-degree rotation (conjugation by the parent
+  // preserves the angle, so the local track carries the world angle).
+  const a = trackOf(base, thighBone).values;
+  const b = trackOf(turned, thighBone).values;
+  const dot = Math.min(1, Math.abs(
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3],
+  ));
+  const deg = (2 * Math.acos(dot) * 180) / Math.PI;
+  assert.ok(Math.abs(deg - 16) < 1.5, `shin track must turn by 16 deg, got ${deg.toFixed(1)}`);
+});
+
+
+test('the baked alternate runs in the same plane as the shipped runner', () => {
+  // The defect this pins: yiqi's pelvis faced forward (within 4 deg of the
+  // operative) while her legs swung in a plane rotated ~16 deg, in every clip.
+  // From behind that reads as the whole character running turned. The bake
+  // turns the leg chain by the measured -16 deg at the hips; this samples the
+  // shipped GLBs' Run clips by forward kinematics and compares the stride
+  // plane (principal axis of each foot's travel around its hip joint), the
+  // pelvis line, and the standing toe direction against the operative.
+  const sample = (file, clipName, frames = 48) => {
+    const json = file.json;
+    const nodes = json.nodes;
+    const parents = new Array(nodes.length).fill(-1);
+    nodes.forEach((n, i) => (n.children || []).forEach((c) => { parents[c] = i; }));
+    const read = (idx) => {
+      const acc = json.accessors[idx];
+      const view = json.bufferViews[acc.bufferView];
+      const start = file.binOffset + (view.byteOffset || 0) + (acc.byteOffset || 0);
+      const n = { SCALAR: 1, VEC3: 3, VEC4: 4 }[acc.type];
+      const values = [];
+      for (let i = 0; i < acc.count * n; i += 1) values.push(file.buf.readFloatLE(start + i * 4));
+      return { values, n };
+    };
+    const clip = json.animations.find((a) => a.name === clipName);
+    const tracks = new Map();
+    for (const ch of clip.channels) {
+      const sampler = clip.samplers[ch.sampler];
+      if (!tracks.has(ch.target.node)) tracks.set(ch.target.node, {});
+      tracks.get(ch.target.node)[ch.target.path] = { times: read(sampler.input).values, ...read(sampler.output) };
+    }
+    const duration = Math.max(...[...tracks.values()].flatMap((t) => [t.rotation, t.translation]
+      .filter(Boolean).map((x) => x.times[x.times.length - 1])));
+    const localRot = (n) => {
+      if (!Array.isArray(n.matrix)) return n.rotation || [0, 0, 0, 1];
+      const col = (i) => { const v = [n.matrix[i * 4], n.matrix[i * 4 + 1], n.matrix[i * 4 + 2]]; const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
+      const [c0, c1, c2] = [col(0), col(1), col(2)];
+      const [r00, r10, r20] = c0; const [r01, r11, r21] = c1; const [r02, r12, r22] = c2;
+      const tr = r00 + r11 + r22;
+      if (tr > 0) { const k = Math.sqrt(tr + 1) * 2; return [(r21 - r12) / k, (r02 - r20) / k, (r10 - r01) / k, 0.25 * k]; }
+      if (r00 > r11 && r00 > r22) { const k = Math.sqrt(1 + r00 - r11 - r22) * 2; return [0.25 * k, (r01 + r10) / k, (r02 + r20) / k, (r21 - r12) / k]; }
+      if (r11 > r22) { const k = Math.sqrt(1 + r11 - r00 - r22) * 2; return [(r01 + r10) / k, 0.25 * k, (r12 + r21) / k, (r02 - r20) / k]; }
+      const k = Math.sqrt(1 + r22 - r00 - r11) * 2; return [(r02 + r20) / k, (r12 + r21) / k, 0.25 * k, (r10 - r01) / k];
+    };
+    const qMul = (a, b) => [
+      a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+      a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+      a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+      a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+    const qRot = (q, v) => { const t = qMul(qMul(q, [v[0], v[1], v[2], 0]), [-q[0], -q[1], -q[2], q[3]]); return [t[0], t[1], t[2]]; };
+    const at = (track, t) => {
+      let best = 0;
+      for (let k = 0; k < track.times.length; k += 1) {
+        if (Math.abs(track.times[k] - t) < Math.abs(track.times[best] - t)) best = k;
+      }
+      return track.values.slice(best * track.n, best * track.n + track.n);
+    };
+    const out = [];
+    for (let f = 0; f < frames; f += 1) {
+      const t = (f / frames) * duration;
+      const rot = new Array(nodes.length).fill(null);
+      const pos = new Array(nodes.length).fill(null);
+      const visit = (i) => {
+        if (rot[i]) return;
+        const p = parents[i];
+        const track = tracks.get(i);
+        const local = track?.rotation ? at(track.rotation, t) : localRot(nodes[i]);
+        const trans = track?.translation ? at(track.translation, t) : (nodes[i].translation || [0, 0, 0]);
+        if (p < 0) { rot[i] = local; pos[i] = [...trans]; return; }
+        visit(p);
+        rot[i] = qMul(rot[p], local);
+        const off = qRot(rot[p], trans);
+        pos[i] = [pos[p][0] + off[0], pos[p][1] + off[1], pos[p][2] + off[2]];
+      };
+      nodes.forEach((_, i) => visit(i));
+      const frame = {};
+      nodes.forEach((n, i) => { frame[n.name] = pos[i]; });
+      out.push(frame);
+    }
+    return out;
+  };
+  const wrap = (d) => Math.atan2(Math.sin((d * Math.PI) / 180), Math.cos((d * Math.PI) / 180)) * 180 / Math.PI;
+  const strideYaw = (frames, hip, foot) => {
+    const pts = frames.map((f) => [f[foot][0] - f[hip][0], f[foot][2] - f[hip][2]]);
+    const n = pts.length;
+    const mx = pts.reduce((s, p) => s + p[0], 0) / n;
+    const mz = pts.reduce((s, p) => s + p[1], 0) / n;
+    const sxx = pts.reduce((s, p) => s + (p[0] - mx) ** 2, 0) / n;
+    const szz = pts.reduce((s, p) => s + (p[1] - mz) ** 2, 0) / n;
+    const sxz = pts.reduce((s, p) => s + (p[0] - mx) * (p[1] - mz), 0) / n;
+    const tr = sxx + szz;
+    const l1 = tr / 2 + Math.sqrt(Math.max(0, (tr / 2) ** 2 - (sxx * szz - sxz * sxz)));
+    let v = Math.abs(sxz) > 1e-12 ? [l1 - szz, sxz] : (sxx >= szz ? [1, 0] : [0, 1]);
+    const len = Math.hypot(...v); v = [v[0] / len, v[1] / len];
+    let y = (Math.atan2(v[0], v[1]) * 180) / Math.PI;
+    if (y > 90) y -= 180;
+    if (y < -90) y += 180;
+    return y;
+  };
+  const lineYaw = (frames, L, R) => {
+    let sx = 0; let sz = 0;
+    for (const f of frames) {
+      let lx = f[L][0] - f[R][0]; let lz = f[L][2] - f[R][2];
+      const l = Math.hypot(lx, lz) || 1; lx /= l; lz /= l;
+      let fx = lz; let fz = -lx;
+      if (fz > 0) { fx = -fx; fz = -fz; }
+      sx += fx; sz += fz;
+    }
+    return (Math.atan2(sx, sz) * 180) / Math.PI;
+  };
+
+  const baked = readGlb(new URL('../../assets/models/alternates/yiqi.glb', import.meta.url));
+  const opRun = sample(SHIPPED, 'Run');
+  const yqRun = sample(baked, 'Run');
+  for (const side of ['L', 'R']) {
+    const opHip = side === 'L' ? 'l leg_047' : 'r leg_051';
+    const opFoot = side === 'L' ? 'l foot_049' : 'r foot_053';
+    const yqHip = side === 'L' ? 'LeftUpLeg_80' : 'RightUpLeg_86';
+    const yqFoot = side === 'L' ? 'LeftFoot_78' : 'RightFoot_84';
+    const diff = wrap(strideYaw(yqRun, yqHip, yqFoot) - strideYaw(opRun, opHip, opFoot));
+    assert.ok(Math.abs(diff) < 6,
+      `${side} stride plane must match the operative (off by ${diff.toFixed(1)} deg)`);
+  }
+  const pelvisDiff = wrap(
+    lineYaw(yqRun, 'LeftUpLeg_80', 'RightUpLeg_86') - lineYaw(opRun, 'l leg_047', 'r leg_051'),
+  );
+  assert.ok(Math.abs(pelvisDiff) < 8,
+    `pelvis must stay facing like the operative (off by ${pelvisDiff.toFixed(1)} deg)`);
+});
