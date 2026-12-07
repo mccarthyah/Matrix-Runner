@@ -116,22 +116,21 @@ jobs:
           set -e
           XCODEPROJ="$(find "$EXPORT_DIR" -name '*.xcodeproj' | head -1)"
           if [ "$status" -ne 0 ] || [ -z "$XCODEPROJ" ]; then
-            echo "::error::Godot iOS export failed (exit $status); error lines and log tail follow"
-            # Godot prints progress to the end of the log even on failure,
-            # so the actual error sits above the tail: surface both.
-            grep -aiE 'error|failed|cannot|invalid|missing' /tmp/godot-export.log | head -30 | while IFS= read -r line; do
-              echo "::error::export-error: ${line//'%'/'%25'}"
-            done
-            # The configuration-error header is followed by one line per
-            # problem; those lines may not contain any error keywords.
-            grep -aA20 'due to configuration errors' /tmp/godot-export.log | while IFS= read -r line; do
-              echo "::error::export-config: ${line//'%'/'%25'}"
-            done
-            tail -15 /tmp/godot-export.log | while IFS= read -r line; do
-              echo "::error::export-tail: ${line//'%'/'%25'}"
-            done
-            find "$EXPORT_DIR" -maxdepth 3 | while IFS= read -r line; do
-              echo "::error::export produced: ${line//'%'/'%25'}"
+            # GitHub caps annotations per step, so the whole error block is
+            # emitted as ONE multi-line annotation rather than a line each.
+            python3 - <<'PYEOF'
+          import re
+          text = open('/tmp/godot-export.log', errors='replace').read()
+          text = re.sub(r'\x1b\[[0-9;]*m', '', text)
+          lines = text.splitlines()
+          starts = [i for i, l in enumerate(lines) if 'due to configuration errors' in l]
+          block = lines[starts[0]:starts[0] + 30] if starts else \
+              [l for l in lines if 'ERROR' in l or 'error' in l.lower()][:30]
+          msg = '\n'.join(block) or '(no error lines found in export log)'
+          print('::error::Godot export failed:%0A' + msg.replace('%', '%25').replace('\n', '%0A').replace('\r', '%0D'))
+          PYEOF
+            find "$EXPORT_DIR" -maxdepth 3 | head -30 | while IFS= read -r line; do
+              echo "::notice::export produced: ${line//'%'/'%25'}"
             done
             exit 1
           fi
