@@ -446,19 +446,25 @@ chain by the measured angle (`LEG_YAW_DEG=-16` in
 leaving pelvis/torso/arms untouched. The stride regression, the leg-yaw scope,
 and the operative lock are all pinned in `web/tests/retarget.test.js`.
 
-Two more yiqi-only corrections followed, both measured the same way
-(shoulder-line minus pelvis-line twist, arm joints to arm joints):
+Two more yiqi-only corrections followed, measured off the shoulder line
+(arm joint to arm joint) against the pelvis line:
 
-| Clip | Torso twist, yiqi − operative | After |
+| Clip | Shoulder line, yiqi − operative | After |
 |---|---|---|
-| Idle | +7.6° | −2.4° |
-| Run | +9.5° | −0.5° |
-| Jump | +10.5° | +0.5° |
+| Idle | +3.3° | −2.2° |
+| Run | +5.5° | 0.0° |
+| Jump | +5.9° | +0.4° |
 
-Her torso sat twisted ~+9–10° on her pelvis in every clip. The bake now also
-turns the upper body — spine chain and arms as one unit, head inheriting —
-onto the pelvis (`TORSO_YAW_DEG=-10`, `torsoYawDeg` in `applyRetarget`;
-pelvis and legs byte-identical, pinned by the torso-yaw scope test).
+Her torso faced ~+3–6° off the operative's — a ~+9–10° twist on her own
+pelvis. The bake turns the upper body — spine chain and arms as one unit,
+head inheriting — by `TORSO_YAW_DEG=-5.5` (`torsoYawDeg` in `applyRetarget`;
+pelvis and legs byte-identical, pinned by the torso-yaw scope test). The
+turn targets the shoulder line, not the twist: her pelvis already faces
+~4° closer to dead-ahead than the operative's pelvis, so copying the
+operative's pelvis-relative twist (a −10° turn, tried first) squared the
+twist but left her shoulders ~4° turned past straight in the Run — still
+visibly turned. At −5.5° her Run shoulder line sits 0.4° off dead-ahead,
+exactly the operative's 0.4°.
 
 Her slide pose was also authored facing the operative's way, which put her
 slides on the wrong side in every lane once the runtime's per-lane mirror

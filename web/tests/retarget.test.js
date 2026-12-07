@@ -527,14 +527,22 @@ test('the baked alternate is square through the torso and its slide faces the ot
     yiqi: { file: baked, hips: 'Hips_87', legL: 'LeftUpLeg_80', legR: 'RightUpLeg_86', shoL: 'LeftArm_41', shoR: 'RightArm_70', head: 'Head_12', footL: 'LeftFoot_78', footR: 'RightFoot_84' },
   };
   for (const clipName of ['Idle', 'Run', 'Jump']) {
-    const twist = {};
+    const lines = {};
     for (const [label, rig] of Object.entries(RIGS)) {
       const frames = sample(rig.file, clipName, 60);
-      twist[label] = wrap(lineYaw(frames, rig.shoL, rig.shoR) - lineYaw(frames, rig.legL, rig.legR));
+      lines[label] = {
+        sho: lineYaw(frames, rig.shoL, rig.shoR),
+        hip: lineYaw(frames, rig.legL, rig.legR),
+      };
     }
-    const diff = wrap(twist.yiqi - twist.operative);
-    assert.ok(Math.abs(diff) < 5,
-      `${clipName}: yiqi's torso must sit square with her pelvis like the operative (twist off by ${diff.toFixed(1)} deg)`);
+    const shoDiff = wrap(lines.yiqi.sho - lines.operative.sho);
+    assert.ok(Math.abs(shoDiff) < 3,
+      `${clipName}: yiqi's torso must face where the operative's faces (shoulder line off by ${shoDiff.toFixed(1)} deg)`);
+    const twistDiff = wrap(
+      (lines.yiqi.sho - lines.yiqi.hip) - (lines.operative.sho - lines.operative.hip),
+    );
+    assert.ok(Math.abs(twistDiff) < 6,
+      `${clipName}: yiqi's torso must stay near-square on her own pelvis (twist off by ${twistDiff.toFixed(1)} deg)`);
   }
   // Deepest part of the slide: the head leans to opposite sides in the two
   // shipped files (yiqi's clips are mirrored at bake), feet forward in both.
