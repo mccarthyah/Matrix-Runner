@@ -1168,17 +1168,21 @@ export class Runner {
     // direction outright, and a centre-lane slide inherits the side the
     // runner entered the centre from (mirrorSide) - never the direction of
     // some earlier slide elsewhere on the course. From spawn, with no side
-    // visited, the centre slide takes the mirrored presentation.
+    // visited, the centre slide is the unmirrored pose, like the model.
     //
-    // The direction is the INVERSE of the side memory: playtesting showed
-    // the mirrored presentation read backwards - on the left side the model
-    // must present the unmirrored pose and on the right side the mirrored
-    // one - so the slide mirrors opposite to the lane it is slid in. The
-    // lane persistence itself (mirrorSide, and the model staying mirrored
-    // while running on the left) is untouched; only the slide's own
-    // presentation flips.
-    if (this.lane !== 1) this.slideDirection = this.lane === 0 ? 1 : -1;
-    else this.slideDirection = -this.mirrorSide;
+    // The slide's direction MATCHES the side memory - the same reflection
+    // the running model already carries in that lane. This is the mapping
+    // the shipped characters' slides were baked and measured against
+    // (yiqi and the police bot both bake SLIDE_MIRROR=1 for it), and it
+    // matters beyond the slide itself: slideMirror is the model's only
+    // mirror scale, shared with running and jumping, and tick() lerps it
+    // back to mirrorSide whenever the runner is not sliding. An inverted
+    // slide therefore flipped the model through a zero-scale squash every
+    // time a slide ended and running resumed. Keeping slide, jump and run
+    // on the one reflection is what makes the transitions seamless for
+    // every character, the robot included.
+    if (this.lane !== 1) this.slideDirection = this.lane === 0 ? -1 : 1;
+    else this.slideDirection = this.mirrorSide;
     // Both lanes share one authored clip, so a repeat slide has to restart its
     // action explicitly; otherwise it would resume wherever it left off.
     this.restartSlideClip = true;
