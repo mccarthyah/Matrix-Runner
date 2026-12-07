@@ -1,0 +1,247 @@
+name: TestFlight
+
+# Builds the Godot NEONFINITY project for iOS on a macOS runner, signs it
+# with the installed provisioning profile + distribution certificate, and
+# uploads the build to TestFlight through the App Store Connect API.
+#
+# Nothing is retained: there is deliberately no actions/upload-artifact
+# step anywhere in this workflow. The IPA exists only on the ephemeral
+# runner; the only copy that leaves is the one uploaded to TestFlight.
+#
+# Required repository secrets:
+#   APPLE_TEAM_ID                    9DYUUE6Y85
+#   APP_STORE_CONNECT_ISSUER_ID      issuer UUID from App Store Connect
+#   APP_STORE_CONNECT_KEY_ID         the API key's Key ID
+#   APP_STORE_CONNECT_PRIVATE_KEY    raw contents of the AuthKey .p8 file
+#   PROVISIONING_PROFILE_BASE64      base64 of NEONFinity.mobileprovision
+#   BUILD_CERTIFICATE_BASE64         base64 of the Apple Distribution .p12
+#   P12_PASSWORD                     password for that .p12
+#
+# Trigger manually (Actions > TestFlight > Run workflow) or by pushing a
+# version tag such as v1.0.0. The TestFlight build number is the workflow
+# run number, so every dispatch uploads a unique build.
+
+on:
+  workflow_dispatch:
+    inputs:
+      marketing_version:
+        description: 'CFBundleShortVersionString (e.g. 1.0.0)'
+        required: true
+        default: '1.0.0'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  APP_BUNDLE_ID: top.velocedigital.neonfinity
+  GODOT_VERSION: '4.7.2'
+  EXPORT_PRESET: iOS
+  EXPORT_DIR: build/ios
+
+jobs:
+  testflight:
+    name: Export, sign and upload to TestFlight
+    runs-on: macos-latest
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@v4
+
+      - name: Fail fast if signing secrets are missing
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          PROVISIONING_PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE_BASE64 }}
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+        run: |
+          missing=0
+          for name in APPLE_TEAM_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_KEY_ID \
+            APP_STORE_CONNECT_PRIVATE_KEY PROVISIONING_PROFILE_BASE64 \
+            BUILD_CERTIFICATE_BASE64 P12_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret $name is not set"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - name: Install Godot ${{ env.GODOT_VERSION }} and the export templates
+        run: |
+          set -euo pipefail
+          TAG="${GODOT_VERSION}-stable"
+          BASE="https://github.com/godotengine/godot/releases/download/${TAG}"
+          curl -fLO "${BASE}/Godot_v${TAG}_macos.universal.zip"
+          curl -fLO "${BASE}/Godot_v${TAG}_export_templates.tpz"
+          unzip -q "Godot_v${TAG}_macos.universal.zip" -d /tmp/godot
+          GODOT_BIN="$(find /tmp/godot -path '*Contents/MacOS/Godot' -type f | head -1)"
+          echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
+          "$GODOT_BIN" --version
+          unzip -q "Godot_v${TAG}_export_templates.tpz" -d /tmp/templates
+          TEMPLATE_VERSION="$(cat /tmp/templates/templates/version.txt)"
+          TEMPLATE_DIR="$HOME/Library/Application Support/Godot/export_templates/${TEMPLATE_VERSION}"
+          mkdir -p "$TEMPLATE_DIR"
+          cp -R /tmp/templates/templates/. "$TEMPLATE_DIR/"
+
+      - name: Import project assets
+        run: '"$GODOT_BIN" --headless --import --path .'
+
+      - name: Export the iOS Xcode project
+        run: |
+          set -euo pipefail
+          mkdir -p "$EXPORT_DIR"
+          "$GODOT_BIN" --headless --path . --export-release "$EXPORT_PRESET" "$EXPORT_DIR"
+          XCODEPROJ="$(find "$EXPORT_DIR" -name '*.xcodeproj' | head -1)"
+          if [ -z "$XCODEPROJ" ]; then
+            echo "::error::Godot did not produce an Xcode project under $EXPORT_DIR"
+            find "$EXPORT_DIR" -maxdepth 3 | head -50
+            exit 1
+          fi
+          echo "XCODEPROJ=$XCODEPROJ" >> "$GITHUB_ENV"
+
+      - name: Set bundle id and version numbers on the exported app
+        env:
+          MARKETING_VERSION: ${{ inputs.marketing_version || '1.0.0' }}
+        run: |
+          set -euo pipefail
+          # Every plist that describes the app bundle gets the release
+          # identity: the fixed bundle id, the marketing version from the
+          # dispatch input, and a build number unique to this run.
+          while IFS= read -r plist; do
+            if /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist" >/dev/null 2>&1; then
+              /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $APP_BUNDLE_ID" "$plist"
+              /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $MARKETING_VERSION" "$plist"
+              /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" "$plist"
+              echo "Stamped $plist -> $MARKETING_VERSION (${{ github.run_number }})"
+            fi
+          done < <(find "$EXPORT_DIR" -name 'Info.plist')
+
+      - name: Install the distribution certificate and provisioning profile
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          PROVISIONING_PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          echo "$BUILD_CERTIFICATE_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$P12_PASSWORD" \
+            -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain
+
+          echo "$PROVISIONING_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/profile.mobileprovision"
+          security cms -D -i "$RUNNER_TEMP/profile.mobileprovision" > "$RUNNER_TEMP/profile.plist"
+          PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/profile.plist")"
+          PROFILE_NAME="$(/usr/libexec/PlistBuddy -c 'Print :Name' "$RUNNER_TEMP/profile.plist")"
+          PROFILE_TEAM="$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$RUNNER_TEMP/profile.plist")"
+          if [ "$PROFILE_TEAM" != "$APPLE_TEAM_ID" ]; then
+            echo "::error::Provisioning profile belongs to team $PROFILE_TEAM, expected $APPLE_TEAM_ID"
+            exit 1
+          fi
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$RUNNER_TEMP/profile.mobileprovision" \
+            "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+          echo "PROFILE_NAME=$PROFILE_NAME" >> "$GITHUB_ENV"
+          echo "Installed profile '$PROFILE_NAME' ($PROFILE_UUID)"
+
+      - name: Write the App Store Connect API key
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          # altool looks for AuthKey_<KeyID>.p8 in these folders.
+          for dir in "$HOME/private_keys" "$HOME/.private_keys" "$HOME/.appstoreconnect/private_keys"; do
+            mkdir -p "$dir"
+            printf '%s' "$APP_STORE_CONNECT_PRIVATE_KEY" > "$dir/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
+          done
+
+      - name: Archive the app
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          SCHEME="$(xcodebuild -project "$XCODEPROJ" -list -json \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["project"]["schemes"][0])')"
+          echo "Archiving scheme $SCHEME"
+          xcodebuild archive \
+            -project "$XCODEPROJ" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/NEONFINITY.xcarchive" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME"
+
+      - name: Export the IPA
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          EXPORT_OPTIONS="$RUNNER_TEMP/ExportOptions.plist"
+          cat > "$EXPORT_OPTIONS" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store</string>
+            <key>teamID</key>
+            <string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+            <key>stripSwiftSymbols</key>
+            <true/>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${APP_BUNDLE_ID}</key>
+              <string>${PROFILE_NAME}</string>
+            </dict>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/NEONFINITY.xcarchive" \
+            -exportPath "$RUNNER_TEMP/ipa" \
+            -exportOptionsPlist "$EXPORT_OPTIONS"
+          ls -lh "$RUNNER_TEMP/ipa"
+
+      - name: Upload to TestFlight
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          IPA_PATH="$(find "$RUNNER_TEMP/ipa" -name '*.ipa' | head -1)"
+          xcrun altool --upload-app \
+            --type ios \
+            --file "$IPA_PATH" \
+            --apiKey "$APP_STORE_CONNECT_KEY_ID" \
+            --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
+
+      - name: Remove signing material from the runner
+        if: always()
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+        run: |
+          security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
+          rm -rf "$HOME/Library/MobileDevice/Provisioning Profiles" \
+            "$HOME/private_keys" "$HOME/.private_keys" "$HOME/.appstoreconnect" \
+            "$RUNNER_TEMP"/*.p12 "$RUNNER_TEMP"/*.mobileprovision 2>/dev/null || true
+          echo "Signing material removed; no build artifacts were uploaded or kept."
