@@ -38,6 +38,39 @@ func _run() -> void:
 	for child in scene.hud.touch_controls.get_children():
 		if child is Button:
 			_assert_rect(child.get_global_rect(), root.get_visible_rect(), "touch control " + child.text)
+	# Portrait (device rotated / held upright): the sensor layout must
+	# engage and every visible screen must still fit the tall window.
+	# The menu is the interesting case; it also proves immediate
+	# detection, because _ready() ran before this resize and the layout
+	# has to flip without a restart.
+	root.size = Vector2i(720, 1280)
+	await process_frame
+	await process_frame
+	assert(scene.portrait_layout, "portrait aspect engages the portrait layout")
+	assert(scene.camera_base_fov > 62.0, "portrait camera widens the lens")
+	assert(scene.camera.position.z >= 12.5, "portrait camera pulls back")
+	scene.hud.show_menu(0)
+	await process_frame
+	title_parts.clear()
+	for child in scene.hud.menu.get_children():
+		if child is Label and child.text in ["NEON", "FINITY"]:
+			_assert_rect(child.get_global_rect(), root.get_visible_rect(), "portrait menu title " + child.text)
+			title_parts.append(child)
+	assert(title_parts.size() == 2)
+	_assert_rect(scene.hud.menu_start.get_global_rect(), root.get_visible_rect(), "portrait menu start button")
+	_assert_rect(scene.hud.menu_shade.get_global_rect(), root.get_visible_rect(), "portrait menu shade")
+	scene.hud.show_game()
+	await process_frame
+	_assert_rect(scene.hud.distance_label.get_global_rect(), root.get_visible_rect(), "portrait distance HUD")
+	for child in scene.hud.touch_controls.get_children():
+		if child is Button:
+			_assert_rect(child.get_global_rect(), root.get_visible_rect(), "portrait touch control " + child.text)
+	# Rotating back must restore the landscape layout just as directly.
+	root.size = Vector2i(1280, 720)
+	await process_frame
+	await process_frame
+	assert(not scene.portrait_layout, "landscape aspect restores the landscape layout")
+	assert(is_equal_approx(scene.camera_base_fov, 62.0), "landscape camera framing restored")
 	scene.queue_free()
 	await process_frame
 	await process_frame

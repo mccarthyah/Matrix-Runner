@@ -161,10 +161,10 @@ jobs:
       - name: Install the app icon into the exported project
         run: |
           set -euo pipefail
-          # The project's 1024x1024 master (assets/icon_1024x1024.png, drawn
-          # from assets/icon.svg, fully opaque as the App Store requires)
-          # replaces whatever the export generated, at every size the
-          # exported asset catalog declares.
+          # The project's 1024x1024 master (assets/icon_1024x1024.png, the
+          # NEONFINITY key art; also the Godot project icon, fully opaque
+          # as the App Store requires) replaces whatever the export
+          # generated, at every size the exported asset catalog declares.
           MASTER="$GITHUB_WORKSPACE/assets/icon_1024x1024.png"
           test -f "$MASTER"
           if ! find "$EXPORT_DIR" -type d -name 'AppIcon.appiconset' | grep -q .; then

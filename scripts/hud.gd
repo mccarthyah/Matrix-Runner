@@ -29,6 +29,23 @@ var game_hud: Control
 var pause_screen: Control
 var game_over: Control
 var touch_controls: Control
+# Menu elements whose arrangement differs between the landscape and
+# portrait layouts (see apply_layout). Everything outside the menu is
+# anchor-driven and already follows the window.
+var menu_shade: Panel
+var menu_divider: ColorRect
+var menu_brand: Label
+var menu_version: Label
+var menu_eyebrow: Label
+var menu_title_neon: Label
+var menu_title_finity: Label
+var menu_rule: ColorRect
+var menu_subtitle: Label
+var menu_start: Button
+var menu_controls: Label
+var menu_node_tag: Label
+var menu_sector: Label
+var menu_hint: Label
 var flash: ColorRect
 var toast: Label
 var toast_time := 0.0
@@ -173,39 +190,23 @@ func _build_flash() -> void:
 
 func _build_menu() -> void:
 	menu = _fullscreen()
-	var left_shade := _panel(menu, Color(0.005, 0.012, 0.04, 0.94))
-	left_shade.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
-	left_shade.offset_right = 510
-	var divider := _line(menu, Vector2.ZERO, Vector2.ONE, Color("1e5f9e"))
-	divider.set_anchors_preset(Control.PRESET_LEFT_WIDE)
-	divider.offset_left = 509
-	divider.offset_right = 510
-	divider.offset_top = 0
-	divider.offset_bottom = 0
-	var brand := _label(menu, "N//F", 19, BLUE, true)
-	brand.position = Vector2(52, 38)
-	var version := _label(menu, "BUILD 4.7.2  /  NODE 01", 11, MUTED)
-	version.position = Vector2(327, 43)
-	var eyebrow := _label(menu, "AN ENDLESS SIGNAL", 13, BLUE)
-	eyebrow.position = Vector2(54, 143)
-	var title := _label(menu, "NEON", 58, PALE, true)
-	title.position = Vector2(47, 197)
-	var title_two := _label(menu, "FINITY", 58, BLUE, true)
-	title_two.position = Vector2(187, 197)
-	var rule := _line(menu, Vector2(54, 290), Vector2(50, 3), BLUE)
-	var subtitle := _label(menu, "The system is everywhere.\nYour only way out is forward.", 17, MUTED)
-	subtitle.position = Vector2(54, 315)
-	subtitle.add_theme_font_override("font", regular)
-	subtitle.add_theme_constant_override("line_spacing", 8)
-	var start := _button(menu, "ENTER NEONFINITY   →", true)
-	start.position = Vector2(54, 430)
-	start.size = Vector2(372, 56)
-	start.pressed.connect(func(): start_requested.emit())
+	menu_shade = _panel(menu, Color(0.005, 0.012, 0.04, 0.94))
+	menu_divider = _line(menu, Vector2.ZERO, Vector2.ONE, Color("1e5f9e"))
+	menu_brand = _label(menu, "N//F", 19, BLUE, true)
+	menu_version = _label(menu, "BUILD 4.7.2  /  NODE 01", 11, MUTED)
+	menu_eyebrow = _label(menu, "AN ENDLESS SIGNAL", 13, BLUE)
+	menu_title_neon = _label(menu, "NEON", 58, PALE, true)
+	menu_title_finity = _label(menu, "FINITY", 58, BLUE, true)
+	menu_rule = _line(menu, Vector2(54, 290), Vector2(50, 3), BLUE)
+	menu_subtitle = _label(menu, "The system is everywhere.\nYour only way out is forward.", 17, MUTED)
+	menu_subtitle.add_theme_font_override("font", regular)
+	menu_subtitle.add_theme_constant_override("line_spacing", 8)
+	menu_start = _button(menu, "ENTER NEONFINITY   →", true)
+	menu_start.size = Vector2(372, 56)
+	menu_start.pressed.connect(func(): start_requested.emit())
 	best_menu_label = _label(menu, "PERSONAL BEST  000000", 12, MUTED)
-	best_menu_label.position = Vector2(55, 523)
-	var controls := _label(menu, "A D / ← →   SWITCH LANE     SPACE / ↑   JUMP\nS / ↓   SLIDE                 ESC   PAUSE", 11, MUTED)
-	controls.position = Vector2(54, 584)
-	controls.add_theme_constant_override("line_spacing", 9)
+	menu_controls = _label(menu, "A D / ← →   SWITCH LANE     SPACE / ↑   JUMP\nS / ↓   SLIDE                 ESC   PAUSE", 11, MUTED)
+	menu_controls.add_theme_constant_override("line_spacing", 9)
 	sound_button = _button(menu, "SOUND  ON")
 	sound_button.custom_minimum_size = Vector2(145, 34)
 	sound_button.position = Vector2(54, 650)
@@ -219,13 +220,63 @@ func _build_menu() -> void:
 	motion_button.add_theme_font_size_override("font_size", 11)
 	motion_button.pressed.connect(func(): motion_toggled.emit())
 	# Right-side world annotations.
-	var node_tag := _label(menu, "●  LIVE SIMULATION", 12, BLUE)
-	_place(node_tag, Control.PRESET_TOP_RIGHT, Vector2(-245, 42), Vector2(200, 24))
-	var sector := _label(menu, "SECTOR 07\nDATA STREAM / UNSTABLE", 12, MUTED)
-	_place(sector, Control.PRESET_BOTTOM_RIGHT, Vector2(-278, -95), Vector2(235, 50))
-	sector.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	var hint := _label(menu, "NO END. NO EXIT. JUST RUN.", 12, BLUE)
-	_place(hint, Control.PRESET_BOTTOM_RIGHT, Vector2(-366, -46), Vector2(323, 24))
+	menu_node_tag = _label(menu, "●  LIVE SIMULATION", 12, BLUE)
+	_place(menu_node_tag, Control.PRESET_TOP_RIGHT, Vector2(-245, 42), Vector2(200, 24))
+	menu_sector = _label(menu, "SECTOR 07\nDATA STREAM / UNSTABLE", 12, MUTED)
+	_place(menu_sector, Control.PRESET_BOTTOM_RIGHT, Vector2(-278, -95), Vector2(235, 50))
+	menu_sector.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	menu_hint = _label(menu, "NO END. NO EXIT. JUST RUN.", 12, BLUE)
+	_place(menu_hint, Control.PRESET_BOTTOM_RIGHT, Vector2(-366, -46), Vector2(323, 24))
+	apply_layout(false)
+
+## Arrange the menu for the current orientation. The game HUD, dialogs
+## and touch controls are anchor-driven and follow the window by
+## themselves; only the menu's hand-placed column needs two variants.
+## Portrait stacks the same column under a top shade band so the runner
+## stays visible in the lower half of the tall screen.
+func apply_layout(portrait: bool) -> void:
+	if menu == null:
+		return
+	if portrait:
+		menu_shade.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+		menu_shade.offset_bottom = 1180
+		menu_divider.set_anchors_preset(Control.PRESET_TOP_WIDE)
+		menu_divider.offset_left = 0
+		menu_divider.offset_right = 0
+		menu_divider.offset_top = 1179
+		menu_divider.offset_bottom = 1180
+	else:
+		menu_shade.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+		menu_shade.offset_right = 510
+		menu_divider.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+		menu_divider.offset_left = 509
+		menu_divider.offset_right = 510
+		menu_divider.offset_top = 0
+		menu_divider.offset_bottom = 0
+	menu_brand.position = Vector2(52, 38)
+	menu_version.position = Vector2(327, 43)
+	if portrait:
+		menu_eyebrow.position = Vector2(54, 250)
+		menu_title_neon.position = Vector2(47, 330)
+		menu_title_finity.position = Vector2(187, 330)
+		menu_rule.position = Vector2(54, 423)
+		menu_subtitle.position = Vector2(54, 448)
+		menu_start.position = Vector2(54, 620)
+		best_menu_label.position = Vector2(55, 760)
+		menu_controls.position = Vector2(54, 832)
+		sound_button.position = Vector2(54, 930)
+		motion_button.position = Vector2(214, 930)
+	else:
+		menu_eyebrow.position = Vector2(54, 143)
+		menu_title_neon.position = Vector2(47, 197)
+		menu_title_finity.position = Vector2(187, 197)
+		menu_rule.position = Vector2(54, 290)
+		menu_subtitle.position = Vector2(54, 315)
+		menu_start.position = Vector2(54, 430)
+		best_menu_label.position = Vector2(55, 523)
+		menu_controls.position = Vector2(54, 584)
+		sound_button.position = Vector2(54, 650)
+		motion_button.position = Vector2(214, 650)
 
 func set_area(code: String, title: String) -> void:
 	area_label.text = "%s // %s" % [code, title]

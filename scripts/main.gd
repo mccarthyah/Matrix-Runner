@@ -94,6 +94,15 @@ var last_turn_direction := 0
 var last_turn_automatic := false
 var active_turn: Dictionary = {}
 var camera: Camera3D
+# Orientation layout (see _detect_layout): the project follows the device
+# sensor (display/window/handheld/orientation = Sensor), so the layout is
+# derived live from the window aspect and swapped whenever it flips.
+var portrait_layout := false
+var camera_base_fov := 62.0
+var camera_base_height := 5.1
+var camera_back_distance := 8.5
+var menu_camera_height := 4.8
+var menu_camera_distance := 12.5
 var entity_root: Node3D
 var hud: CanvasLayer
 var audio: Node
@@ -131,6 +140,12 @@ var test_mode := false
 
 func _ready() -> void:
 	rng.randomize()
+	# Detect the orientation the device is already held in and pick the
+	# landscape/portrait layout NOW, synchronously: the camera framing
+	# and HUD arrangement below are built from it, so the very first
+	# visible frame is already in the correct orientation.
+	_detect_layout()
+	get_tree().root.size_changed.connect(_on_root_size_changed)
 	_load_save()
 	_build_input_map()
 	course_root = Node3D.new()
@@ -151,6 +166,7 @@ func _ready() -> void:
 	audio.enabled = sound_enabled
 	hud = HudScript.new()
 	add_child(hud)
+	hud.apply_layout(portrait_layout)
 	_connect_ui()
 	world.reduced_motion = reduced_motion
 	hud.set_reduced_motion(reduced_motion)
@@ -163,11 +179,54 @@ func _ready() -> void:
 		test_mode = true
 		call_deferred("_run_smoke_test")
 
+## True when the window is taller than wide. Square counts as landscape:
+## the race layouts are tuned for width >= height, and the portrait
+## camera only exists to rescue genuinely narrow viewports.
+static func is_portrait_size(size: Vector2) -> bool:
+	return size.y > size.x
+
+func _detect_layout() -> void:
+	# DisplayServer reports the physical screen in the orientation the
+	# device is held in right now; fall back to the viewport if the
+	# platform has no screen (e.g. headless test runs).
+	var size := Vector2(DisplayServer.screen_get_size())
+	if size.x <= 0.0 or size.y <= 0.0:
+		size = get_viewport().get_visible_rect().size
+	_apply_layout(is_portrait_size(size))
+
+func _on_root_size_changed() -> void:
+	# The sensor rotated the device (or the desktop window was resized):
+	# swap layouts only when the aspect actually crosses, so the damped
+	# camera/HUD never churn on ordinary resizes.
+	var size := get_viewport().get_visible_rect().size
+	if is_portrait_size(size) != portrait_layout:
+		_apply_layout(is_portrait_size(size))
+
+func _apply_layout(portrait: bool) -> void:
+	portrait_layout = portrait
+	if portrait:
+		# Portrait phones see the world through a narrow slot: widen the
+		# lens and pull the chase camera back and up so all three lanes
+		# and the incoming hazards stay readable.
+		camera_base_fov = 80.0
+		camera_base_height = 6.6
+		camera_back_distance = 13.5
+		menu_camera_height = 5.6
+		menu_camera_distance = 15.0
+	else:
+		camera_base_fov = 62.0
+		camera_base_height = 5.1
+		camera_back_distance = 8.5
+		menu_camera_height = 4.8
+		menu_camera_distance = 12.5
+	if hud != null:
+		hud.apply_layout(portrait_layout)
+
 func _build_camera() -> void:
 	camera = Camera3D.new()
 	camera.name = "ChaseCamera"
-	camera.position = Vector3(0, 5.1, 12.5)
-	camera.fov = 62.0
+	camera.position = Vector3(0, camera_base_height, menu_camera_distance)
+	camera.fov = camera_base_fov
 	camera.near = 0.1
 	camera.far = 240.0
 	add_child(camera)
@@ -251,7 +310,7 @@ func _reset_course() -> void:
 	world.set_area(0)
 	_update_area_hud()
 	world.set_forward_limit(null)
-	camera.position = Vector3(1.2, 4.8, 12.5)
+	camera.position = Vector3(1.2, menu_camera_height, menu_camera_distance)
 	camera.look_at(Vector3(0, 1.35, -7), Vector3.UP)
 
 # Test-only: rotate the course exactly as a junction does, so course-space logic
@@ -506,7 +565,8 @@ func _physics_process(delta: float) -> void:
 func _update_menu_camera(delta: float) -> void:
 	var target_x := 1.2 + sin(menu_time * 0.16) * 0.3
 	camera.position.x = lerpf(camera.position.x, target_x, 1.0 - exp(-delta * 2.0))
-	camera.position.y = lerpf(camera.position.y, 4.8, 1.0 - exp(-delta * 2.0))
+	camera.position.y = lerpf(camera.position.y, menu_camera_height, 1.0 - exp(-delta * 2.0))
+	camera.position.z = lerpf(camera.position.z, menu_camera_distance, 1.0 - exp(-delta * 2.0))
 	camera.look_at(Vector3(0, 1.35, -7.0), Vector3.UP)
 
 func _update_camera(delta: float) -> void:
@@ -516,9 +576,9 @@ func _update_camera(delta: float) -> void:
 	var runner_position := player.global_position
 	var base := centre.lerp(runner_position, lane_follow)
 	var high_arc_lift := maxf(0.0, runner_position.y - 2.0) * 0.55
-	var camera_offset := Vector3(0, 5.1 + runner_position.y * 0.14 + high_arc_lift - base.y, 8.5).rotated(Vector3.UP, camera_heading)
+	var camera_offset := Vector3(0, camera_base_height + runner_position.y * 0.14 + high_arc_lift - base.y, camera_back_distance).rotated(Vector3.UP, camera_heading)
 	camera.position = camera.position.lerp(base + camera_offset, 1.0 - exp(-delta * (12.0 if not active_turn.is_empty() else 4.0)))
-	camera.fov = lerpf(camera.fov, 62.0 + inverse_lerp(BASE_SPEED, MAX_SPEED, speed) * 5.0, 1.0 - exp(-delta * 2.0))
+	camera.fov = lerpf(camera.fov, camera_base_fov + inverse_lerp(BASE_SPEED, MAX_SPEED, speed) * 5.0, 1.0 - exp(-delta * 2.0))
 	var offset_x := 0.0
 	var offset_y := 0.0
 	if shake_time > 0.0:
