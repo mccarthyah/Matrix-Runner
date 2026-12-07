@@ -70,12 +70,24 @@ if (plan.mapped < 12) {
   throw new Error('Rig is not compatible enough to retarget; see docs/CHARACTERS.md');
 }
 
+// The shipped operative is locked: this tool reads it as the retarget source
+// and must never write over it (or over its authored-asset sibling).
+const LOCKED_OUTPUTS = ['assets/models/cyberpunk_runner_animated.glb', 'assets/models/cyberpunk_runner.glb']
+  .map((file) => path.resolve(file));
+if (LOCKED_OUTPUTS.includes(path.resolve(output))) {
+  throw new Error(`Refusing to overwrite the locked operative asset: ${output}`);
+}
+
+const legYawDeg = Number(process.env.LEG_YAW_DEG || 0);
+if (!Number.isFinite(legYawDeg)) throw new Error(`LEG_YAW_DEG is not a number: ${process.env.LEG_YAW_DEG}`);
+
 const baked = applyRetarget({
   sourceText: source,
   targetText: target,
   plan,
   clips: ['Idle', 'Run', 'Jump', 'SlideRight', 'SlideLeft'],
   fps: 30,
+  legYawDeg,
 });
 
 for (const [name, clip] of Object.entries(baked.clips)) {
@@ -97,3 +109,4 @@ console.log(`  bones mapped   ${plan.mapped}/${plan.total}${plan.missing.length 
 console.log(`  height         ${baked.height.toFixed(3)} units (normalised to 2.0625)`);
 console.log(`  clips          ${Object.entries(baked.clips).map(([k, v]) => `${k}:${v.tracks.length}`).join(' ')}`);
 console.log(`  size           ${sizeMB} MB`);
+if (legYawDeg) console.log(`  leg yaw        ${legYawDeg} deg (leg chain turned onto the body's facing)`);

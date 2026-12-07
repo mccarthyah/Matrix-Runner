@@ -422,3 +422,30 @@ three slide clips — the shipped pair and the original `Slide` in
 be **byte-identical**: 53/53 channels match exactly. `SlideLeft` is a straight
 copy of `Slide`, not a mirrored pose, which is why the left lane is handled by
 mirroring the model in presentation space rather than by a second authored clip.
+
+## Addendum: yiqi's turned legs (measured, not estimated)
+
+Yiqi read as running turned about 20 degrees to one side. Averaged in-browser
+over 300 Run frames (world bone positions, operative measured identically as
+the reference), the turn was **not** in her body:
+
+| Axis (yiqi − operative) | Before | After |
+| --- | --- | --- |
+| Pelvis (hip-joint line) | −3.7° | −3.6° |
+| Shoulders (humerus line) | +6.4° | +6.4° |
+| Stride plane, left / right foot | +18.4° / +16.4° | −0.7° / −0.2° |
+| Knee swing, left / right | +16.3° / +14.5° | −0.1° / −0.3° |
+
+The leg chain — thigh, shin, foot — swung in a plane rotated ~16° from her own
+pelvis, in every clip (Jump and Slide stride +16–17°, standing toes +15.7° off
+the operative's). Rotating the **whole model** by −16° was measured too: the
+stride went to ~0°, but the pelvis went to −20° and the shoulders to −10.5° —
+it trades a turned stride for a turned body. So the bake turns only the leg
+chain by the measured angle (`LEG_YAW_DEG=-16` in
+`prepare_alternate_character.mjs`, `legYawDeg` in `applyRetarget`), at the hips,
+leaving pelvis/torso/arms untouched. The stride regression, the leg-yaw scope,
+and the operative lock are all pinned in `web/tests/retarget.test.js`.
+
+**The operative is locked.** Its two GLBs are SHA-256-pinned in that test file
+and the bake tool refuses to write over them; verified unchanged (all operative
+measurements within 0.1° before/after this bake).
