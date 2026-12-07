@@ -19,6 +19,11 @@ export const CHARACTERS = [
     name: 'OPERATIVE',
     subtitle: '4d_Bob · CC BY 4.0',
     url: null,
+    // Animation-only GLB baked by tools/make_menu_idle.mjs from the Mixamo
+    // `Idle-for-main.fbx`: a `MenuIdle` clip on this character's own bones,
+    // played while the menu faces the runner toward the camera. Kept out of
+    // the character GLB itself because that file is SHA-256 locked.
+    menuIdleUrl: new URL('../../assets/models/menu-idle/operative.glb', import.meta.url).href,
     credit: 'CHARACTER: 4d_Bob  /  CC BY 4.0  ↗',
     license: 'LICENSE-cyberpunk.txt',
     unlock: 'default',
@@ -29,6 +34,7 @@ export const CHARACTERS = [
     name: 'YIQI',
     subtitle: 'yiqi · CC BY 4.0',
     url: new URL('../../assets/models/alternates/yiqi.glb', import.meta.url).href,
+    menuIdleUrl: new URL('../../assets/models/menu-idle/yiqi.glb', import.meta.url).href,
     credit: 'CHARACTER: yiqi  /  CC BY 4.0  ↗',
     license: 'alternates/LICENSE-yiqi.txt',
     unlock: { shards: 60 },
@@ -39,6 +45,7 @@ export const CHARACTERS = [
     name: 'POLICE BOT',
     subtitle: 'everlasting17th · CC BY 4.0',
     url: new URL('../../assets/models/alternates/police-bot.glb', import.meta.url).href,
+    menuIdleUrl: new URL('../../assets/models/menu-idle/police-bot.glb', import.meta.url).href,
     credit: 'CHARACTER: everlasting17th  /  CC BY 4.0  ↗',
     license: 'alternates/LICENSE-police-bot.txt',
     unlock: { shards: 120 },

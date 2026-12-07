@@ -77,6 +77,26 @@ export async function loadCharacterModel(url) {
   }
 }
 
+/**
+ * Load one character's menu idle: an animation-only GLB baked by
+ * tools/make_menu_idle.mjs from the Mixamo `Idle-for-main.fbx`, holding a
+ * single `MenuIdle` clip on that character's own bone names. Returns just the
+ * clip so the caller can push it onto the character asset's animation list;
+ * any failure keeps the character's built-in Idle as the menu pose.
+ */
+export async function loadMenuIdleClip(url) {
+  if (!url) return null;
+  try {
+    const asset = await new GLTFLoader().loadAsync(url);
+    const clip = asset.animations.find((animation) => animation.name === 'MenuIdle');
+    if (!clip) throw new Error('menu idle GLB has no MenuIdle clip');
+    return clip;
+  } catch (error) {
+    console.warn('Menu idle unavailable; keeping the built-in idle', error);
+    return null;
+  }
+}
+
 export async function loadRunnerModel() {
   const loader = new GLTFLoader();
   const candidates = [
@@ -515,6 +535,12 @@ export class Runner {
     this.slideTime = 0;
     this.slideDirection = 1;
     this.runTime = 0;
+    // Menu presentation: the runner stands facing the camera (a PI yaw) so
+    // its face is visible, and turns away to run when a run begins. menuYaw
+    // is damped toward PI in the menu and toward 0 in a run, which is what
+    // makes the turn on start read as a turn rather than a snap.
+    this.menuPresentation = true;
+    this.menuYaw = Math.PI;
     this.enabled = false;
     this.invulnerable = false;
     this.turnYaw = 0;
@@ -647,8 +673,19 @@ export class Runner {
       this.actions[name] = action;
       this.animationClips.push(name);
     }
+    // The menu-only idle, retargeted from Idle-for-main.fbx onto this rig by
+    // tools/make_menu_idle.mjs and attached by the loader path. Optional: a
+    // character without one keeps its built-in Idle in the menu.
+    const menuIdleClip = asset.animations.find((animation) => animation.name === 'MenuIdle');
+    if (menuIdleClip) {
+      const menuAction = this.mixer.clipAction(menuIdleClip);
+      menuAction.setLoop(THREE.LoopRepeat, Infinity);
+      menuAction.clampWhenFinished = true;
+      this.actions.MenuIdle = menuAction;
+      this.animationClips.push('MenuIdle');
+    }
     this.imported = true;
-    this.playImportedAnimation('Idle', 0);
+    this.playImportedAnimation(this.actions.MenuIdle ? 'MenuIdle' : 'Idle', 0);
     this.mixer.update(0);
 
     // Normalize against the pose the menu actually renders, not a different
@@ -724,9 +761,14 @@ export class Runner {
     if (!this.imported) return;
     // Both slides play the accepted right-directed pose; the left lane mirrors
     // the model instead of using a different clip.
+    // The menu idle holds while the menu is up and through the first half of
+    // the turn away from the camera, so pressing start turns the character
+    // first and only then breaks into the run.
+    const inMenuPose = Boolean(this.actions.MenuIdle)
+      && (this.menuPresentation || Math.abs(this.menuYaw) > 1.35);
     const name = sliding
       ? 'SlideRight'
-      : airborne ? 'Jump' : running ? 'Run' : 'Idle';
+      : airborne ? 'Jump' : inMenuPose ? 'MenuIdle' : running ? 'Run' : 'Idle';
     if (name === 'Run') {
       this.actions.Run.setEffectiveTimeScale((7.5 + speed * 0.12) * this.actions.Run.getClip().duration / (Math.PI * 2));
     } else if (this.authoredAnimation && name === 'SlideRight') {
@@ -1039,6 +1081,9 @@ export class Runner {
     this.invulnerable = false;
     this.turnYaw = 0;
     this.visual.rotation.set(0, 0, 0);
+    // In the menu the runner faces the camera; keep that facing across the
+    // reset so returning to the menu never flashes the runner's back.
+    if (this.menuPresentation) this.visual.rotation.y = this.menuYaw;
     this.visual.position.set(0, 0, 0);
     this.visual.scale.x = 1;
     this.restartSlideClip = false;
@@ -1051,8 +1096,27 @@ export class Runner {
       this.mixer.stopAllAction();
       this.currentAction = null;
       this.animationName = '';
-      this.playImportedAnimation('Idle', 0);
+      this.playImportedAnimation(
+        this.menuPresentation && this.actions?.MenuIdle ? 'MenuIdle' : 'Idle', 0,
+      );
       this.mixer.update(0);
+    }
+  }
+
+  /**
+   * Switch the menu presentation. Entering the menu snaps the runner around
+   * to face the camera (the screen change hides the snap) and starts the
+   * menu idle; leaving it keeps the current menuYaw so tick() can damp the
+   * turn away from the camera while the run spins up.
+   */
+  setMenuPresentation(on) {
+    this.menuPresentation = Boolean(on);
+    if (this.menuPresentation) {
+      this.menuYaw = Math.PI;
+      this.visual.rotation.y = this.menuYaw;
+      if (this.imported && this.actions?.MenuIdle) this.playImportedAnimation('MenuIdle', 0);
+    } else {
+      this.visual.rotation.y = this.menuYaw;
     }
   }
 
@@ -1104,9 +1168,17 @@ export class Runner {
     // direction outright, and a centre-lane slide inherits the side the
     // runner entered the centre from (mirrorSide) - never the direction of
     // some earlier slide elsewhere on the course. From spawn, with no side
-    // visited, the centre slide is the unmirrored pose, like the model.
-    if (this.lane !== 1) this.slideDirection = this.lane === 0 ? -1 : 1;
-    else this.slideDirection = this.mirrorSide;
+    // visited, the centre slide takes the mirrored presentation.
+    //
+    // The direction is the INVERSE of the side memory: playtesting showed
+    // the mirrored presentation read backwards - on the left side the model
+    // must present the unmirrored pose and on the right side the mirrored
+    // one - so the slide mirrors opposite to the lane it is slid in. The
+    // lane persistence itself (mirrorSide, and the model staying mirrored
+    // while running on the left) is untouched; only the slide's own
+    // presentation flips.
+    if (this.lane !== 1) this.slideDirection = this.lane === 0 ? 1 : -1;
+    else this.slideDirection = -this.mirrorSide;
     // Both lanes share one authored clip, so a repeat slide has to restart its
     // action explicitly; otherwise it would resume wherever it left off.
     this.restartSlideClip = true;
@@ -1182,6 +1254,16 @@ export class Runner {
       ? (this.authoredAnimation ? 0 : 1.0)
       : this.enabled ? -0.08 : 0;
     this.visual.rotation.x = THREE.MathUtils.lerp(this.visual.rotation.x, targetTilt, poseBlend);
+    // Menu presentation: face the camera while the menu is up (menuYaw = PI)
+    // and turn away when a run begins. The damp rate is deliberately slower
+    // than the pose blend below so pressing start reads as the character
+    // turning around and then running, not snapping to face down-course.
+    this.menuYaw = THREE.MathUtils.damp(
+      this.menuYaw, this.menuPresentation ? Math.PI : 0, 3.4, delta,
+    );
+    if (Math.abs(this.menuYaw - (this.menuPresentation ? Math.PI : 0)) < 0.01) {
+      this.menuYaw = this.menuPresentation ? Math.PI : 0;
+    }
     // The authored clips carry the slide orientation in the hips track: the
     // slide runs feet-forward down the course. Preserve the established ±1
     // radian pose for the procedural rig and apply ±90° when only the older
@@ -1191,7 +1273,8 @@ export class Runner {
       : this.imported
         ? this.slideDirection * Math.PI / 2
         : this.slideDirection;
-    const targetYaw = (sliding ? slideYaw : running ? Math.sin(this.runTime) * 0.055 : 0) + this.turnYaw;
+    const targetYaw = (sliding ? slideYaw : running ? Math.sin(this.runTime) * 0.055 : 0)
+      + this.turnYaw + this.menuYaw;
     // A mirrored slide snaps its yaw with the flip; easing it would sweep the
     // model through a half-turn while it is already reflected.
     this.visual.rotation.y = sliding && this.authoredAnimation

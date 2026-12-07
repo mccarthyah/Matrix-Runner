@@ -590,6 +590,62 @@ test('the baked alternate is square through the torso and its slide faces the ot
 });
 
 
+test('the menu idle is baked onto every character rig', () => {
+  // Idle-for-main.fbx is a Mixamo idle; tools/make_menu_idle.mjs retargets it
+  // onto each roster rig as an animation-only GLB the runtime plays in the
+  // menu. The character GLBs are locked, so the clip has to live alongside
+  // them - and its tracks are useless unless they name bones the character
+  // actually has, in the spelling the runtime binds (three.js strips spaces
+  // and punctuation from node names, so compare normalised).
+  const normalise = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const characters = {
+    operative: '../../assets/models/cyberpunk_runner_animated.glb',
+    yiqi: '../../assets/models/alternates/yiqi.glb',
+    'police-bot': '../../assets/models/alternates/police-bot.glb',
+  };
+  const accessorFloats = (glb, accessorIndex) => {
+    const accessor = glb.json.accessors[accessorIndex];
+    const view = glb.json.bufferViews[accessor.bufferView];
+    const components = { SCALAR: 1, VEC3: 3, VEC4: 4 }[accessor.type];
+    const start = glb.bin.byteOffset + (view.byteOffset || 0) + (accessor.byteOffset || 0);
+    return new Float32Array(glb.buf.buffer, start, accessor.count * components);
+  };
+  for (const [id, characterPath] of Object.entries(characters)) {
+    const character = readGlb(new URL(characterPath, import.meta.url));
+    const idle = readGlb(new URL(`../../assets/models/menu-idle/${id}.glb`, import.meta.url));
+    const clip = (idle.json.animations || []).find((animation) => animation.name === 'MenuIdle');
+    assert.ok(clip, `${id}: the menu idle GLB carries a MenuIdle clip`);
+    const times = idle.json.accessors[clip.samplers[0].input];
+    assert.ok(times.max[0] > 1.8 && times.max[0] < 1.97,
+      `${id}: the clip keeps the source idle's length (got ${times.max[0].toFixed(2)}s)`);
+    assert.ok(clip.channels.length >= 50,
+      `${id}: the idle drives the whole rig (got ${clip.channels.length} channels)`);
+    const characterNodes = new Set(character.json.nodes.map((node) => normalise(node.name)));
+    let hipsChannel = null;
+    let maxSwing = 0;
+    for (const channel of clip.channels) {
+      const targetName = idle.json.nodes[channel.target.node].name;
+      assert.ok(characterNodes.has(normalise(targetName)),
+        `${id}: channel target ${targetName} exists on the character rig`);
+      if (channel.target.path === 'translation') hipsChannel = channel;
+      if (channel.target.path !== 'rotation') continue;
+      const sampler = clip.samplers[channel.sampler];
+      const values = accessorFloats(idle, sampler.output);
+      const first = values.slice(0, 4);
+      for (let key = 1; key < values.length / 4; key += 1) {
+        const dot = Math.min(1, Math.abs(
+          first[0] * values[key * 4] + first[1] * values[key * 4 + 1]
+          + first[2] * values[key * 4 + 2] + first[3] * values[key * 4 + 3],
+        ));
+        maxSwing = Math.max(maxSwing, 2 * Math.acos(dot));
+      }
+    }
+    assert.ok(hipsChannel, `${id}: the hips translation (weight shift) is baked`);
+    assert.ok(maxSwing > 0.05,
+      `${id}: the idle actually moves the skeleton (max swing ${(maxSwing * 180 / Math.PI).toFixed(1)} deg)`);
+  }
+});
+
 test('writeGlb can detach display furniture without renumbering the rig', () => {
   // Source models can carry an unskinned presentation stand that must not
   // follow the character into the game. Dropping is by node name and keeps
