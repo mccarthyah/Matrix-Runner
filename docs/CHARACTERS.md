@@ -536,20 +536,24 @@ it): the solve-frame sign is per-rig and must be measured, never assumed.
 (26 static meshes, zero skins). It would need a full rigging pass before the
 retarget could use it, so it stays a prop candidate only.
 
-## Addendum: the slide presentation flip, and the menu idle
+## Addendum: the slide mirror mapping (restored), and the menu idle
 
-**The slide mirrors opposite to its lane.** The single side memory still
-drives every slide decision, but playtesting showed the presentation read
-backwards: with the direction taken straight from the side memory, the
-model presented mirrored on the left and unmirrored on the right, and it
-should be the other way around. `slide()` now inverts the memory - the
-left lane and a centre entered from the left present the unmirrored pose;
-the right lane and a centre entered from the right present the mirrored
-one, and from spawn the centre slide is mirrored. What did **not** change:
-`mirrorSide` itself, and the lane persistence built on it (the running
-model still stays mirrored the whole time it is on the left side of the
-course). Only the slide's own presentation flipped, and the browser suite's
-slide contract flipped with it.
+**The slide mirrors with its lane - an inversion was tried and reverted.**
+`slide()` takes its direction straight from the single side memory: the
+left lane and a centre entered from the left present the mirrored pose,
+the right side the unmirrored one, and from spawn the centre slide is the
+unmirrored pose. That is the mapping the shipped slides were baked and
+measured against (yiqi and the police bot both bake `SLIDE_MIRROR=1` for
+it). An inverted mapping (slide opposite to its lane) shipped briefly and
+was reverted: `slideMirror` is the model's *only* mirror scale, shared
+with running and jumping, and `tick()` lerps it back to `mirrorSide`
+whenever the runner is not sliding - so an inverted slide flipped the
+model through a zero-scale squash every time a slide ended, and a jump
+straight after a slide inherited the travelling mirror. Keeping slide,
+jump and run on the one reflection is what makes the transitions seamless
+for every character. The browser suite pins this with a mirror trail
+across a whole slide (and, for the police bot, across slide + jump +
+landing) that may never cross toward the other side.
 
 **The menu has its own idle, and the runner faces the camera in it.**
 `Runner animations/Idle-for-main.fbx` is a Mixamo idle (a `mixamorig` rig,
