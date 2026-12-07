@@ -122,6 +122,11 @@ jobs:
             grep -aiE 'error|failed|cannot|invalid|missing' /tmp/godot-export.log | head -30 | while IFS= read -r line; do
               echo "::error::export-error: ${line//'%'/'%25'}"
             done
+            # The configuration-error header is followed by one line per
+            # problem; those lines may not contain any error keywords.
+            grep -aA20 'due to configuration errors' /tmp/godot-export.log | while IFS= read -r line; do
+              echo "::error::export-config: ${line//'%'/'%25'}"
+            done
             tail -15 /tmp/godot-export.log | while IFS= read -r line; do
               echo "::error::export-tail: ${line//'%'/'%25'}"
             done
