@@ -124,5 +124,5 @@ console.log(`  height         ${baked.height.toFixed(3)} units (normalised to 2.
 console.log(`  clips          ${Object.entries(baked.clips).map(([k, v]) => `${k}:${v.tracks.length}`).join(' ')}`);
 console.log(`  size           ${sizeMB} MB`);
 if (legYawDeg) console.log(`  leg yaw        ${legYawDeg} deg (leg chain turned onto the body's facing)`);
-if (torsoYawDeg) console.log(`  torso yaw      ${torsoYawDeg} deg (torso turned square with the pelvis)`);
+if (torsoYawDeg) console.log(`  torso yaw      ${torsoYawDeg} deg (upper body turned onto the body's facing)`);
 if (mirrorSlides) console.log('  slide mirror   slide clips mirrored at bake (per-lane slides flipped)');
