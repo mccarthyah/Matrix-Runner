@@ -86,19 +86,54 @@ jobs:
           TEMPLATE_DIR="$HOME/Library/Application Support/Godot/export_templates/${TEMPLATE_VERSION}"
           mkdir -p "$TEMPLATE_DIR"
           cp -R /tmp/templates/templates/. "$TEMPLATE_DIR/"
+          # Surface the installed templates as annotations so a bad install
+          # is diagnosable without downloading the job log.
+          ls "$TEMPLATE_DIR" | while IFS= read -r entry; do
+            echo "::notice::export template installed: $entry"
+          done
 
       - name: Import project assets
-        run: '"$GODOT_BIN" --headless --import --path .'
+        run: |
+          set -euo pipefail
+          set +e
+          "$GODOT_BIN" --headless --import --path . 2>&1 | tee /tmp/godot-import.log
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            tail -30 /tmp/godot-import.log | while IFS= read -r line; do
+              echo "::error::import: ${line//'%'/'%25'}"
+            done
+            exit "$status"
+          fi
 
       - name: Export the iOS Xcode project
         run: |
           set -euo pipefail
           mkdir -p "$EXPORT_DIR"
-          "$GODOT_BIN" --headless --path . --export-release "$EXPORT_PRESET" "$EXPORT_DIR"
-          XCODEPROJ="$(find "$EXPORT_DIR" -name '*.xcodeproj' | head -1)"
-          if [ -z "$XCODEPROJ" ]; then
-            echo "::error::Godot did not produce an Xcode project under $EXPORT_DIR"
-            find "$EXPORT_DIR" -maxdepth 3 | head -50
+          set +e
+          "$GODOT_BIN" --headless --path . --export-release "$EXPORT_PRESET" "$EXPORT_DIR" 2>&1 | tee /tmp/godot-export.log
+          status=${PIPESTATUS[0]}
+          set -e
+          # Godot emits the project as a sibling of the export folder
+          # (build/ios.xcodeproj next to build/ios/), so search the parent.
+          XCODEPROJ="$(find "$(dirname "$EXPORT_DIR")" -name '*.xcodeproj' | head -1)"
+          if [ "$status" -ne 0 ] || [ -z "$XCODEPROJ" ]; then
+            # GitHub caps annotations per step, so the whole error block is
+            # emitted as ONE multi-line annotation rather than a line each.
+            python3 - <<'PYEOF'
+          import re
+          text = open('/tmp/godot-export.log', errors='replace').read()
+          text = re.sub(r'\x1b\[[0-9;]*m', '', text)
+          lines = text.splitlines()
+          starts = [i for i, l in enumerate(lines) if 'due to configuration errors' in l]
+          block = lines[starts[0]:starts[0] + 30] if starts else \
+              [l for l in lines if 'ERROR' in l or 'error' in l.lower()][:30]
+          msg = '\n'.join(block) or '(no error lines found in export log)'
+          print('::error::Godot export failed:%0A' + msg.replace('%', '%25').replace('\n', '%0A').replace('\r', '%0D'))
+          PYEOF
+            find build -maxdepth 3 | head -40 | while IFS= read -r line; do
+              echo "::notice::export produced: ${line//'%'/'%25'}"
+            done
             exit 1
           fi
           echo "XCODEPROJ=$XCODEPROJ" >> "$GITHUB_ENV"
