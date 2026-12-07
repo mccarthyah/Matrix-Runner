@@ -477,7 +477,7 @@ relative to her hips, against the operative's +49 (its own units, opposite
 signs), feet forward in both. All three corrections reproduce with:
 
 ```
-LEG_YAW_DEG=-16 TORSO_YAW_DEG=-10 SLIDE_MIRROR=1 \
+LEG_YAW_DEG=-16 TORSO_YAW_DEG=-5.5 SLIDE_MIRROR=1 \
   node tools/prepare_alternate_character.mjs \
   google_drive/cyberpunk_yiqi.glb assets/models/alternates/yiqi.glb
 ```
@@ -485,3 +485,36 @@ LEG_YAW_DEG=-16 TORSO_YAW_DEG=-10 SLIDE_MIRROR=1 \
 **The operative is locked.** Its two GLBs are SHA-256-pinned in that test file
 and the bake tool refuses to write over them; verified unchanged (all operative
 measurements within 0.1° before/after this bake).
+
+**Yiqi is locked too.** With the leg, torso and slide corrections signed off
+and the lane-mirror behaviour pinned in the browser suite, her baked GLB is
+SHA-256-pinned alongside the operative's in `web/tests/retarget.test.js`, and
+the bake tool refuses `assets/models/alternates/yiqi.glb` as an output.
+Reproduce-then-compare is still possible against any other output path; the
+pinned file itself only changes with a deliberate pin update in the same
+commit.
+
+## Addendum: the police bot, and the robot that isn't
+
+`cyberpunk_police_bot_animation_ready.glb` (Mixamo rig, everlasting17th,
+CC BY 4.0) bakes cleanly at 16/17 bones and ships as the roster's second
+alternate, `assets/models/alternates/police-bot.glb`. Measured on the baked
+GLB against the operative:
+
+| Measure | Raw bake | Shipped bake |
+|---|---|---|
+| Run stride, L / R vs operative | −3.7° / −3.6° | unchanged (within tolerance) |
+| Shoulder line, Run vs operative | −10.8° | +0.4° (`TORSO_YAW_DEG=-11`) |
+| SlideRight head lean / feet | +33 / −63 | −35 / −63, mirrored at bake (`SLIDE_MIRROR=1`, as yiqi) |
+
+Two measurement traps, both new with this rig. First, the hip-joint line is
+useless here: the bot's hip joints sit diagonally in its authored rest
+stance (left foot forward, product-shot style), so the joint line reads
+−50° while the feet demonstrably run straight — facing was judged on the
+stride plane and the shoulder line instead. Second, the torso yaw sign runs
+opposite to yiqi's rig (+11° doubled the error to −22° before −11° zeroed
+it): the solve-frame sign is per-rig and must be measured, never assumed.
+
+`cyberpunk_robot-saber.glb` cannot be a character: it has no skeleton at all
+(26 static meshes, zero skins). It would need a full rigging pass before the
+retarget could use it, so it stays a prop candidate only.

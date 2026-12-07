@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { planRetarget, applyRetarget, measureFidelity, mirrorClipTracks } from '../../tools/lib/retarget-core.mjs';
+import { planRetarget, applyRetarget, measureFidelity, mirrorClipTracks, writeGlb } from '../../tools/lib/retarget-core.mjs';
 
 function readGlb(file) {
   const buf = fs.readFileSync(file);
@@ -214,6 +214,21 @@ test('the shipped operative assets are locked against change', async () => {
     const hash = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
     assert.equal(hash, pin, `${name} is locked: the operative asset must not change`);
   }
+});
+
+test('the baked yiqi asset is locked against change', async () => {
+  // Yiqi's leg yaw (-16 deg), torso yaw (-5.5 deg) and mirrored slides were
+  // measured and signed off one correction at a time; the lane-mirror runtime
+  // behaviour is likewise pinned in the browser suite. Her asset is frozen
+  // with the operative's: any rebake must deliberately update this pin.
+  const { createHash } = await import('node:crypto');
+  const file = new URL('../../assets/models/alternates/yiqi.glb', import.meta.url);
+  const hash = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  assert.equal(
+    hash,
+    'e6939092a0bf50fbde2005f6a88e81118346bd54f1158290a73db0ab2b29bacf',
+    'yiqi.glb is locked: the baked alternate must not change',
+  );
 });
 
 test('leg yaw turns only the leg chain, by exactly the requested angle', () => {
@@ -522,9 +537,11 @@ test('the baked alternate is square through the torso and its slide faces the ot
   };
 
   const baked = readGlb(new URL('../../assets/models/alternates/yiqi.glb', import.meta.url));
+  const botBaked = readGlb(new URL('../../assets/models/alternates/police-bot.glb', import.meta.url));
   const RIGS = {
     operative: { file: SHIPPED, hips: 'hips_00', legL: 'l leg_047', legR: 'r leg_051', shoL: 'l arm_028', shoR: 'r arm_09', head: 'head_05', footL: 'l foot_049', footR: 'r foot_053' },
     yiqi: { file: baked, hips: 'Hips_87', legL: 'LeftUpLeg_80', legR: 'RightUpLeg_86', shoL: 'LeftArm_41', shoR: 'RightArm_70', head: 'Head_12', footL: 'LeftFoot_78', footR: 'RightFoot_84' },
+    'police-bot': { file: botBaked, hips: 'mixamorig:Hips_01', legL: 'mixamorig:LeftUpLeg_055', legR: 'mixamorig:RightUpLeg_060', shoL: 'mixamorig:LeftArm_00', shoR: 'mixamorig:RightArm_032', head: 'mixamorig:Head_06', footL: 'mixamorig:LeftFoot_057', footR: 'mixamorig:RightFoot_062' },
   };
   for (const clipName of ['Idle', 'Run', 'Jump']) {
     const lines = {};
@@ -543,6 +560,14 @@ test('the baked alternate is square through the torso and its slide faces the ot
     );
     assert.ok(Math.abs(twistDiff) < 6,
       `${clipName}: yiqi's torso must stay near-square on her own pelvis (twist off by ${twistDiff.toFixed(1)} deg)`);
+    if (clipName === 'Run') {
+      // The police bot's facing is pinned on its shoulder line only: its hip
+      // joints sit diagonally in the rest stance, so its hip-joint line is
+      // not a facing landmark (see docs/CHARACTERS.md).
+      const botShoDiff = wrap(lines['police-bot'].sho - lines.operative.sho);
+      assert.ok(Math.abs(botShoDiff) < 3,
+        `Run: the police bot's torso must face where the operative's faces (shoulder line off by ${botShoDiff.toFixed(1)} deg)`);
+    }
   }
   // Deepest part of the slide: the head leans to opposite sides in the two
   // shipped files (yiqi's clips are mirrored at bake), feet forward in both.
@@ -558,6 +583,43 @@ test('the baked alternate is square through the torso and its slide faces the ot
   }
   assert.ok(lean.operative.headX > 0 && lean.yiqi.headX < 0,
     `yiqi's baked slide must lean opposite to the operative's (operative ${lean.operative.headX.toFixed(2)}, yiqi ${lean.yiqi.headX.toFixed(2)})`);
-  assert.ok(lean.operative.feetZ < 0 && lean.yiqi.feetZ < 0,
-    'both slides stay feet-first');
+  assert.ok(lean['police-bot'].headX < 0,
+    `the police bot's baked slide must lean opposite to the operative's (got ${lean['police-bot'].headX.toFixed(2)})`);
+  assert.ok(lean.operative.feetZ < 0 && lean.yiqi.feetZ < 0 && lean['police-bot'].feetZ < 0,
+    'all slides stay feet-first');
+});
+
+
+test('writeGlb can detach display furniture without renumbering the rig', () => {
+  // Source models can carry an unskinned presentation stand that must not
+  // follow the character into the game. Dropping is by node name and keeps
+  // every node index stable, so skins and channels keep pointing at the
+  // same bones.
+  const plan = planRetarget({ source: SHIPPED.json, target: CANDIDATE.json });
+  const baked = applyRetarget({
+    sourceText: SHIPPED, targetText: CANDIDATE, plan, clips: ['Run'], fps: 30,
+  });
+  const parse = (buffer) => {
+    const jsonLength = buffer.readUInt32LE(12);
+    return JSON.parse(buffer.subarray(20, 20 + jsonLength).toString('utf8'));
+  };
+  const kept = parse(writeGlb({
+    source: CANDIDATE, plan, clips: baked.clips, rootFrameAlignment: baked.rootFrameAlignment,
+  }));
+  const dropped = parse(writeGlb({
+    source: CANDIDATE,
+    plan,
+    clips: baked.clips,
+    rootFrameAlignment: baked.rootFrameAlignment,
+    dropMeshNodes: ['CPD_Glasses_CPP_Glasses_0'],
+  }));
+  assert.equal(dropped.nodes.length, kept.nodes.length, 'dropping must not renumber nodes');
+  const keptNode = kept.nodes.find((n) => n.name === 'CPD_Glasses_CPP_Glasses_0');
+  const droppedNode = dropped.nodes.find((n) => n.name === 'CPD_Glasses_CPP_Glasses_0');
+  assert.ok('mesh' in keptNode, 'the node renders without the drop');
+  assert.ok(!('mesh' in droppedNode) && !('skin' in droppedNode), 'the dropped node renders nothing');
+  assert.ok(
+    dropped.nodes.every((n) => !(n.children || []).includes(dropped.nodes.indexOf(droppedNode))),
+    'no parent still lists the dropped node as a child',
+  );
 });
