@@ -423,6 +423,23 @@ be **byte-identical**: 53/53 channels match exactly. `SlideLeft` is a straight
 copy of `Slide`, not a mirrored pose, which is why the left lane is handled by
 mirroring the model in presentation space rather than by a second authored clip.
 
+## Addendum: one side memory for every mirror decision
+
+The mirror used to be remembered twice, and the two memories disagreed in
+the centre lane: the running model followed the side the runner *entered
+from* (`mirrorSide`), while a centre-lane slide inherited the direction of
+the *last slide anywhere* (`slideDirection`, initialised to "left"). After
+one left slide, a centre slide presented mirrored even when the runner had
+arrived from the right — and the spawn-centre slide was mirrored while the
+running model was not. Measured per lane before the fix: centre-after-right
+presented at `slideMirror = -1` for every character.
+
+Now `slide()` reads the same memory as everything else: an outer lane sets
+the direction outright, a centre slide inherits `mirrorSide`. From spawn
+(no side visited) the centre slide is the unmirrored pose, matching the
+model. The browser suite pins the travelled cases directly (stand in a
+lane, slide in the centre, against a contradictory slide history).
+
 ## Addendum: yiqi's turned legs (measured, not estimated)
 
 Yiqi read as running turned about 20 degrees to one side. Averaged in-browser
