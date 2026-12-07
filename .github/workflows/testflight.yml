@@ -103,6 +103,45 @@ jobs:
           fi
           echo "XCODEPROJ=$XCODEPROJ" >> "$GITHUB_ENV"
 
+      - name: Install the app icon into the exported project
+        run: |
+          set -euo pipefail
+          # The project's 1024x1024 master (assets/icon_1024x1024.png, drawn
+          # from assets/icon.svg, fully opaque as the App Store requires)
+          # replaces whatever the export generated, at every size the
+          # exported asset catalog declares.
+          MASTER="$GITHUB_WORKSPACE/assets/icon_1024x1024.png"
+          test -f "$MASTER"
+          if ! find "$EXPORT_DIR" -type d -name 'AppIcon.appiconset' | grep -q .; then
+            echo "::error::No AppIcon.appiconset in the exported project; cannot install the app icon"
+            find "$EXPORT_DIR" -name '*.xcassets' -o -name 'Contents.json' | head
+            exit 1
+          fi
+          python3 - "$MASTER" "$EXPORT_DIR" <<'PYEOF'
+          import json, pathlib, subprocess, sys
+          master, root = sys.argv[1], pathlib.Path(sys.argv[2])
+          installed = 0
+          for contents in root.rglob('AppIcon.appiconset/Contents.json'):
+              data = json.loads(contents.read_text())
+              for image in data.get('images', []):
+                  name = image.get('filename')
+                  size = image.get('size', '')
+                  if not name or 'x' not in size:
+                      continue
+                  scale = int(image.get('scale', '1x').rstrip('x'))
+                  px = int(float(size.split('x')[0]) * scale)
+                  target = contents.parent / name
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  subprocess.run(['sips', '-s', 'format', 'png', '-z', str(px), str(px),
+                                  master, '--out', str(target)],
+                                 check=True, capture_output=True)
+                  installed += 1
+                  print(f'{target.relative_to(root)} -> {px}x{px}')
+          if not installed:
+              sys.exit('AppIcon.appiconset declared no image files to install')
+          print(f'Installed {installed} icon sizes from {master}')
+          PYEOF
+
       - name: Set bundle id and version numbers on the exported app
         env:
           MARKETING_VERSION: ${{ inputs.marketing_version || '1.0.0' }}
