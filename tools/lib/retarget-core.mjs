@@ -688,7 +688,7 @@ function measureFacingAlignment({ source, target, plan }) {
  * of whatever it shipped with. The runtime then treats it exactly like the
  * authored asset: same clip names, same bone tracks.
  */
-export function writeGlb({ source, plan, clips, rootFrameAlignment, mirrorClipNames = [] }) {
+export function writeGlb({ source, plan, clips, rootFrameAlignment, mirrorClipNames = [], dropMeshNodes = [] }) {
   // Re-express the candidate rig in the SHIPPED character's frame.
   //
   // The shipped file hides its frame behind armature nodes carrying a -90 degree
@@ -702,6 +702,31 @@ export function writeGlb({ source, plan, clips, rootFrameAlignment, mirrorClipNa
   // left exactly as baked. Turning the mesh or armature nodes instead breaks
   // skinning; that was tried and the character collapsed.
   const json = JSON.parse(JSON.stringify(source.json));
+  // Some source models carry display furniture (a presentation stand, a
+  // turntable disc) as an unskinned mesh node. Detach named mesh nodes from
+  // the scene graph - indices stay stable, the node just renders nothing.
+  if (dropMeshNodes.length) {
+    const dropped = new Set();
+    json.nodes.forEach((node, index) => {
+      if (node && dropMeshNodes.includes(node.name)) {
+        delete node.mesh;
+        delete node.skin;
+        dropped.add(index);
+      }
+    });
+    if (dropped.size) {
+      for (const node of json.nodes) {
+        if (Array.isArray(node?.children)) {
+          node.children = node.children.filter((child) => !dropped.has(child));
+        }
+      }
+      for (const scene of json.scenes || []) {
+        if (Array.isArray(scene.nodes)) {
+          scene.nodes = scene.nodes.filter((child) => !dropped.has(child));
+        }
+      }
+    }
+  }
   const hipsName = plan?.map?.[SHIPPED_CHAINS.hips];
   const hipsIndex = hipsName ? json.nodes.findIndex((n) => n.name === hipsName) : -1;
   if (rootFrameAlignment && hipsIndex >= 0) {

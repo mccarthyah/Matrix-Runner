@@ -70,12 +70,18 @@ if (plan.mapped < 12) {
   throw new Error('Rig is not compatible enough to retarget; see docs/CHARACTERS.md');
 }
 
-// The shipped operative is locked: this tool reads it as the retarget source
-// and must never write over it (or over its authored-asset sibling).
-const LOCKED_OUTPUTS = ['assets/models/cyberpunk_runner_animated.glb', 'assets/models/cyberpunk_runner.glb']
-  .map((file) => path.resolve(file));
+// The shipped characters are locked: this tool reads the operative as the
+// retarget source and must never write over it (or its authored-asset
+// sibling), and yiqi's measured corrections are frozen so an accidental
+// rebake cannot unpick them. Deliberate changes update the hash pins in
+// web/tests/retarget.test.js in the same commit.
+const LOCKED_OUTPUTS = [
+  'assets/models/cyberpunk_runner_animated.glb',
+  'assets/models/cyberpunk_runner.glb',
+  'assets/models/alternates/yiqi.glb',
+].map((file) => path.resolve(file));
 if (LOCKED_OUTPUTS.includes(path.resolve(output))) {
-  throw new Error(`Refusing to overwrite the locked operative asset: ${output}`);
+  throw new Error(`Refusing to overwrite a locked character asset: ${output}`);
 }
 
 const legYawDeg = Number(process.env.LEG_YAW_DEG || 0);
@@ -83,6 +89,7 @@ if (!Number.isFinite(legYawDeg)) throw new Error(`LEG_YAW_DEG is not a number: $
 const torsoYawDeg = Number(process.env.TORSO_YAW_DEG || 0);
 if (!Number.isFinite(torsoYawDeg)) throw new Error(`TORSO_YAW_DEG is not a number: ${process.env.TORSO_YAW_DEG}`);
 const mirrorSlides = process.env.SLIDE_MIRROR === '1';
+const dropMeshNodes = (process.env.DROP_NODES || '').split(',').map((name) => name.trim()).filter(Boolean);
 
 const baked = applyRetarget({
   sourceText: source,
@@ -114,6 +121,7 @@ const glb = writeGlb({
   // slide clips on their final values to flip the character's slides per
   // lane, without touching the runtime or the locked operative.
   mirrorClipNames: mirrorSlides ? ['SlideRight', 'SlideLeft'] : [],
+  dropMeshNodes,
 });
 fs.writeFileSync(output, glb);
 
@@ -126,3 +134,4 @@ console.log(`  size           ${sizeMB} MB`);
 if (legYawDeg) console.log(`  leg yaw        ${legYawDeg} deg (leg chain turned onto the body's facing)`);
 if (torsoYawDeg) console.log(`  torso yaw      ${torsoYawDeg} deg (upper body turned onto the body's facing)`);
 if (mirrorSlides) console.log('  slide mirror   slide clips mirrored at bake (per-lane slides flipped)');
+if (dropMeshNodes.length) console.log(`  dropped nodes  ${dropMeshNodes.join(', ')} (display furniture removed)`);
