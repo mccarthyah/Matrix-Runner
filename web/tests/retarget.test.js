@@ -537,9 +537,11 @@ test('the baked alternate is square through the torso and its slide faces the ot
   };
 
   const baked = readGlb(new URL('../../assets/models/alternates/yiqi.glb', import.meta.url));
+  const botBaked = readGlb(new URL('../../assets/models/alternates/police-bot.glb', import.meta.url));
   const RIGS = {
     operative: { file: SHIPPED, hips: 'hips_00', legL: 'l leg_047', legR: 'r leg_051', shoL: 'l arm_028', shoR: 'r arm_09', head: 'head_05', footL: 'l foot_049', footR: 'r foot_053' },
     yiqi: { file: baked, hips: 'Hips_87', legL: 'LeftUpLeg_80', legR: 'RightUpLeg_86', shoL: 'LeftArm_41', shoR: 'RightArm_70', head: 'Head_12', footL: 'LeftFoot_78', footR: 'RightFoot_84' },
+    'police-bot': { file: botBaked, hips: 'mixamorig:Hips_01', legL: 'mixamorig:LeftUpLeg_055', legR: 'mixamorig:RightUpLeg_060', shoL: 'mixamorig:LeftArm_00', shoR: 'mixamorig:RightArm_032', head: 'mixamorig:Head_06', footL: 'mixamorig:LeftFoot_057', footR: 'mixamorig:RightFoot_062' },
   };
   for (const clipName of ['Idle', 'Run', 'Jump']) {
     const lines = {};
@@ -558,6 +560,14 @@ test('the baked alternate is square through the torso and its slide faces the ot
     );
     assert.ok(Math.abs(twistDiff) < 6,
       `${clipName}: yiqi's torso must stay near-square on her own pelvis (twist off by ${twistDiff.toFixed(1)} deg)`);
+    if (clipName === 'Run') {
+      // The police bot's facing is pinned on its shoulder line only: its hip
+      // joints sit diagonally in the rest stance, so its hip-joint line is
+      // not a facing landmark (see docs/CHARACTERS.md).
+      const botShoDiff = wrap(lines['police-bot'].sho - lines.operative.sho);
+      assert.ok(Math.abs(botShoDiff) < 3,
+        `Run: the police bot's torso must face where the operative's faces (shoulder line off by ${botShoDiff.toFixed(1)} deg)`);
+    }
   }
   // Deepest part of the slide: the head leans to opposite sides in the two
   // shipped files (yiqi's clips are mirrored at bake), feet forward in both.
@@ -573,8 +583,10 @@ test('the baked alternate is square through the torso and its slide faces the ot
   }
   assert.ok(lean.operative.headX > 0 && lean.yiqi.headX < 0,
     `yiqi's baked slide must lean opposite to the operative's (operative ${lean.operative.headX.toFixed(2)}, yiqi ${lean.yiqi.headX.toFixed(2)})`);
-  assert.ok(lean.operative.feetZ < 0 && lean.yiqi.feetZ < 0,
-    'both slides stay feet-first');
+  assert.ok(lean['police-bot'].headX < 0,
+    `the police bot's baked slide must lean opposite to the operative's (got ${lean['police-bot'].headX.toFixed(2)})`);
+  assert.ok(lean.operative.feetZ < 0 && lean.yiqi.feetZ < 0 && lean['police-bot'].feetZ < 0,
+    'all slides stay feet-first');
 });
 
 

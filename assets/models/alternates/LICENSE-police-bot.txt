@@ -20,6 +20,8 @@ so the body travels through the same motion without sharing bone names,
     shoulder line faces where the shipped runner's faces; the rig's hip
     joints sit diagonally in its rest stance, so the correction is measured
     off the shoulder line and the foot stride, not the hip-joint line,
+  - mirrors the two slide clips on their final track values
+    (SLIDE_MIRROR=1), so the bot's slides face the opposite way per lane,
   - drops the model's presentation stand (DROP_NODES=stand_stand_0), an
     unskinned display disc that is not part of the character; the two
     bone-attached weapons (right hand, chest) are kept,
@@ -28,7 +30,7 @@ so the body travels through the same motion without sharing bone names,
   - bakes the result into the GLB. No animation data ships as a separate file.
 
 Reproduce with:
-  TORSO_YAW_DEG=-11 DROP_NODES=stand_stand_0 node tools/prepare_alternate_character.mjs \
+  TORSO_YAW_DEG=-11 SLIDE_MIRROR=1 DROP_NODES=stand_stand_0 node tools/prepare_alternate_character.mjs \
     google_drive/cyberpunk_police_bot_animation_ready.glb \
     assets/models/alternates/police-bot.glb
 

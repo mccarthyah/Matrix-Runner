@@ -505,7 +505,7 @@ GLB against the operative:
 |---|---|---|
 | Run stride, L / R vs operative | −3.7° / −3.6° | unchanged (within tolerance) |
 | Shoulder line, Run vs operative | −10.8° | +0.4° (`TORSO_YAW_DEG=-11`) |
-| SlideRight head lean / feet | +33 / −63 | +38 / −63 (operative +49 / −63) |
+| SlideRight head lean / feet | +33 / −63 | −35 / −63, mirrored at bake (`SLIDE_MIRROR=1`, as yiqi) |
 
 Two measurement traps, both new with this rig. First, the hip-joint line is
 useless here: the bot's hip joints sit diagonally in its authored rest
