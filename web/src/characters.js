@@ -5,9 +5,14 @@
  * authored clips retargeted through rest-pose deltas onto that rig, with the
  * character normalised to the game's 2.0625-unit collision height.
  *
- * Unlocks are earned, never granted silently: a character stays hidden until its
- * condition is met, so the roster doubles as a progression track.
+ * Unlocks were earned: a character stayed hidden until its condition was met, so
+ * the roster doubled as a progression track. For now every character is offered
+ * regardless of progress — see UNLOCK_ALL below. The per-character conditions are
+ * kept so the progression track can be switched back on in one place.
  */
+
+/** Every character is selectable regardless of shard/best progress, for now. */
+export const UNLOCK_ALL = true;
 export const CHARACTERS = [
   {
     id: 'operative',
@@ -28,16 +33,6 @@ export const CHARACTERS = [
     license: 'alternates/LICENSE-yiqi.txt',
     unlock: { shards: 60 },
     unlockLabel: 'COLLECT 60 SHARDS',
-  },
-  {
-    id: 'girl',
-    name: 'STREET RUNNER',
-    subtitle: 'girl_low-poly · CC BY 4.0',
-    url: new URL('../../assets/models/alternates/girl.glb', import.meta.url).href,
-    credit: 'CHARACTER: girl_low-poly  /  CC BY 4.0  ↗',
-    license: 'alternates/LICENSE-girl.txt',
-    unlock: { shards: 120 },
-    unlockLabel: 'COLLECT 120 SHARDS',
   },
 ];
 
@@ -65,6 +60,7 @@ export function licenseUrl(character) {
 
 /** True when the player has met this character's unlock condition. */
 export function isUnlocked(character, progress) {
+  if (UNLOCK_ALL) return true;
   if (character.unlock === 'default') return true;
   if (typeof character.unlock !== 'object') return false;
   if (character.unlock.shards !== undefined && progress.totalShards >= character.unlock.shards) return true;

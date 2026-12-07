@@ -32,10 +32,6 @@ const testMode = new URLSearchParams(location.search).has('test');
 function syncCharacterCredit(character) {
   $('character-credit').textContent = character.credit;
   $('character-credit').href = licenseUrl(character);
-  // Show which build is loaded, so "I see no changes" can be answered in one glance
-  // rather than by rebuilding and guessing.
-  const stamp = $('build-stamp');
-  if (stamp) stamp.textContent = typeof __BUILD_STAMP__ === 'string' ? __BUILD_STAMP__ : '';
 }
 
 const State = Object.freeze({ MENU: 'menu', RUNNING: 'running', DYING: 'dying', PAUSED: 'paused', GAME_OVER: 'gameover' });
@@ -1360,15 +1356,6 @@ function installTestHooks() {
       id: character.id, name: character.name, unlocked: isUnlocked(character, progress),
       selected: progress.character === character.id, hasAsset: Boolean(character.url),
     })),
-    // Test-only: bone names on whichever rig is loaded. Each candidate names its
-    // bones differently, so assertions about the pose have to discover them rather
-    // than hardcode one rig's convention.
-    getBoneNames: () => {
-      if (!player?.imported || !player.model) return [];
-      const names = [];
-      player.model.traverse((node) => { if (node.isBone) names.push(node.name); });
-      return names;
-    },
     // Test-only: how many runner groups are actually parented to the course.
     // A swap must leave exactly one, or the previous character renders as a ghost.
     countRunnerGroups: () => {
@@ -1380,9 +1367,6 @@ function installTestHooks() {
       });
       return { groups, skinned, activeAsset: player?.assetName ?? null };
     },
-    // Which build this browser is actually running. If this string does not match
-    // the deployed commit, the page is stale and no amount of tuning will show up.
-    buildStamp: () => (typeof __BUILD_STAMP__ === 'string' ? __BUILD_STAMP__ : 'unknown'),
     getActiveCharacter: () => ({
       id: activeCharacter?.id ?? null,
       asset: player?.imported ? player.assetName ?? null : null,

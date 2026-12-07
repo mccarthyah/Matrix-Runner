@@ -8,7 +8,7 @@ import { defineConfig } from 'vite';
 // credit is a dead link in production, which breaks the licence obligation.
 const LICENSE_DIR = fileURLToPath(new URL('../assets/models', import.meta.url));
 const LICENSE_ROUTE = '/assets/models/';
-const LICENSE_FILES = ['LICENSE-cyberpunk.txt', 'alternates/LICENSE-yiqi.txt', 'alternates/LICENSE-girl.txt'];
+const LICENSE_FILES = ['LICENSE-cyberpunk.txt', 'alternates/LICENSE-yiqi.txt'];
 
 function licenseNotices() {
   const send = (request, response, next) => {
@@ -32,16 +32,8 @@ function licenseNotices() {
   };
 }
 
-// A build stamp, shown in the UI and on the test hook.
-//
-// Twice now a change was reported as invisible and we could not tell whether the
-// deployed bundle had reached the browser or the change was simply too subtle. The
-// commit and build time settle it in one glance instead of another round of guessing.
-const BUILD_STAMP = `${(process.env.GITHUB_SHA || 'local').slice(0, 7)} ${new Date().toISOString().slice(0, 16).replace('T', ' ')}Z`;
-
 export default defineConfig({
   base: './',
-  define: { __BUILD_STAMP__: JSON.stringify(BUILD_STAMP) },
   plugins: [licenseNotices()],
   server: {
     host: '0.0.0.0',

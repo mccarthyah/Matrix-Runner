@@ -134,9 +134,6 @@ kbd { min-width: 20px; padding: 4px 5px; border: 1px solid #21476f; border-radiu
 .menu-annotation span { color: var(--muted); }
 .source-link { position: absolute; right: 43px; top: 75px; color: var(--muted); font-size: 9px; text-decoration: none; }
 .source-link:hover { color: var(--blue); }
-/* Which build is actually loaded. Small and quiet, but it ends any argument about
-   whether a change reached the browser or is simply too subtle to see. */
-.build-stamp { position: absolute; right: 43px; top: 88px; color: var(--muted); font-size: 8px; letter-spacing: 0.08em; opacity: 0.55; font-variant-numeric: tabular-nums; }
 
 .hud { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
 .hud-area { position: absolute; top: 93px; left: 50%; transform: translateX(-50%); color: var(--blue); font-size: 8px; letter-spacing: .12em; text-align: center; white-space: nowrap; }
