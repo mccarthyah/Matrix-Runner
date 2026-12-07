@@ -446,6 +446,36 @@ chain by the measured angle (`LEG_YAW_DEG=-16` in
 leaving pelvis/torso/arms untouched. The stride regression, the leg-yaw scope,
 and the operative lock are all pinned in `web/tests/retarget.test.js`.
 
+Two more yiqi-only corrections followed, both measured the same way
+(shoulder-line minus pelvis-line twist, arm joints to arm joints):
+
+| Clip | Torso twist, yiqi − operative | After |
+|---|---|---|
+| Idle | +7.6° | −2.4° |
+| Run | +9.5° | −0.5° |
+| Jump | +10.5° | +0.5° |
+
+Her torso sat twisted ~+9–10° on her pelvis in every clip. The bake now also
+turns the upper body — spine chain and arms as one unit, head inheriting —
+onto the pelvis (`TORSO_YAW_DEG=-10`, `torsoYawDeg` in `applyRetarget`;
+pelvis and legs byte-identical, pinned by the torso-yaw scope test).
+
+Her slide pose was also authored facing the operative's way, which put her
+slides on the wrong side in every lane once the runtime's per-lane mirror
+applied. The bake mirrors her two slide clips on their final track values
+(`SLIDE_MIRROR=1`, `mirrorClipTracks`, applied inside `writeGlb` after the
+hips frame turn — the reflection does not commute with that turn). The
+runtime and its slide contract are untouched, so the operative slides
+exactly as before; yiqi's deepest-slide head lean now measures −0.37
+relative to her hips, against the operative's +49 (its own units, opposite
+signs), feet forward in both. All three corrections reproduce with:
+
+```
+LEG_YAW_DEG=-16 TORSO_YAW_DEG=-10 SLIDE_MIRROR=1 \
+  node tools/prepare_alternate_character.mjs \
+  google_drive/cyberpunk_yiqi.glb assets/models/alternates/yiqi.glb
+```
+
 **The operative is locked.** Its two GLBs are SHA-256-pinned in that test file
 and the bake tool refuses to write over them; verified unchanged (all operative
 measurements within 0.1° before/after this bake).

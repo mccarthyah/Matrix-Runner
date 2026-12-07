@@ -80,6 +80,9 @@ if (LOCKED_OUTPUTS.includes(path.resolve(output))) {
 
 const legYawDeg = Number(process.env.LEG_YAW_DEG || 0);
 if (!Number.isFinite(legYawDeg)) throw new Error(`LEG_YAW_DEG is not a number: ${process.env.LEG_YAW_DEG}`);
+const torsoYawDeg = Number(process.env.TORSO_YAW_DEG || 0);
+if (!Number.isFinite(torsoYawDeg)) throw new Error(`TORSO_YAW_DEG is not a number: ${process.env.TORSO_YAW_DEG}`);
+const mirrorSlides = process.env.SLIDE_MIRROR === '1';
 
 const baked = applyRetarget({
   sourceText: source,
@@ -88,6 +91,7 @@ const baked = applyRetarget({
   clips: ['Idle', 'Run', 'Jump', 'SlideRight', 'SlideLeft'],
   fps: 30,
   legYawDeg,
+  torsoYawDeg,
 });
 
 for (const [name, clip] of Object.entries(baked.clips)) {
@@ -100,7 +104,17 @@ for (const [name, clip] of Object.entries(baked.clips)) {
 }
 
 fs.mkdirSync(path.dirname(output), { recursive: true });
-const glb = writeGlb({ source: target, plan, clips: baked.clips, rootFrameAlignment: baked.rootFrameAlignment });
+const glb = writeGlb({
+  source: target,
+  plan,
+  clips: baked.clips,
+  rootFrameAlignment: baked.rootFrameAlignment,
+  // A candidate can bake a slide pose that faces the wrong way (its authored
+  // direction mirrored relative to the shipped runner's). Mirror the baked
+  // slide clips on their final values to flip the character's slides per
+  // lane, without touching the runtime or the locked operative.
+  mirrorClipNames: mirrorSlides ? ['SlideRight', 'SlideLeft'] : [],
+});
 fs.writeFileSync(output, glb);
 
 const sizeMB = (glb.length / 1048576).toFixed(2);
@@ -110,3 +124,5 @@ console.log(`  height         ${baked.height.toFixed(3)} units (normalised to 2.
 console.log(`  clips          ${Object.entries(baked.clips).map(([k, v]) => `${k}:${v.tracks.length}`).join(' ')}`);
 console.log(`  size           ${sizeMB} MB`);
 if (legYawDeg) console.log(`  leg yaw        ${legYawDeg} deg (leg chain turned onto the body's facing)`);
+if (torsoYawDeg) console.log(`  torso yaw      ${torsoYawDeg} deg (torso turned square with the pelvis)`);
+if (mirrorSlides) console.log('  slide mirror   slide clips mirrored at bake (per-lane slides flipped)');

@@ -324,7 +324,7 @@ const restLocals = (json) => (json.nodes || []).map((node) => qUnit(node.rotatio
  * Build target-space clips. Returns tracks in three.js naming
  * ("<bone>.quaternion"), which the runtime can play directly.
  */
-export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30, legYawDeg = 0 }) {
+export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30, legYawDeg = 0, torsoYawDeg = 0 }) {
   // `source`/`target` are the parsed file wrappers; the JSON is what we traverse.
   const source = sourceText.json;
   const target = targetText.json;
@@ -385,16 +385,30 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30, l
   // the sign is inverted here. The baked file's stride is what is pinned
   // by test, not this convention.
   const LEG_ROLES = new Set(['leftThigh', 'rightThigh', 'leftShin', 'rightShin', 'leftFoot', 'rightFoot']);
+  // Upper-body roles for the torso yaw: the spine chain plus the whole arm
+  // chain, so chest, shoulders and arms turn as one unit onto the pelvis.
+  // The head bone is deliberately not listed: it inherits the neck, and the
+  // candidate's mapped 'head' entry can be a mesh node rather than the bone.
+  const TORSO_ROLES = new Set([
+    'spine', 'chest', 'neck',
+    'leftUpperArm', 'rightUpperArm', 'leftForeArm', 'rightForeArm', 'leftHand', 'rightHand',
+  ]);
+  const yawQuatAboutUp = (deg, hipsPos, headPos) => {
+    if (!hipsPos || !headPos) return null;
+    const up = unit([headPos[0] - hipsPos[0], headPos[1] - hipsPos[1], headPos[2] - hipsPos[2]]);
+    const half = (-deg * Math.PI) / 360;
+    return [up[0] * Math.sin(half), up[1] * Math.sin(half), up[2] * Math.sin(half), Math.cos(half)];
+  };
   let legYawQuat = null;
-  if (legYawDeg) {
+  let torsoYawQuat = null;
+  if (legYawDeg || torsoYawDeg) {
     const hipsName = plan.map[SHIPPED_CHAINS.hips];
     const headName = plan.map[SHIPPED_CHAINS.head];
     const hipsPos = hipsName ? targetRestPositions[targetIndex(hipsName)] : null;
     const headPos = headName ? targetRestPositions[targetIndex(headName)] : null;
     if (hipsPos && headPos) {
-      const up = unit([headPos[0] - hipsPos[0], headPos[1] - hipsPos[1], headPos[2] - hipsPos[2]]);
-      const half = (-legYawDeg * Math.PI) / 360;
-      legYawQuat = [up[0] * Math.sin(half), up[1] * Math.sin(half), up[2] * Math.sin(half), Math.cos(half)];
+      if (legYawDeg) legYawQuat = yawQuatAboutUp(legYawDeg, hipsPos, headPos);
+      if (torsoYawDeg) torsoYawQuat = yawQuatAboutUp(torsoYawDeg, hipsPos, headPos);
     }
   }
 
@@ -460,6 +474,9 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30, l
           world = qMul(delta, aligned);
           if (legYawQuat && LEG_ROLES.has(roleByTarget.get(index))) {
             world = qUnit(qMul(legYawQuat, world));
+          }
+          if (torsoYawQuat && TORSO_ROLES.has(roleByTarget.get(index))) {
+            world = qUnit(qMul(torsoYawQuat, world));
           }
         }
         targetWorld[index] = qUnit(world);
@@ -671,7 +688,7 @@ function measureFacingAlignment({ source, target, plan }) {
  * of whatever it shipped with. The runtime then treats it exactly like the
  * authored asset: same clip names, same bone tracks.
  */
-export function writeGlb({ source, plan, clips, rootFrameAlignment }) {
+export function writeGlb({ source, plan, clips, rootFrameAlignment, mirrorClipNames = [] }) {
   // Re-express the candidate rig in the SHIPPED character's frame.
   //
   // The shipped file hides its frame behind armature nodes carrying a -90 degree
@@ -712,6 +729,12 @@ export function writeGlb({ source, plan, clips, rootFrameAlignment }) {
         }
       }
     }
+  }
+  // Mirrored clips are flipped on the FINAL track values: the reflection
+  // does not commute with the hips frame turn above, so mirroring earlier
+  // would leave the hips facing the wrong way.
+  for (const name of mirrorClipNames) {
+    if (clips[name]) mirrorClipTracks(clips[name]);
   }
   const chunks = [Buffer.from(source.bin)];
   let byteOffset = source.bin.length;
@@ -900,6 +923,30 @@ export function measureFidelity({ sourceText, targetText, baked, plan, clips }) 
     worstClip,
     scoredBones: scored.length,
   };
+}
+
+/**
+ * Mirror a baked clip across the YZ plane (x -> -x), in three.js track space:
+ * positions negate X, quaternions negate Y and Z. This is the exact mirror
+ * image of the pose - the same transform the runtime's negative-scale mirror
+ * produces - baked into the clip itself, so a candidate whose slide pose
+ * faces the wrong way can be flipped without touching the runtime or any
+ * other character. Mutates and returns the clip's tracks.
+ */
+export function mirrorClipTracks(clip) {
+  for (const track of clip.tracks) {
+    if (track.name.endsWith('.quaternion')) {
+      for (let i = 0; i < track.values.length; i += 4) {
+        track.values[i + 1] = -track.values[i + 1];
+        track.values[i + 2] = -track.values[i + 2];
+      }
+    } else if (track.name.endsWith('.position')) {
+      for (let i = 0; i < track.values.length; i += 3) {
+        track.values[i] = -track.values[i];
+      }
+    }
+  }
+  return clip;
 }
 
 export const __internal = { qMul, qConj, qAngle, normalise };
