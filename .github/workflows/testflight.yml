@@ -303,11 +303,38 @@ jobs:
         run: |
           set -euo pipefail
           IPA_PATH="$(find "$RUNNER_TEMP/ipa" -name '*.ipa' | head -1)"
-          xcrun altool --upload-app \
-            --type ios \
-            --file "$IPA_PATH" \
-            --apiKey "$APP_STORE_CONNECT_KEY_ID" \
-            --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
+          # App Store Connect uploads fail transiently often enough that the
+          # upload is retried; the build number is unique per run, so a retry
+          # can never collide with a partially accepted earlier attempt.
+          attempt=1
+          until [ "$attempt" -gt 3 ]; do
+            set +e
+            xcrun altool --upload-app \
+              --type ios \
+              --file "$IPA_PATH" \
+              --apiKey "$APP_STORE_CONNECT_KEY_ID" \
+              --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID" 2>&1 | tee /tmp/altool-upload.log
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then
+              echo "Uploaded to TestFlight on attempt $attempt"
+              break
+            fi
+            # Surface altool's verdict as one annotation: job logs are not
+            # reliably downloadable while debugging a failed upload.
+            python3 - <<'PYEOF'
+          text = open('/tmp/altool-upload.log', errors='replace').read()
+          lines = [l for l in text.splitlines() if l.strip()][-30:]
+          msg = '\n'.join(lines) or '(altool printed nothing)'
+          print('::error::altool upload failed:%0A' + msg.replace('%', '%25').replace('\n', '%0A').replace('\r', '%0D'))
+          PYEOF
+            attempt=$((attempt + 1))
+            if [ "$attempt" -le 3 ]; then sleep 60; fi
+          done
+          if [ "$attempt" -gt 3 ]; then
+            echo "::error::TestFlight upload failed after 3 attempts"
+            exit 1
+          fi
 
       - name: Remove signing material from the runner
         if: always()
