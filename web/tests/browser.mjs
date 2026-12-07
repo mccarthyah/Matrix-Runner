@@ -1859,17 +1859,17 @@ try {
 
   console.log('BROWSER_STAGE: alternate-characters');
 
-  // The roster is earned: a fresh save must not offer the alternate operative.
+  // All characters are unlocked for now: a fresh save offers the whole roster.
   await page.evaluate(() => localStorage.removeItem('matrix-runner-web-v1'));
   await page.reload({ waitUntil: 'networkidle0' });
   await page.waitForFunction(() => window.__MATRIX_RUNNER__, { timeout: 90_000 });
   let roster = await page.evaluate(() => window.__MATRIX_RUNNER__.getCharacters());
   assert.deepEqual(roster.map((entry) => entry.id), ['operative', 'yiqi'], 'the roster ships the shipped operative and one baked alternate');
   assert.equal(roster[0].unlocked, true, 'the shipped operative is always available');
-  assert.equal(roster[1].unlocked, false, 'the alternate character stays locked behind its unlock condition');
+  assert.equal(roster[1].unlocked, true, 'the alternate character is unlocked on a fresh save');
   const lockedButtons = await page.$$eval('.character-option', (nodes) => nodes.map((node) => node.disabled));
-  assert.deepEqual(lockedButtons, [false, true], 'the menu disables the locked entry instead of hiding it');
-  await page.screenshot({ path: `${output}character-roster-locked.png` });
+  assert.deepEqual(lockedButtons, [false, false], 'the menu offers every entry on a fresh save');
+  await page.screenshot({ path: `${output}character-roster-open.png` });
 
   // Grant the unlock, then switch operatives from the menu.
   await page.evaluate(() => localStorage.setItem('matrix-runner-web-v1', JSON.stringify({
