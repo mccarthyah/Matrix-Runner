@@ -115,8 +115,8 @@ function assertPrebuiltTurnMix(probe) {
 }
 
 function assertSlideContract(pose, label, direction, { strict = true } = {}) {
-  // Both lanes play the accepted right-directed authored clip. A hard slide to
-  // the left is that same clip with the model mirrored, which is an exact mirror
+  // Both lanes play the accepted right-directed authored clip. One lane is
+  // that same clip with the model mirrored, which is an exact mirror
   // image of the pose rather than a second animation.
   assert.ok(pose.animation === 'SlideRight',
     `${label} uses the authored right-directed slide variant, got ${pose.animation}`);
@@ -145,7 +145,7 @@ function assertSlideContract(pose, label, direction, { strict = true } = {}) {
 // deterministic mixer seek at a fixed clip time, while the live assertions cover
 // what the runtime chose (clip, mirror, yaw) and how the pose is presented.
 async function authoredSlidePose() {
-  // Both lanes play this one accepted clip; the left lane only mirrors its model.
+  // Both lanes play this one accepted clip; one lane only mirrors its model.
   const sample = await page.evaluate(() => window.__MATRIX_RUNNER__.sampleBakedSlides(['SlideRight'], 0.55));
   return sample.SlideRight;
 }
@@ -380,7 +380,7 @@ try {
   assert.equal(visual.character.asset, 'cyberpunk_runner_animated.glb');
   assert.equal(visual.character.authoredAnimation, true, 'Drive-supplied authored clips are preferred');
   assert.deepEqual(visual.character.animationTracks,
-    { Idle: 53, Run: 53, Jump: 53, SlideLeft: 53, SlideRight: 53 },
+    { Idle: 53, Run: 53, Jump: 53, SlideLeft: 53, SlideRight: 53, MenuIdle: 53 },
     'every authored rotation channel plus the grounded hips crouch is retained');
   assert.equal(visual.character.torso, 'BufferGeometry', 'the imported tactical clothing retains its detailed mesh');
   assert.ok(visual.character.gearPanels >= 4, 'body, arm, mask, and hat meshes are present');
@@ -394,8 +394,16 @@ try {
   assert.ok(Math.abs(visual.character.modelGroundOffset) < 0.0001, 'evaluated feet are grounded at the collision origin');
   assert.ok(Math.abs(visual.character.modelPivotX) < 0.0001 && Math.abs(visual.character.modelPivotZ) < 0.0001, 'the model is centred on its local gameplay pivot');
   assert.equal(visual.character.modelTriangles, 24500, 'the detailed model retains its geometry');
-  assert.deepEqual(visual.character.animationClips, ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight']);
-  assert.equal(visual.character.animation, 'Idle');
+  assert.deepEqual(visual.character.animationClips, ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight', 'MenuIdle']);
+  assert.equal(visual.character.animation, 'MenuIdle', 'the menu plays the idle baked from Idle-for-main.fbx');
+  // The menu runner faces the camera so its face is visible, instead of
+  // showing its back down the course.
+  const menuPose = (await snapshot()).player;
+  assert.equal(menuPose.menuPresentation, true, 'the menu presentation is active');
+  assert.ok(Math.abs(menuPose.menuYaw - Math.PI) < 0.05,
+    `the menu runner faces the camera, got menuYaw ${menuPose.menuYaw}`);
+  assert.ok(Math.abs(Math.abs(menuPose.bodyYaw) - Math.PI) < 0.05,
+    `the menu body yaw faces the camera, got ${menuPose.bodyYaw}`);
   const characterCredit = await page.$eval('#character-credit', (node) => ({ text: node.textContent, href: node.href }));
   assert.match(characterCredit.text, /4d_Bob.*CC BY 4\.0/, 'the visible character credit names the creator and license');
   assert.match(characterCredit.href, /^https?:\/\//, 'the credit opens a navigable local license file');
@@ -441,6 +449,18 @@ try {
   const idleSkeletalPose = await page.evaluate(() => window.__MATRIX_RUNNER__.sampleSkeletalPose());
   await page.click('#start-button');
   await waitForState('running');
+  // Starting turns the character away from the camera and into the run: the
+  // menu yaw damps to zero and the run clip takes over from the menu idle.
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.menuYaw < 0.05,
+    { timeout: 15_000 });
+  const turnedPose = (await snapshot()).player;
+  assert.equal(turnedPose.menuPresentation, false, 'starting leaves the menu presentation');
+  // bodyYaw also carries the run cycle's ±0.055 sway, so the bound only has
+  // to prove the PI turn completed, not that the yaw is exactly zero.
+  assert.ok(Math.abs(turnedPose.bodyYaw) < 0.15,
+    `the runner has turned to face down-course, got bodyYaw ${turnedPose.bodyYaw}`);
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.animationName === 'Run',
+    { timeout: 15_000 });
   await page.evaluate(() => window.__MATRIX_RUNNER__.setPlayer({ invulnerable: true }));
   const runSkeletalFrames = await page.evaluate(() => new Promise((resolve) => {
     const game = window.__MATRIX_RUNNER__;
@@ -521,12 +541,12 @@ try {
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
     return Math.abs(pose.bodyTilt) < 0.1 && Math.abs(pose.bodyYaw) < 0.05 && pose.headTilt < -1.2
-      && pose.rightKnee < -1.2 && pose.slideMirror > 0.9
+      && pose.rightKnee < -1.2 && pose.slideMirror < -0.9
       && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideRight';
   });
   const slidePose = (await snapshot()).player;
-  assert.equal(slidePose.slideDirection, 1, 'the initial centre slide takes the model\'s unmirrored side');
-  assert.ok(slidePose.slideMirror > 0.9, 'the spawn centre slide is the unmirrored accepted pose');
+  assert.equal(slidePose.slideDirection, -1, 'the initial centre slide takes the mirrored side');
+  assert.ok(slidePose.slideMirror < -0.9, 'the spawn centre slide is the mirrored pose');
   assert.ok(slidePose.rightKnee < slidePose.leftKnee - 1, 'one knee folds up while the other leg extends');
   assert.ok(slidePose.rightThigh > 0.7, 'raised thigh keeps the bent knee visible');
   assert.equal((await snapshot()).visual.character.animation, 'SlideRight',
@@ -558,7 +578,9 @@ try {
   await page.screenshot({ path: `${output}gameplay.png` });
   console.log('BROWSER_STAGE: controls-and-first-slide');
 
-  // Left -> centre retains the accepted pose; right -> centre retains its mirror.
+  // The slide presents opposite to its lane: the left lane shows the
+  // unmirrored pose, the right lane its mirror, and the centre inherits the
+  // inverse of the side it was entered from.
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
     game.setPlayer({ lane: 0, x: -2.8, y: 0, slideTime: 0, invulnerable: true });
@@ -573,7 +595,7 @@ try {
     // The authored clip starts from a standing pose, so wait for it to develop
     // before measuring the slide itself.
     return pose.slideTime > 0 && pose.animationTime > 0.3 && Math.abs(pose.bodyYaw) < 0.05 && Math.abs(pose.bodyTilt) < 0.05
-      && limbsSettled && pose.slideMirror < -0.9
+      && limbsSettled && pose.slideMirror > 0.9
       && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideRight';
   });
   const leftDirectedPose = (await snapshot()).player;
@@ -587,13 +609,13 @@ try {
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
     return pose.slideTime > 0 && Math.abs(pose.bodyYaw) < 0.05 && pose.rightKnee < -1.2
-      && pose.slideMirror < -0.9
+      && pose.slideMirror > 0.9
       && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideRight';
   });
   const centreAfterLeft = (await snapshot()).player;
-  assert.equal(centreAfterLeft.slideDirection, -1, 'left -> centre remembers left');
-  assert.ok(Math.abs(centreAfterLeft.bodyYaw) < 0.05, 'no presentation yaw is needed for the mirrored slide');
-  assert.ok(centreAfterLeft.slideMirror < -0.9, 'left -> centre stays mirrored');
+  assert.equal(centreAfterLeft.slideDirection, 1, 'left -> centre remembers left, presented unmirrored');
+  assert.ok(Math.abs(centreAfterLeft.bodyYaw) < 0.05, 'no presentation yaw is needed for the unmirrored slide');
+  assert.ok(centreAfterLeft.slideMirror > 0.9, 'left -> centre stays unmirrored');
 
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
@@ -605,18 +627,18 @@ try {
     const limbsSettled = Math.abs(pose.rightThigh - 1.35) < 0.03 && Math.abs(pose.leftThigh - 0.55) < 0.03
       && Math.abs(pose.rightKnee + 1.65) < 0.05;
     return pose.slideTime > 0 && pose.animationTime > 0.3 && Math.abs(pose.bodyYaw) < 0.05 && Math.abs(pose.bodyTilt) < 0.05
-      && limbsSettled && pose.slideMirror > 0.9
+      && limbsSettled && pose.slideMirror < -0.9
       && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideRight';
   });
   const rightDirectedPose = (await snapshot()).player;
-  assert.equal(rightDirectedPose.slideDirection, 1);
+  assert.equal(rightDirectedPose.slideDirection, -1);
   assert.equal((await snapshot()).visual.character.animation, 'SlideRight', 'the imported right skeletal slide is active');
-  assert.ok(rightDirectedPose.slideMirror > 0.9, 'the right slide is the unmirrored accepted pose');
+  assert.ok(rightDirectedPose.slideMirror < -0.9, 'the right slide is the mirrored pose');
   assert.ok(rightDirectedPose.rightKnee < rightDirectedPose.leftKnee - 1, 'the raised knee stays consistent in both lanes');
   assert.ok(rightDirectedPose.rightThigh > 0.7);
   assert.ok(Math.abs(leftDirectedPose.bodyYaw) < 0.05 && Math.abs(rightDirectedPose.bodyYaw) < 0.05, 'neither lane needs a presentation slide yaw');
-  // Both lanes are the same pose: the camera shows mirror images only because the
-  // left lane flips the model, so every joint angle must match exactly.
+  // Both lanes are the same pose: the camera shows mirror images only because
+  // one lane flips the model, so every joint angle must match exactly.
   for (const part of ['Thigh', 'Knee', 'Arm', 'Elbow']) {
     assert.ok(Math.abs(leftDirectedPose[`left${part}`] - rightDirectedPose[`left${part}`]) < 0.04, `${part} articulation is identical in both lanes`);
     assert.ok(Math.abs(leftDirectedPose[`right${part}`] - rightDirectedPose[`right${part}`]) < 0.04, `${part} articulation is mirrored only by the model scale`);
@@ -627,7 +649,7 @@ try {
     const pose = window.__MATRIX_RUNNER__.sampleSlidePose();
     return { pose, scaleX: game.getSnapshot().visual.character.scaleX };
   });
-  assert.ok(mirroredSample.scaleX > 0.9, 'the right lane leaves the model unmirrored');
+  assert.ok(mirroredSample.scaleX < -0.9, 'the right lane mirrors the model while sliding');
   // Compare the two baked clips at identical clip times: the live poses above are
   // sampled mid-crossfade, so only the authored clips can be compared exactly.
   const baked = await page.evaluate(() => window.__MATRIX_RUNNER__.sampleBakedSlides(['SlideLeft', 'SlideRight'], 0.55));
@@ -650,13 +672,13 @@ try {
   await page.waitForFunction(() => {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
     return pose.slideTime > 0 && Math.abs(pose.bodyYaw) < 0.05 && pose.rightKnee < -1.2
-      && pose.slideMirror > 0.9
+      && pose.slideMirror < -0.9
       && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideRight';
   });
   const centreAfterRight = (await snapshot()).player;
-  assert.equal(centreAfterRight.slideDirection, 1, 'right -> centre remembers right');
-  assert.ok(Math.abs(centreAfterRight.bodyYaw) < 0.05, 'no presentation yaw is needed for the accepted slide');
-  assert.ok(centreAfterRight.slideMirror > 0.9, 'right -> centre stays unmirrored');
+  assert.equal(centreAfterRight.slideDirection, -1, 'right -> centre remembers right, presented mirrored');
+  assert.ok(Math.abs(centreAfterRight.bodyYaw) < 0.05, 'no presentation yaw is needed for the mirrored slide');
+  assert.ok(centreAfterRight.slideMirror < -0.9, 'right -> centre stays mirrored');
 
   // The centre slide follows the side the runner ENTERED from, never the
   // direction of an earlier slide elsewhere: standing in a lane without
@@ -666,24 +688,10 @@ try {
     const game = window.__MATRIX_RUNNER__;
     game.setPlayer({ lane: 0, x: -2.8, y: 0, slideTime: 0, invulnerable: true, grounded: true, verticalVelocity: 0 });
   });
-  // Wait for the running model itself to take the left side before sliding.
-  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideMirror < -0.9);
-  await page.evaluate(() => {
-    const game = window.__MATRIX_RUNNER__;
-    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0 });
-    game.slide();
-  });
-  await page.waitForFunction(() => {
-    const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
-    return pose.slideTime > 0 && pose.slideMirror < -0.9;
-  });
-  const centreEnteredFromLeft = (await snapshot()).player;
-  assert.equal(centreEnteredFromLeft.slideDirection, -1, 'centre entered from the left slides mirrored, whatever slid before');
-  await page.evaluate(() => {
-    const game = window.__MATRIX_RUNNER__;
-    game.setPlayer({ lane: 2, x: 2.8, y: 0, slideTime: 0, grounded: true, verticalVelocity: 0 });
-  });
-  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideMirror > 0.9);
+  // Wait on the side memory itself, not the presentation mirror: a mirrored
+  // slide leaves slideMirror at -1 after it ends, which would satisfy a
+  // slideMirror wait before the runner has actually run in the left lane.
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.mirrorSide === -1);
   await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
     game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0 });
@@ -693,8 +701,24 @@ try {
     const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
     return pose.slideTime > 0 && pose.slideMirror > 0.9;
   });
+  const centreEnteredFromLeft = (await snapshot()).player;
+  assert.equal(centreEnteredFromLeft.slideDirection, 1, 'centre entered from the left slides unmirrored, whatever slid before');
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.setPlayer({ lane: 2, x: 2.8, y: 0, slideTime: 0, grounded: true, verticalVelocity: 0 });
+  });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.mirrorSide === 1);
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0 });
+    game.slide();
+  });
+  await page.waitForFunction(() => {
+    const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
+    return pose.slideTime > 0 && pose.slideMirror < -0.9;
+  });
   const centreEnteredFromRight = (await snapshot()).player;
-  assert.equal(centreEnteredFromRight.slideDirection, 1, 'centre entered from the right slides unmirrored, whatever slid before');
+  assert.equal(centreEnteredFromRight.slideDirection, -1, 'centre entered from the right slides mirrored, whatever slid before');
   console.log('BROWSER_STAGE: mirrored-slides');
 
   // The mirror belongs to the side of the course, not to the slide: ending a
@@ -705,7 +729,13 @@ try {
     const game = window.__MATRIX_RUNNER__;
     game.setPlayer({ lane: 0, x: -2.8, y: 0, slideTime: 0, invulnerable: true, grounded: true, verticalVelocity: 0 });
   });
-  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideMirror < -0.9);
+  // Require the side memory as well as the presentation mirror: a mirrored
+  // slide leaves slideMirror at -1 after it ends, which alone would satisfy
+  // this wait before a single tick has run in the left lane.
+  await page.waitForFunction(() => {
+    const pose = window.__MATRIX_RUNNER__.getSnapshot().player;
+    return pose.mirrorSide === -1 && pose.slideMirror < -0.9;
+  });
   const leftRunning = (await snapshot()).player;
   assert.ok(leftRunning.slideMirror < -0.9, 'running in the left lane stays mirrored');
   await page.evaluate(() => window.__MATRIX_RUNNER__.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0 }));
@@ -783,7 +813,10 @@ try {
     offsets.forEach((offset, index) => game.spawn('shard', 1, barrierZ + offset, heights[index]));
     game.jump();
   }, { offsets: [...BARRIER_ARC_OFFSETS], heights: [...BARRIER_ARC_HEIGHTS], apexTime: JUMP_APEX_TIME, runSpeed: MAX_SPEED });
-  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().shards === 5, { timeout: 5000 });
+  // The arc is deterministic in game time, but under software rendering the
+  // page can run several times slower than wall clock, so the collection
+  // gets the same generous budget as the suite's other waits.
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().shards === 5, { timeout: 15_000 });
   assert.equal((await snapshot()).state, 'running', 'maximum-speed jump collects all five arc shards');
 
   const oldArcShards = (await snapshot()).shards;
@@ -1875,11 +1908,11 @@ try {
     // Wait for the procedural pose driver to settle too; the authored clip starts
     // immediately while the fallback limbs are still easing.
     return Math.abs(pose.bodyTilt) < 0.1 && Math.abs(pose.bodyYaw) < 0.05
-      && pose.rightKnee < pose.leftKnee - 1 && pose.slideMirror < -0.9
+      && pose.rightKnee < pose.leftKnee - 1 && pose.slideMirror > 0.9
       && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideRight';
   });
   const mobileLeftPlayer = (await snapshot()).player;
-  assert.equal(mobileLeftPlayer.slideDirection, -1);
+  assert.equal(mobileLeftPlayer.slideDirection, 1);
   assert.ok(mobileLeftPlayer.rightKnee < mobileLeftPlayer.leftKnee - 1,
     `far-left mobile slide keeps its procedural knee pose (got ${mobileLeftPlayer.rightKnee} vs ${mobileLeftPlayer.leftKnee})`);
   const mobileSlide = (await snapshot()).visual.runnerScreen;
@@ -1902,13 +1935,13 @@ try {
     // Wait for the procedural pose driver to settle too; the authored clip starts
     // immediately while the fallback limbs are still easing.
     return Math.abs(pose.bodyTilt) < 0.1 && Math.abs(pose.bodyYaw) < 0.05
-      && pose.rightKnee < pose.leftKnee - 1 && pose.slideMirror > 0.9
+      && pose.rightKnee < pose.leftKnee - 1 && pose.slideMirror < -0.9
       && window.__MATRIX_RUNNER__.getSnapshot().visual.character.animation === 'SlideRight';
   });
   const mobileRightPlayer = (await snapshot()).player;
-  assert.equal(mobileRightPlayer.slideDirection, 1);
+  assert.equal(mobileRightPlayer.slideDirection, -1);
   assert.ok(mobileRightPlayer.rightKnee < mobileRightPlayer.leftKnee - 1, 'mobile right slide keeps the accepted raised knee');
-  assert.ok(mobileRightPlayer.slideMirror > 0.9, 'the mobile right slide is the unmirrored accepted pose');
+  assert.ok(mobileRightPlayer.slideMirror < -0.9, 'the mobile right slide is the mirrored pose');
   const mobileRightSlide = (await snapshot()).visual.runnerScreen;
   for (const axis of ['headX', 'headY', 'centerX', 'centerY']) {
     const limit = axis.endsWith('X') ? 0.8 : 0.95;
@@ -1950,9 +1983,15 @@ try {
   const alternateSnapshot = await snapshot();
   const alternateVisual = alternateSnapshot.visual.character;
   assert.equal(alternateVisual.imported, true, 'the alternate character drives the runtime skeleton');
-  assert.deepEqual(alternateVisual.animationClips, ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight'],
-    'the baked alternate carries the canonical five clips');
+  assert.deepEqual(alternateVisual.animationClips, ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight', 'MenuIdle'],
+    'the baked alternate carries the canonical five clips plus the menu idle');
   for (const [name, tracks] of Object.entries(alternateVisual.animationTracks)) {
+    if (name === 'MenuIdle') {
+      // The menu idle is retargeted from the full Mixamo source, so it drives
+      // the whole rig rather than the 16-bone game set.
+      assert.ok(tracks >= 60, `menu idle animates the full rig (got ${tracks})`);
+      continue;
+    }
     // 16 mapped bone rotations plus the hips translation that carries the slide's
     // crouch and the jump's rise. Losing that track is what made the slide read as
     // a stiff stance, so its presence is asserted, not tolerated.
@@ -2018,8 +2057,8 @@ try {
   assert.match(String(botActive.asset), /police-bot.*\.glb$/, 'the baked police bot GLB is the loaded asset');
   const botVisual = (await snapshot()).visual.character;
   assert.equal(botVisual.imported, true, 'the police bot drives the runtime skeleton');
-  assert.deepEqual(botVisual.animationClips, ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight'],
-    'the police bot carries the canonical five clips');
+  assert.deepEqual(botVisual.animationClips, ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight', 'MenuIdle'],
+    'the police bot carries the canonical five clips plus the menu idle');
   await page.screenshot({ path: `${output}alternate-police-bot.png` });
   await page.evaluate(() => window.__MATRIX_RUNNER__.selectCharacter('yiqi'));
   await new Promise((resolve) => setTimeout(resolve, 600));

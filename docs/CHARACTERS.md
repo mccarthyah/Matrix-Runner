@@ -535,3 +535,41 @@ it): the solve-frame sign is per-rig and must be measured, never assumed.
 `cyberpunk_robot-saber.glb` cannot be a character: it has no skeleton at all
 (26 static meshes, zero skins). It would need a full rigging pass before the
 retarget could use it, so it stays a prop candidate only.
+
+## Addendum: the slide presentation flip, and the menu idle
+
+**The slide mirrors opposite to its lane.** The single side memory still
+drives every slide decision, but playtesting showed the presentation read
+backwards: with the direction taken straight from the side memory, the
+model presented mirrored on the left and unmirrored on the right, and it
+should be the other way around. `slide()` now inverts the memory - the
+left lane and a centre entered from the left present the unmirrored pose;
+the right lane and a centre entered from the right present the mirrored
+one, and from spawn the centre slide is mirrored. What did **not** change:
+`mirrorSide` itself, and the lane persistence built on it (the running
+model still stays mirrored the whole time it is on the left side of the
+course). Only the slide's own presentation flipped, and the browser suite's
+slide contract flipped with it.
+
+**The menu has its own idle, and the runner faces the camera in it.**
+`Runner animations/Idle-for-main.fbx` is a Mixamo idle (a `mixamorig` rig,
+one ~2 s loop). Because the operative and yiqi GLBs are SHA-256 locked, the
+clip is not baked into the character files: `tools/make_menu_idle.mjs`
+retargets it - the same rest-delta solve as the character bake, plus the
+hips weight-shift carried as height-scaled travel - onto each rig and
+writes one animation-only GLB per character to
+`assets/models/menu-idle/<id>.glb`, each holding a single `MenuIdle` clip
+on that character's own bone names. The runtime attaches the clip beside
+the character asset (`loadMenuIdleClip` / `attachMenuIdle`) and plays it
+whenever the menu presentation is up.
+
+The presentation itself: in the menu the runner stands turned 180 degrees
+(`menuYaw = PI`, damped in `Runner.tick`) so its face is toward the camera.
+Pressing start drops the presentation and the same damp unwinds the yaw to
+zero while the run spins up - the character turns away from the screen and
+starts running instead of snapping down-course. Returning to the menu
+restores the face-to-camera idle. Reproduce the bakes with:
+
+```sh
+node tools/make_menu_idle.mjs google_drive/Idle-for-main.fbx
+```

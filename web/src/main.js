@@ -15,7 +15,7 @@ import {
 } from './gameLogic.js';
 import {
   AREA_PROFILES, DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer,
-  loadRunnerModel, loadCharacterModel,
+  loadRunnerModel, loadCharacterModel, loadMenuIdleClip,
 } from './scene.js';
 import { SynthAudio } from './audio.js';
 import { loadProgress, saveProgress } from './storage.js';
@@ -284,9 +284,24 @@ function teardownRunner() {
   player = null;
 }
 
+/**
+ * Attach the character's menu idle (the `MenuIdle` clip baked from
+ * Idle-for-main.fbx) to a loaded character asset, so buildImported can offer
+ * it as an action. A missing clip is not an error: the menu then keeps the
+ * character's built-in Idle.
+ */
+async function attachMenuIdle(asset, character) {
+  if (!asset || !character?.menuIdleUrl) return;
+  const clip = await loadMenuIdleClip(character.menuIdleUrl);
+  if (clip && !asset.animations.some((animation) => animation.name === 'MenuIdle')) {
+    asset.animations.push(clip);
+  }
+}
+
 async function applyCharacter(id) {
   const character = characterById(id);
   const asset = character.url ? await loadCharacterModel(character.url) : await loadRunnerModel();
+  await attachMenuIdle(asset, character);
   const previous = player;
   // Remove the outgoing rig BEFORE building the replacement, or the old group
   // stays parented and renders as a frozen copy in the lane.
@@ -301,6 +316,11 @@ async function applyCharacter(id) {
     player.verticalVelocity = previous.verticalVelocity;
     player.grounded = previous.grounded;
     player.enabled = previous.enabled;
+    // A swap must not spin the runner around: keep whichever way the
+    // outgoing runner was facing (menu face or down-course).
+    player.menuPresentation = previous.menuPresentation;
+    player.menuYaw = previous.menuYaw;
+    player.visual.rotation.y = previous.visual.rotation.y;
   }
   recoveryGlyphs = new RecoveryGlyphs(player.group);
   activeCharacter = character;
@@ -344,6 +364,9 @@ function showMenu() {
   resetCourse();
   setState(State.MENU);
   player.reset();
+  // Face the camera so the character's face is visible in the menu, idling
+  // with the MenuIdle clip baked from Idle-for-main.fbx.
+  player.setMenuPresentation(true);
   recoveryGlyphs?.reset();
   $('menu-screen').classList.remove('is-hidden');
   $('hud').classList.add('is-hidden');
@@ -389,6 +412,9 @@ function startRun() {
   player.reset();
   recoveryGlyphs?.reset();
   player.enabled = true;
+  // Stop facing the camera: tick() damps menuYaw to zero, so the character
+  // turns away from the screen and breaks into the run.
+  player.setMenuPresentation(false);
   setState(State.RUNNING);
   $('menu-screen').classList.add('is-hidden');
   $('hud').classList.remove('is-hidden');
@@ -1185,6 +1211,10 @@ function installTestHooks() {
           grounded: player.grounded, groundHeight: player.groundHeight, verticalVelocity: player.verticalVelocity,
           slideDirection: player.slideDirection,
           slideMirror: player.slideMirror,
+          mirrorSide: player.mirrorSide,
+          animationName: player.animationName,
+          menuYaw: player.menuYaw,
+          menuPresentation: player.menuPresentation,
           animationTime: player.currentAction?.time ?? 0,
           bodyTilt: player.visual.rotation.x, bodyYaw: player.visual.rotation.y, headTilt: player.headPivot.rotation.x,
           leftKnee: player.leftLeg.userData.lowerPivot.rotation.x,
@@ -1434,6 +1464,7 @@ async function init() {
     const runnerAsset = progress.character === 'operative'
       ? await loadRunnerModel()
       : (await loadCharacterModel(characterById(progress.character).url)) || await loadRunnerModel();
+    await attachMenuIdle(runnerAsset, characterById(progress.character));
     activeCharacter = characterById(progress.character);
     syncCharacterCredit(activeCharacter);
     player = new Runner(courseRoot, runnerAsset);
