@@ -659,6 +659,27 @@ try {
   assert.ok(centreAfterRight.slideMirror > 0.9, 'right -> centre stays unmirrored');
   console.log('BROWSER_STAGE: mirrored-slides');
 
+  // The mirror belongs to the side of the course, not to the slide: ending a
+  // slide in the left lane leaves the running model mirrored, the centre lane
+  // inherits the side it was entered from, and only crossing to the right
+  // lane flips the model back.
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.setPlayer({ lane: 0, x: -2.8, y: 0, slideTime: 0, invulnerable: true, grounded: true, verticalVelocity: 0 });
+  });
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideMirror < -0.9);
+  const leftRunning = (await snapshot()).player;
+  assert.ok(leftRunning.slideMirror < -0.9, 'running in the left lane stays mirrored');
+  await page.evaluate(() => window.__MATRIX_RUNNER__.setPlayer({ lane: 1, x: 0, y: 0, slideTime: 0 }));
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  const centreRunning = (await snapshot()).player;
+  assert.ok(centreRunning.slideMirror < -0.9, 'centre after left stays mirrored while running');
+  await page.evaluate(() => window.__MATRIX_RUNNER__.setPlayer({ lane: 2, x: 2.8, y: 0, slideTime: 0 }));
+  await page.waitForFunction(() => window.__MATRIX_RUNNER__.getSnapshot().player.slideMirror > 0.9);
+  const rightRunning = (await snapshot()).player;
+  assert.ok(rightRunning.slideMirror > 0.9, 'crossing to the right lane flips the model back');
+  console.log('BROWSER_STAGE: lane-mirror-persistence');
+
   // The procedural spawn path preserves generated heights on actual entities.
   const generatedBarrierRow = await page.evaluate(() => {
     const game = window.__MATRIX_RUNNER__;
@@ -1973,7 +1994,7 @@ try {
     'an unknown saved character falls back to the shipped operative');
 
   assert.deepEqual(errors, [], `browser errors: ${errors.join('\n')}`);
-  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/pause/ballistic-arc/five-shard-max-speed-jump/jump-pad-high-arc/high-barrier-runway/short-barrier-top-powerup/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/platform-lane-side-impact/causeway-edge-hits/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/reduced-speed-forward-turns/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides/alternate-characters');
+  console.log('BROWSER_TEST_PASS: WebGL/matrix-operative/menu/input/stride-jump/mirrored-slide-direction/lane-mirror-persistence/pause/ballistic-arc/five-shard-max-speed-jump/jump-pad-high-arc/high-barrier-runway/short-barrier-top-powerup/white-halos/ramps/raised-causeway/boosted-descent/terrace-jump/platform-lane-side-impact/causeway-edge-hits/left-turn/right-turn/choice-turn/center-strip-safe-exit/missed-barrier-death/wrong-barrier-death/boost-auto-turn/reduced-speed-forward-turns/chained-turns/beam/shard/directed-powerups/magnet-refresh/cross-lane-attraction/boost-speed/boost-smash/powerup-pause-expiry-cleanup/connection-instability/pulse/glyphs/second-hit/slow-motion-shatter/recovery/restart/mobile-powerups/mobile-connection-unstable/mobile-outer-slides/alternate-characters');
   console.log(`Screenshots: ${output}`);
 } catch (error) {
   const diagnostic = String(error?.stack || error).replace(/\r/g, '').replace(/\n/g, '%0A');

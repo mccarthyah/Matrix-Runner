@@ -866,6 +866,10 @@ export class Runner {
     // the left plays that same clip with the model mirrored, which is an exact
     // mirror image of the pose rather than a different animation.
     this.slideMirror = 1;
+    // Which side of the course the model's presentation belongs to: the model
+    // stays mirrored the whole time it is in the left lane, and in the centre
+    // lane when it came from the left. +1 until the runner first goes left.
+    this.mirrorSide = 1;
     this.restartSlideClip = false;
   }
 
@@ -1029,6 +1033,8 @@ export class Runner {
     this.groundHeight = 0;
     this.slideTime = 0;
     this.slideDirection = -1;
+    this.slideMirror = 1;
+    this.mirrorSide = 1;
     this.enabled = false;
     this.invulnerable = false;
     this.turnYaw = 0;
@@ -1189,12 +1195,21 @@ export class Runner {
       ? (this.authoredAnimation ? 0 : 0.16)
       : running ? Math.abs(Math.sin(this.runTime)) * 0.045 : this.enabled ? 0 : Math.sin(time * 1.2) * 0.025;
     this.visual.position.y = THREE.MathUtils.lerp(this.visual.position.y, targetY, 1 - Math.exp(-delta * 15));
-    // Mirror bookkeeping for the authored slide: the left lane is the mirrored
-    // image of the accepted right-directed pose. Remember the outward direction
-    // so a centre-lane slide inherits the lane the runner came from.
-    if (!sliding && this.authoredAnimation) {
-      this.slideMirror = THREE.MathUtils.lerp(this.slideMirror, 1, 1 - Math.exp(-delta * 24));
-      if (Math.abs(this.slideMirror) < 0.04) this.slideMirror = 1;
+    // Mirror bookkeeping for the authored rigs: the model stays mirrored for
+    // as long as it is on the left side of the course - the left lane, and the
+    // centre lane when it arrived from the left - and only flips back when it
+    // crosses to the right lane. The mirror target therefore follows the
+    // lane, never the end of a slide; a slide keeps the direction slide()
+    // snapped until it ends. (slideDirection remembers the same outward side
+    // for a slide begun in the centre lane.)
+    if (this.authoredAnimation) {
+      if (this.lane === 0) this.mirrorSide = -1;
+      else if (this.lane === 2) this.mirrorSide = 1;
+      if (!sliding) {
+        const mirrorTarget = this.mirrorSide;
+        this.slideMirror = THREE.MathUtils.lerp(this.slideMirror, mirrorTarget, 1 - Math.exp(-delta * 24));
+        if (Math.abs(this.slideMirror - mirrorTarget) < 0.04) this.slideMirror = mirrorTarget;
+      }
     }
     this.visual.scale.x = this.slideMirror;
     const laneLean = (LANES[this.lane] - this.group.position.x) * -0.07;
