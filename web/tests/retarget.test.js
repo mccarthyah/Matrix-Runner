@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { planRetarget, applyRetarget, measureFidelity } from '../../tools/lib/retarget-core.mjs';
+import { planRetarget, applyRetarget, measureFidelity, mirrorClipTracks } from '../../tools/lib/retarget-core.mjs';
 
 function readGlb(file) {
   const buf = fs.readFileSync(file);
@@ -375,4 +375,181 @@ test('the baked alternate runs in the same plane as the shipped runner', () => {
   );
   assert.ok(Math.abs(pelvisDiff) < 8,
     `pelvis must stay facing like the operative (off by ${pelvisDiff.toFixed(1)} deg)`);
+});
+
+
+test('torso yaw turns only the upper body, by exactly the requested angle', () => {
+  const plan = planRetarget({ source: SHIPPED.json, target: CANDIDATE.json });
+  const base = applyRetarget({
+    sourceText: SHIPPED, targetText: CANDIDATE, plan, clips: ['Run'], fps: 30,
+  }).clips.Run;
+  const turned = applyRetarget({
+    sourceText: SHIPPED, targetText: CANDIDATE, plan, clips: ['Run'], fps: 30, torsoYawDeg: -10,
+  }).clips.Run;
+  const trackOf = (clip, bone) => clip.tracks.find((track) => track.name === `${bone}.quaternion`);
+  const hipsBone = plan.map['hips_00'];
+  const shinBone = plan.map['l_knee_048'];
+  const spineBone = plan.map['spine1_01'];
+  // Pelvis and legs are byte-identical: the correction sits above the hips,
+  // so it squares the torso with a pelvis it never touches.
+  assert.deepEqual(
+    Array.from(trackOf(turned, hipsBone).values), Array.from(trackOf(base, hipsBone).values),
+    'torso yaw must not touch the hips track',
+  );
+  assert.deepEqual(
+    Array.from(trackOf(turned, shinBone).values), Array.from(trackOf(base, shinBone).values),
+    'torso yaw must not touch the leg tracks',
+  );
+  const a = trackOf(base, spineBone).values;
+  const b = trackOf(turned, spineBone).values;
+  const dot = Math.min(1, Math.abs(
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3],
+  ));
+  const deg = (2 * Math.acos(dot) * 180) / Math.PI;
+  assert.ok(Math.abs(deg - 10) < 1.5, `spine track must turn by 10 deg, got ${deg.toFixed(1)}`);
+});
+
+test('mirroring a clip negates the lateral components only, and twice restores it', () => {
+  const clip = {
+    tracks: [
+      { name: 'Hips.position', values: new Float32Array([1, 2, 3, -4, 5, -6]) },
+      { name: 'Spine.quaternion', values: new Float32Array([0.1, 0.2, 0.3, 0.9, -0.4, 0.5, -0.6, 0.7]) },
+    ],
+  };
+  const once = mirrorClipTracks(JSON.parse(JSON.stringify(clip, (k, v) => (v instanceof Float32Array ? Array.from(v) : v))));
+  once.tracks.forEach((t) => { t.values = new Float32Array(t.values); });
+  assert.deepEqual(Array.from(once.tracks[0].values), [-1, 2, 3, 4, 5, -6],
+    'positions mirror across X only');
+  assert.deepEqual(
+    Array.from(once.tracks[1].values).map((v) => Math.round(v * 10) / 10),
+    [0.1, -0.2, -0.3, 0.9, -0.4, -0.5, 0.6, 0.7],
+    'quaternions negate Y and Z, keeping X and W',
+  );
+  const twice = mirrorClipTracks(once);
+  assert.deepEqual(Array.from(twice.tracks[0].values), [1, 2, 3, -4, 5, -6],
+    'mirroring twice restores the clip');
+});
+
+test('the baked alternate is square through the torso and its slide faces the other way', () => {
+  // Two measured defects, both yiqi-only: her shoulder line sat ~+8-10 deg
+  // twisted from her pelvis line (the operative sits at ~-5..-1), and her
+  // baked slide pose leans the way the operative's does, which - through the
+  // runtime's per-lane mirror - put her slides on the wrong side in every
+  // lane. The bake squares the torso (TORSO_YAW_DEG=-10) and mirrors the
+  // slide clips (SLIDE_MIRROR=1); this samples the shipped GLBs to pin both.
+  const sample = (file, clipName, frames = 48) => {
+    const json = file.json;
+    const nodes = json.nodes;
+    const parents = new Array(nodes.length).fill(-1);
+    nodes.forEach((n, i) => (n.children || []).forEach((c) => { parents[c] = i; }));
+    const read = (idx) => {
+      const acc = json.accessors[idx];
+      const view = json.bufferViews[acc.bufferView];
+      const start = file.binOffset + (view.byteOffset || 0) + (acc.byteOffset || 0);
+      const n = { SCALAR: 1, VEC3: 3, VEC4: 4 }[acc.type];
+      const values = [];
+      for (let i = 0; i < acc.count * n; i += 1) values.push(file.buf.readFloatLE(start + i * 4));
+      return { values, n };
+    };
+    const clip = json.animations.find((a) => a.name === clipName);
+    const tracks = new Map();
+    for (const ch of clip.channels) {
+      const sampler = clip.samplers[ch.sampler];
+      if (!tracks.has(ch.target.node)) tracks.set(ch.target.node, {});
+      tracks.get(ch.target.node)[ch.target.path] = { times: read(sampler.input).values, ...read(sampler.output) };
+    }
+    const duration = Math.max(...[...tracks.values()].flatMap((t) => [t.rotation, t.translation]
+      .filter(Boolean).map((x) => x.times[x.times.length - 1])));
+    const localRot = (n) => {
+      if (!Array.isArray(n.matrix)) return n.rotation || [0, 0, 0, 1];
+      const col = (i) => { const v = [n.matrix[i * 4], n.matrix[i * 4 + 1], n.matrix[i * 4 + 2]]; const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
+      const [c0, c1, c2] = [col(0), col(1), col(2)];
+      const [r00, r10, r20] = c0; const [r01, r11, r21] = c1; const [r02, r12, r22] = c2;
+      const tr = r00 + r11 + r22;
+      if (tr > 0) { const k = Math.sqrt(tr + 1) * 2; return [(r21 - r12) / k, (r02 - r20) / k, (r10 - r01) / k, 0.25 * k]; }
+      if (r00 > r11 && r00 > r22) { const k = Math.sqrt(1 + r00 - r11 - r22) * 2; return [0.25 * k, (r01 + r10) / k, (r02 + r20) / k, (r21 - r12) / k]; }
+      if (r11 > r22) { const k = Math.sqrt(1 + r11 - r00 - r22) * 2; return [(r01 + r10) / k, 0.25 * k, (r12 + r21) / k, (r02 - r20) / k]; }
+      const k = Math.sqrt(1 + r22 - r00 - r11) * 2; return [(r02 + r20) / k, (r12 + r21) / k, 0.25 * k, (r10 - r01) / k];
+    };
+    const qMul = (a, b) => [
+      a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+      a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+      a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+      a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+    const qRot = (q, v) => { const t = qMul(qMul(q, [v[0], v[1], v[2], 0]), [-q[0], -q[1], -q[2], q[3]]); return [t[0], t[1], t[2]]; };
+    const at = (track, t) => {
+      let best = 0;
+      for (let k = 0; k < track.times.length; k += 1) {
+        if (Math.abs(track.times[k] - t) < Math.abs(track.times[best] - t)) best = k;
+      }
+      return track.values.slice(best * track.n, best * track.n + track.n);
+    };
+    const out = [];
+    for (let f = 0; f < frames; f += 1) {
+      const t = (f / frames) * duration;
+      const rot = new Array(nodes.length).fill(null);
+      const pos = new Array(nodes.length).fill(null);
+      const visit = (i) => {
+        if (rot[i]) return;
+        const p = parents[i];
+        const track = tracks.get(i);
+        const local = track?.rotation ? at(track.rotation, t) : localRot(nodes[i]);
+        const trans = track?.translation ? at(track.translation, t) : (nodes[i].translation || [0, 0, 0]);
+        if (p < 0) { rot[i] = local; pos[i] = [...trans]; return; }
+        visit(p);
+        rot[i] = qMul(rot[p], local);
+        const off = qRot(rot[p], trans);
+        pos[i] = [pos[p][0] + off[0], pos[p][1] + off[1], pos[p][2] + off[2]];
+      };
+      nodes.forEach((_, i) => visit(i));
+      const frame = {};
+      nodes.forEach((n, i) => { frame[n.name] = pos[i]; });
+      out.push(frame);
+    }
+    return out;
+  };
+  const wrap = (d) => Math.atan2(Math.sin((d * Math.PI) / 180), Math.cos((d * Math.PI) / 180)) * 180 / Math.PI;
+  const lineYaw = (frames, L, R) => {
+    let sx = 0; let sz = 0;
+    for (const f of frames) {
+      let lx = f[L][0] - f[R][0]; let lz = f[L][2] - f[R][2];
+      const l = Math.hypot(lx, lz) || 1; lx /= l; lz /= l;
+      let fx = lz; let fz = -lx;
+      if (fz > 0) { fx = -fx; fz = -fz; }
+      sx += fx; sz += fz;
+    }
+    return (Math.atan2(sx, sz) * 180) / Math.PI;
+  };
+
+  const baked = readGlb(new URL('../../assets/models/alternates/yiqi.glb', import.meta.url));
+  const RIGS = {
+    operative: { file: SHIPPED, hips: 'hips_00', legL: 'l leg_047', legR: 'r leg_051', shoL: 'l arm_028', shoR: 'r arm_09', head: 'head_05', footL: 'l foot_049', footR: 'r foot_053' },
+    yiqi: { file: baked, hips: 'Hips_87', legL: 'LeftUpLeg_80', legR: 'RightUpLeg_86', shoL: 'LeftArm_41', shoR: 'RightArm_70', head: 'Head_12', footL: 'LeftFoot_78', footR: 'RightFoot_84' },
+  };
+  for (const clipName of ['Idle', 'Run', 'Jump']) {
+    const twist = {};
+    for (const [label, rig] of Object.entries(RIGS)) {
+      const frames = sample(rig.file, clipName, 60);
+      twist[label] = wrap(lineYaw(frames, rig.shoL, rig.shoR) - lineYaw(frames, rig.legL, rig.legR));
+    }
+    const diff = wrap(twist.yiqi - twist.operative);
+    assert.ok(Math.abs(diff) < 5,
+      `${clipName}: yiqi's torso must sit square with her pelvis like the operative (twist off by ${diff.toFixed(1)} deg)`);
+  }
+  // Deepest part of the slide: the head leans to opposite sides in the two
+  // shipped files (yiqi's clips are mirrored at bake), feet forward in both.
+  const lean = {};
+  for (const [label, rig] of Object.entries(RIGS)) {
+    const frames = sample(rig.file, 'SlideRight', 60);
+    const deepest = frames.slice().sort((a, b) => a[rig.hips][1] - b[rig.hips][1]).slice(0, 12);
+    const mean = (fn) => deepest.reduce((s, f) => s + fn(f), 0) / deepest.length;
+    lean[label] = {
+      headX: mean((f) => f[rig.head][0] - f[rig.hips][0]),
+      feetZ: mean((f) => ((f[rig.footL][2] + f[rig.footR][2]) / 2) - f[rig.hips][2]),
+    };
+  }
+  assert.ok(lean.operative.headX > 0 && lean.yiqi.headX < 0,
+    `yiqi's baked slide must lean opposite to the operative's (operative ${lean.operative.headX.toFixed(2)}, yiqi ${lean.yiqi.headX.toFixed(2)})`);
+  assert.ok(lean.operative.feetZ < 0 && lean.yiqi.feetZ < 0,
+    'both slides stay feet-first');
 });
