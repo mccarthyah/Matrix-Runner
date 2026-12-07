@@ -324,7 +324,7 @@ const restLocals = (json) => (json.nodes || []).map((node) => qUnit(node.rotatio
  * Build target-space clips. Returns tracks in three.js naming
  * ("<bone>.quaternion"), which the runtime can play directly.
  */
-export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30, armTuck = 0, facingOffsetDeg = 0, torsoYawDeg = 0 }) {
+export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30 }) {
   // `source`/`target` are the parsed file wrappers; the JSON is what we traverse.
   const source = sourceText.json;
   const target = targetText.json;
@@ -367,32 +367,7 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30, a
     // and avoids inventing a much larger error.
     const role = roleByShipped[shipped];
     const alignedRole = ALIGNED_ROLES.has(role) && !INHERIT_INSTEAD_OF_ALIGN.has(role);
-    let aligned = alignedRole && from && to ? arcBetween(from, to) : [0, 0, 0, 1];
-    // Optional per-character tuck: pull the upper arms in towards the ribs.
-    //
-    // The alignment above only reconciles each bone's rest DIRECTION, which leaves
-    // whatever flare the candidate's build has. A chunkier character can therefore
-    // read as running with its elbows out even though the motion is identical. The
-    // tug is applied as a rotation about the body's own forward axis at rest, so it
-    // narrows the arms without tipping them forwards or back.
-    // Optional torso yaw: turn the upper body about its own vertical axis.
-    //
-    // This exists because the solve below sets each mapped bone's WORLD orientation
-    // from the source, absolutely. Rotating the hips therefore turns the pelvis and
-    // leaves the spine where it was, and a candidate whose rest pose carries a
-    // torso twist relative to the shipped runner keeps that twist for the whole
-    // clip. Aligning the spine's rest direction does not help - its child is the next
-    // spine bone, and those point differently on different rigs, so the attempt folds
-    // the torso into the stride. A yaw about the torso's own up axis is the axis that
-    // genuinely means "turn the upper body" on any humanoid rig.
-    if (torsoYawDeg && (role === 'spine' || role === 'chest' || role === 'neck' || role === 'head')) {
-      aligned = qUnit(qMul(aligned, [0, Math.sin((torsoYawDeg * Math.PI) / 360), 0, Math.cos((torsoYawDeg * Math.PI) / 360)]));
-    }
-    if (armTuck && (role === 'leftUpperArm' || role === 'rightUpperArm')) {
-      const sign = role === 'leftUpperArm' ? -1 : 1;
-      aligned = qUnit(qMul(aligned, [0, 0, sign * Math.sin(armTuck / 2), Math.cos(armTuck / 2)]));
-    }
-    alignment.set(targetNode, aligned);
+    alignment.set(targetNode, alignedRole && from && to ? arcBetween(from, to) : [0, 0, 0, 1]);
   }
 
   const baked = {};
@@ -581,13 +556,7 @@ export function applyRetarget({ sourceText, targetText, plan, clips, fps = 30, a
     }
   }
   height = ys.length ? Math.max(...ys) - Math.min(...ys) : 1;
-  return {
-    clips: baked,
-    height,
-    rootFrameAlignment: measureFacingAlignment({
-      source, target, plan, facingOffset: facingOffsetDeg * Math.PI / 180,
-    }),
-  };
+  return { clips: baked, height, rootFrameAlignment: measureFacingAlignment({ source, target, plan }) };
 }
 
 /**
@@ -636,60 +605,41 @@ const localRotationOf = (node) => {
  * the identity when the measurement cannot be taken, so an oddly named rig is
  * left alone rather than turned at random.
  */
-function measureFacingAlignment({ source, target, plan, facingOffset = 0 }) {
+function measureFacingAlignment({ source, target, plan }) {
   const identity = [0, 0, 0, 1];
 
-  const name = (n) => normalise(n);
-  const poseOf = (json) => {
+  const facingOf = (json, footName) => {
     const nodes = json.nodes || [];
     const parents = parentIndices(json);
     const rotations = worldRotations(json, parents, nodes.map(localRotationOf));
-    return { nodes, positions: worldPositions(json, parents, rotations) };
+    const positions = worldPositions(json, parents, rotations);
+    const foot = nodes.findIndex((n) => normalise(n.name) === normalise(footName));
+    if (foot < 0) return null;
+    const toe = (nodes[foot].children || [])[0];
+    if (toe === undefined) return null;
+    const from = positions[foot];
+    const to = positions[toe];
+    if (!from || !to) return null;
+    const dx = to[0] - from[0];
+    const dz = to[2] - from[2];
+    return Math.hypot(dx, dz) < 1e-9 ? null : Math.atan2(dx, dz);
   };
 
-  /**
-   * The body's own facing, from the hips' lateral axis.
-   *
-   * This used to be measured from the foot->toe axis. That pair is a real
-   * parent/child hierarchy, but it measures each rig's FOOT SPLAY as much as the
-   * body's facing: two characters can stand with their feet angled differently and
-   * still both face the same way. It cost about four degrees on one rig, which was
-   * visible - a runner who looks slightly turned to one side for the whole run.
-   * The hips' lateral axis is what the torso and shoulders follow, so it is what a
-   * player reads as "which way the character is facing".
-   */
-  const facingOf = (json, leftBone, rightBone) => {
-    const { nodes, positions } = poseOf(json);
-    const left = nodes.findIndex((n) => name(n.name) === name(leftBone));
-    const right = nodes.findIndex((n) => name(n.name) === name(rightBone));
-    if (left < 0 || right < 0) return null;
-    const l = positions[left];
-    const r = positions[right];
-    if (!l || !r) return null;
-    const dx = r[0] - l[0];
-    const dz = r[2] - l[2];
-    if (Math.hypot(dx, dz) < 1e-9) return null;
-    return Math.atan2(dz, dx);
-  };
-
-  const shippedFacing = facingOf(source, SHIPPED_CHAINS.leftThigh, SHIPPED_CHAINS.rightThigh);
-  const leftName = plan.map?.[SHIPPED_CHAINS.leftThigh];
-  const rightName = plan.map?.[SHIPPED_CHAINS.rightThigh];
-  const candidateFacing = leftName && rightName ? facingOf(target, leftName, rightName) : null;
+  const shippedFacing = facingOf(source, SHIPPED_CHAINS.leftFoot);
+  const candidateName = plan.map?.[SHIPPED_CHAINS.leftFoot];
+  const candidateFacing = candidateName ? facingOf(target, candidateName) : null;
   if (shippedFacing === null || candidateFacing === null) return identity;
 
   // The candidate, turned by delta, must end up facing where the shipped one does.
-  // (Sign verified against the baked files: the opposite order turns it away.)
-  //
-  // `facingOffset` is a deliberate per-character turn on top of matching the shipped
-  // runner. Aligning to the operative is not the same thing as looking right: the
-  // operative's own stance is one choice among several, and a character can be
-  // perfectly aligned to him and still read as turned. Positive turns the model
-  // toward +X, which is the player's right when seen from behind.
-  const delta = candidateFacing - shippedFacing + facingOffset;
+  const delta = shippedFacing - candidateFacing;
   return [0, Math.sin(delta / 2), 0, Math.cos(delta / 2)];
 }
 
+/**
+ * Serialise retargeted clips onto the candidate GLB as real animations, in place
+ * of whatever it shipped with. The runtime then treats it exactly like the
+ * authored asset: same clip names, same bone tracks.
+ */
 export function writeGlb({ source, plan, clips, rootFrameAlignment }) {
   // Re-express the candidate rig in the SHIPPED character's frame.
   //

@@ -38,8 +38,6 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-        env:
-          GITHUB_SHA: ${{ github.sha }}
       - name: Run WebGL browser smoke test
         env:
           CHROME_BIN: /usr/bin/google-chrome

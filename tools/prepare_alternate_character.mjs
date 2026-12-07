@@ -70,20 +70,7 @@ if (plan.mapped < 12) {
   throw new Error('Rig is not compatible enough to retarget; see docs/CHARACTERS.md');
 }
 
-// Optional arm tuck, in degrees. A chunky rig can read as running with its elbows
-// out even when the motion is identical; this pulls the upper arms toward the ribs.
-const armTuck = Number(process.env.ARM_TUCK_DEG || 0) * Math.PI / 180;
-// A deliberate per-character turn, on top of matching the shipped runner. Positive
-// turns the character toward the player's right as seen from behind.
-const facingOffsetDeg = Number(process.env.FACING_OFFSET_DEG || 0);
-// Torso yaw, in degrees. Turns the spine/chest/neck about the body's up axis, for a
-// candidate whose rest pose carries a twist that reads as being permanently turned at
-// the waist. Positive turns the upper body toward the player's right.
-const torsoYawDeg = Number(process.env.TORSO_YAW_DEG || 0);
 const baked = applyRetarget({
-  armTuck,
-  facingOffsetDeg,
-  torsoYawDeg,
   sourceText: source,
   targetText: target,
   plan,
