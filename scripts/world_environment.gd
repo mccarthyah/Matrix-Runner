@@ -5,12 +5,15 @@ const CHUNK_LENGTH := 24.0
 const CHUNK_COUNT := 9
 const TRACK_WIDTH := 9.6
 const LANES := [-2.8, 0.0, 2.8]
-const GLOW_STRENGTH := 0.85
+# Overall brightness: exposure and both bloom gains sit 20% below
+# the values device testing first approved (exposure 1.05, intensity
+# 0.85, response 1.25) - the scene still read too bright overall.
+const GLOW_STRENGTH := 0.68
 const GLOW_THRESHOLD := 0.3
-const GLOW_RESPONSE := 1.25
+const GLOW_RESPONSE := 1.0
 const GLOW_BLOOM := 0.08
 const GLOW_LEVELS := [0.7, 0.9, 1.0, 1.0, 0.9, 0.8, 0.6]
-const TONEMAP_EXPOSURE := 1.05
+const TONEMAP_EXPOSURE := 0.84
 const GLYPH_EMISSION := 2.2
 # Near-camera bloom control. Godot's glow pass is screen-space and has
 # no distance term, so emissive geometry that sweeps past the lens
