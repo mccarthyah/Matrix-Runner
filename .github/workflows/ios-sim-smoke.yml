@@ -103,6 +103,12 @@ jobs:
           fi
           # Launch with the console attached; the engine log streams here.
           (xcrun simctl launch --console "$UDID" "$APP_BUNDLE_ID" > /tmp/appconsole.log 2>&1 &)
+          # Stage screenshots: the emulated x86_64 app (Rosetta) may just
+          # be slow to first frame; find out when (if ever) it crosses.
+          sleep 45
+          xcrun simctl io "$UDID" screenshot /tmp/shot45.png 2>/dev/null || true
+          sleep 45
+          xcrun simctl io "$UDID" screenshot /tmp/shot90.png 2>/dev/null || true
           sleep 45
           echo "::notice::console bytes: $(wc -c < /tmp/appconsole.log 2>/dev/null || echo 0)"
           if xcrun simctl io "$UDID" screenshot /tmp/shot.png 2>/tmp/shot.err; then
@@ -111,14 +117,17 @@ jobs:
             echo "::error::screenshot failed: $(tail -3 /tmp/shot.err | tr '\n' ' ')"
           fi
           if xcrun simctl terminate "$UDID" "$APP_BUNDLE_ID" 2>/dev/null; then
-            echo "::notice::APP_ALIVE_AFTER_45S: yes (terminated by us)"
+            echo "::notice::APP_ALIVE_AFTER_135S: yes (terminated by us)"
           else
-            echo "::error::APP_ALIVE_AFTER_45S: NO (crashed or exited)"
+            echo "::error::APP_ALIVE_AFTER_135S: NO (crashed or exited)"
           fi
           # Bring the screenshot back onto the (scratch) diagnostics ref so
           # it can be eyeballed; best-effort only.
           if [ -f /tmp/shot.png ]; then
+            sips -Z 640 -s format jpeg /tmp/shot45.png --out "$GITHUB_WORKSPACE/sim-shot45.jpg" >/dev/null 2>&1 || true
+            sips -Z 640 -s format jpeg /tmp/shot90.png --out "$GITHUB_WORKSPACE/sim-shot90.jpg" >/dev/null 2>&1 || true
             sips -Z 640 -s format jpeg /tmp/shot.png --out "$GITHUB_WORKSPACE/sim-shot.jpg" >/dev/null 2>&1 || true
+            git add sim-shot45.jpg sim-shot90.jpg 2>/dev/null || true
             git config user.name "github-actions"
             git config user.email "actions@github.com"
             git add sim-shot.jpg 2>/dev/null || true
