@@ -123,8 +123,8 @@ jobs:
             git config user.email "actions@github.com"
             git add sim-shot.jpg 2>/dev/null || true
             git commit -q -m "Simulator screenshot (diagnostic)" 2>/dev/null || true
-            git push -q origin HEAD:arena/3131cff8-matrix-runner 2>/dev/null \
-              && echo "::notice::screenshot pushed to arena branch" \
+            git push -q --force origin HEAD:refs/heads/sim-shot 2>/dev/null \
+              && echo "::notice::screenshot pushed to sim-shot ref" \
               || echo "::notice::screenshot push failed (non-fatal)"
           fi
           true
