@@ -104,6 +104,7 @@ var skeleton_bone_count := 0
 var model_height := 0.0
 var model_triangles := 0
 var model_scale := 1.0
+var _sanitized_textures := {}
 
 func _ready() -> void:
 	_build_materials()
@@ -324,6 +325,39 @@ func _build_runner() -> void:
 	_build_trail()
 	_build_recovery_glyphs()
 
+const TEXTURE_SLOTS := ["albedo_texture", "metallic_texture", "roughness_texture", "normal_texture", "ao_texture", "emission_texture"]
+
+## The GLB artwork decodes to 24-bit RGB images, which Metal (via
+## MoltenVK on iOS/macOS) cannot sample — there is no R8G8B8 pixel
+## format — so the renderer substitutes a white texture and the models
+## came out plain white even though every texture was bound. Rebind
+## each model texture as an RGBA8 ImageTexture (with the mipmaps the
+## embedded import omits) so it uploads on every GPU. Pixel data is
+## copied verbatim; only the container format changes.
+func _sanitize_texture(texture: Texture2D) -> Texture2D:
+	if texture == null:
+		return null
+	var key := texture.get_instance_id()
+	if _sanitized_textures.has(key):
+		return _sanitized_textures[key]
+	var result := texture
+	var image := texture.get_image()
+	if image != null and not image.is_empty() and (image.get_format() == Image.FORMAT_RGB8 or not image.has_mipmaps()):
+		var converted := image.duplicate() as Image
+		if converted.get_format() == Image.FORMAT_RGB8:
+			converted.convert(Image.FORMAT_RGBA8)
+		if not converted.has_mipmaps():
+			converted.generate_mipmaps()
+		result = ImageTexture.create_from_image(converted)
+	_sanitized_textures[key] = result
+	return result
+
+func _sanitize_material_textures(material: StandardMaterial3D) -> void:
+	for slot in TEXTURE_SLOTS:
+		var texture: Texture2D = material.get(slot)
+		if texture != null:
+			material.set(slot, _sanitize_texture(texture))
+
 func _build_imported_runner() -> bool:
 	var entry := GameConfig.character(character_id)
 	var candidates := [
@@ -389,6 +423,7 @@ func _build_imported_runner() -> bool:
 			for surface in node.mesh.get_surface_count():
 				var material := node.get_active_material(surface) as StandardMaterial3D
 				if material != null:
+					_sanitize_material_textures(material)
 					material.roughness = maxf(0.9, material.roughness)
 					material.metallic = minf(0.45, material.metallic)
 					if material.albedo_texture != null:
