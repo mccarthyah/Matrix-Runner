@@ -95,19 +95,22 @@ jobs:
           set -euo pipefail
           TAG="${GODOT_VERSION}-stable"
           BASE="https://github.com/godotengine/godot/releases/download/${TAG}"
-          curl -fLO "${BASE}/Godot_v${TAG}_linux.x86_64.zip"
-          curl -fLO "${BASE}/Godot_v${TAG}_export_templates.tpz"
+          curl -fL --retry 3 --retry-delay 5 -O "${BASE}/Godot_v${TAG}_linux.x86_64.zip"
+          echo "::notice::downloaded Godot editor zip: $(du -h "Godot_v${TAG}_linux.x86_64.zip" | cut -f1)"
+          curl -fL --retry 3 --retry-delay 5 -O "${BASE}/Godot_v${TAG}_export_templates.tpz"
+          echo "::notice::downloaded export templates: $(du -h "Godot_v${TAG}_export_templates.tpz" | cut -f1)"
           unzip -q "Godot_v${TAG}_linux.x86_64.zip" -d /tmp/godot
           chmod +x "/tmp/godot/Godot_v${TAG}_linux.x86_64"
           echo "GODOT_BIN=/tmp/godot/Godot_v${TAG}_linux.x86_64" >> "$GITHUB_ENV"
-          "$GODOT_BIN" --version
+          echo "::notice::godot: $("$GODOT_BIN" --version)"
           unzip -q "Godot_v${TAG}_export_templates.tpz" -d /tmp/templates
           TEMPLATE_VERSION="$(cat /tmp/templates/templates/version.txt)"
+          echo "::notice::template version: $TEMPLATE_VERSION"
           TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/${TEMPLATE_VERSION}"
           mkdir -p "$TEMPLATE_DIR"
           cp -R /tmp/templates/templates/. "$TEMPLATE_DIR/"
-          ls "$TEMPLATE_DIR" | grep -i android | while IFS= read -r entry; do
-            echo "::notice::android export template installed: $entry"
+          ls "$TEMPLATE_DIR" | while IFS= read -r entry; do
+            case "$entry" in *android*) echo "::notice::android export template installed: $entry";; esac
           done
 
       # The editor import generates the settings file on first run;
