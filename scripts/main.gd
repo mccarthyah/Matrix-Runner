@@ -1695,14 +1695,14 @@ func _run_smoke_test() -> void:
 	# (godot #99682/#124881); iOS must go through MoltenVK Vulkan.
 	assert(ProjectSettings.get_setting("rendering/rendering_device/driver.ios") == "vulkan")
 	assert(world.atmosphere.glow_enabled)
-	assert(is_equal_approx(world.atmosphere.glow_intensity, 0.85))
+	assert(is_equal_approx(world.atmosphere.glow_intensity, 0.68))
 	assert(is_equal_approx(world.atmosphere.glow_hdr_threshold, 0.3))
 	# The web bloom composites additively; Godot's default Screen blend
 	# reads far weaker, which is why the neon barely glowed on device.
 	assert(world.atmosphere.glow_blend_mode == Environment.GLOW_BLEND_MODE_ADDITIVE)
-	assert(is_equal_approx(world.atmosphere.glow_strength, 1.25))
+	assert(is_equal_approx(world.atmosphere.glow_strength, 1.0))
 	assert(is_equal_approx(world.atmosphere.glow_bloom, 0.08))
-	assert(is_equal_approx(world.atmosphere.tonemap_exposure, 1.05))
+	assert(is_equal_approx(world.atmosphere.tonemap_exposure, 0.84))
 	assert(is_equal_approx(float(world.atmosphere.get("glow_levels/4")), 1.0))
 	# Near-camera bloom fade: distant geometry keeps full emission,
 	# geometry at the camera plane drops to the floor.
