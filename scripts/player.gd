@@ -105,6 +105,7 @@ var model_height := 0.0
 var model_triangles := 0
 var model_scale := 1.0
 var _sanitized_textures := {}
+var _normalized_meshes := {}
 
 func _ready() -> void:
 	_build_materials()
@@ -358,6 +359,47 @@ func _sanitize_material_textures(material: StandardMaterial3D) -> void:
 		if texture != null:
 			material.set(slot, _sanitize_texture(texture))
 
+## The operative GLB carries TEXCOORD_1 and TEXCOORD_2 on top of the
+## primary UV set; Godot stores those as the mesh's UV2 and CUSTOM0
+## vertex attributes. No material map reads them (every texture samples
+## the primary UVs — the importer's AO/emission-on-UV2 flags are unset
+## and the extra sets are copies of UV1), and three.js ignores them,
+## but on Metal/MoltenVK their presence breaks texture sampling for
+## the whole mesh: the operative rendered flat white while the
+## single-UV-set robot textured correctly. Rebuild each imported
+## surface without the dead attributes so every character uploads
+## with the robot's known-good vertex layout. Skin, bones, weights,
+## tangents and materials are preserved verbatim.
+func _normalize_imported_mesh(mesh: Mesh) -> Mesh:
+	if mesh == null:
+		return mesh
+	var key := mesh.get_instance_id()
+	if _normalized_meshes.has(key):
+		return _normalized_meshes[key]
+	var result := mesh
+	var array_mesh := mesh as ArrayMesh
+	if array_mesh != null and array_mesh.get_blend_shape_count() == 0:
+		const EXTRA_ATTRIBUTES := Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_CUSTOM0 | Mesh.ARRAY_FORMAT_CUSTOM1 | Mesh.ARRAY_FORMAT_CUSTOM2 | Mesh.ARRAY_FORMAT_CUSTOM3
+		var needs_rebuild := false
+		for surface in array_mesh.get_surface_count():
+			if (array_mesh.surface_get_format(surface) & EXTRA_ATTRIBUTES) != 0:
+				needs_rebuild = true
+				break
+		if needs_rebuild:
+			var rebuilt := ArrayMesh.new()
+			for surface in array_mesh.get_surface_count():
+				var arrays := array_mesh.surface_get_arrays(surface)
+				arrays[Mesh.ARRAY_TEX_UV2] = null
+				for custom in [Mesh.ARRAY_CUSTOM0, Mesh.ARRAY_CUSTOM1, Mesh.ARRAY_CUSTOM2, Mesh.ARRAY_CUSTOM3]:
+					arrays[custom] = null
+				rebuilt.add_surface_from_arrays(array_mesh.surface_get_primitive_type(surface), arrays)
+				var material := array_mesh.surface_get_material(surface)
+				if material != null:
+					rebuilt.surface_set_material(rebuilt.get_surface_count() - 1, material)
+			result = rebuilt
+	_normalized_meshes[key] = result
+	return result
+
 func _build_imported_runner() -> bool:
 	var entry := GameConfig.character(character_id)
 	var candidates := [
@@ -414,6 +456,7 @@ func _build_imported_runner() -> bool:
 	for node in model.find_children("*", "MeshInstance3D", true, false):
 		if node is MeshInstance3D:
 			model_meshes.append(node)
+			node.mesh = _normalize_imported_mesh(node.mesh)
 			mesh_arrays[node.get_instance_id()] = node.mesh.surface_get_arrays(0)
 			var arrays: Array = mesh_arrays[node.get_instance_id()]
 			var indices = arrays[Mesh.ARRAY_INDEX]

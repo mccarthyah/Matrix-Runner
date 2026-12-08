@@ -15,6 +15,15 @@ therefore rebinds every model texture as an RGBA8 ImageTexture with
 mipmaps at build time; do not remove that sanitising step. The parity
 test asserts every roster character's albedos stay decodable, RGBA8,
 and real artwork.
+Texture format alone was not the whole story: the operative GLB also
+carries TEXCOORD_1/TEXCOORD_2 sets, which Godot stores as UV2 and
+CUSTOM0 vertex attributes. No material map reads them (all textures
+sample the primary UVs), but their presence breaks texture sampling
+on Metal/MoltenVK — the operative stayed flat white after the RGBA8
+fix while the single-UV-set police bot textured correctly. `player.gd`
+therefore also rebuilds imported surfaces without UV2/custom
+attributes at build time; do not remove that normalising step either.
+The parity test asserts the stripped vertex layout per character.
 Godot loads animation-only menu tracks onto each character's named skeleton.
 Do not reintroduce mesh readbacks inside per-vertex skin sampling.
 
