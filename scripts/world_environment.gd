@@ -12,6 +12,18 @@ const GLOW_BLOOM := 0.08
 const GLOW_LEVELS := [0.7, 0.9, 1.0, 1.0, 0.9, 0.8, 0.6]
 const TONEMAP_EXPOSURE := 1.05
 const GLYPH_EMISSION := 2.2
+# Near-camera bloom control. Godot's glow pass is screen-space and has
+# no distance term, so emissive geometry that sweeps past the lens
+# (track rails, glyph rain, obstacles) floods the foreground with
+# bloom even though the same glow reads perfectly at distance. The
+# world therefore fades emission energy as geometry closes on the
+# camera plane: full strength NEAR_GLOW_RANGE units ahead of it,
+# down to NEAR_GLOW_FLOOR at the plane itself. Distant neon - the
+# glow the player actually looks at - is untouched.
+# Camera plane in course space: Main.PLAYER_Z (4) + chase distance (8.5).
+const CAMERA_LOCAL_Z := 12.5
+const NEAR_GLOW_RANGE := 30.0
+const NEAR_GLOW_FLOOR := 0.3
 const AREA_PROFILES := [
 	{"name": "NEON CAUSEWAY", "code": "SECTOR 07", "accent": "2b8cff", "window": "1d78d1", "dim": "164b8c", "fog": "050d22", "background": "01040d"},
 	{"name": "THE ARCHIVE", "code": "ARCHIVE 12", "accent": "36d6c8", "window": "2a9fa5", "dim": "15505d", "fog": "061a1d", "background": "020b0e"},
@@ -40,13 +52,28 @@ var mat_dim: StandardMaterial3D
 var mat_dark: StandardMaterial3D
 var mat_building: StandardMaterial3D
 var mat_window: StandardMaterial3D
+# Per-chunk duplicates of the materials above (same colours, own
+# emission energy) so each chunk can fade its glow near the camera
+# without affecting chunks still far down the course.
+var chunk_materials: Array[Dictionary] = []
 
 func _ready() -> void:
 	rng.seed = 0x4d415452
 	_make_materials()
 	_build_environment()
 	for i in CHUNK_COUNT:
-		var chunk := _make_chunk(i)
+		var mats: Dictionary = {
+			"floor": mat_floor.duplicate(),
+			"edge": mat_edge.duplicate(),
+			"dim": mat_dim.duplicate(),
+			"dark": mat_dark.duplicate(),
+			"building": mat_building.duplicate(),
+			"window": mat_window.duplicate(),
+		}
+		for mat in mats.values():
+			mat.set_meta("base_energy", mat.emission_energy_multiplier)
+		chunk_materials.append(mats)
+		var chunk := _make_chunk(i, mats)
 		chunk.position.z = 12.0 - float(i) * CHUNK_LENGTH
 		add_child(chunk)
 		chunks.append(chunk)
@@ -72,6 +99,7 @@ func set_area(index: int) -> void:
 	atmosphere.background_color = Color(area.background)
 	atmosphere.fog_light_color = Color(area.fog)
 	_set_horizon(area)
+	_sync_chunk_materials()
 
 func set_area_transition(index: int, progress: float) -> void:
 	var target: Dictionary = AREA_PROFILES[posmod(index, AREA_PROFILES.size())]
@@ -85,6 +113,7 @@ func set_area_transition(index: int, progress: float) -> void:
 	atmosphere.background_color = Color(area.background).lerp(Color(target.background), t)
 	atmosphere.fog_light_color = Color(area.fog).lerp(Color(target.fog), t)
 	_set_horizon(area if t < 0.5 else target)
+	_sync_chunk_materials()
 
 func create_area_transition(index: int, start_at: float, current_distance: float) -> void:
 	clear_area_transition()
@@ -123,6 +152,28 @@ func clear_area_transition() -> void:
 		gate.queue_free()
 	transition_gates.clear()
 	transition_gate_material = null
+
+## Emission scale for geometry at course-space z: 1.0 far down the
+## course, NEAR_GLOW_FLOOR at the camera plane. See the constants.
+func near_glow_scale(z: float) -> float:
+	var ahead := CAMERA_LOCAL_Z - z
+	return lerpf(NEAR_GLOW_FLOOR, 1.0, clampf(ahead / NEAR_GLOW_RANGE, 0.0, 1.0))
+
+func _sync_chunk_materials() -> void:
+	# Per-chunk copies track the shared materials' area colours; only
+	# their emission energy is chunk-local (the near-camera fade).
+	for mats in chunk_materials:
+		for key in ["edge", "dim", "window"]:
+			var source: StandardMaterial3D = get("mat_" + key)
+			var copy: StandardMaterial3D = mats[key]
+			copy.albedo_color = source.albedo_color
+			copy.emission = source.emission
+
+func _apply_chunk_glow() -> void:
+	for i in chunks.size():
+		var scale := near_glow_scale(chunks[i].position.z)
+		for mat in chunk_materials[i].values():
+			mat.emission_energy_multiplier = float(mat.get_meta("base_energy")) * scale
 
 func _set_horizon(profile: Dictionary) -> void:
 	if horizon.get_meta("area_code", "") == profile.code:
@@ -197,30 +248,34 @@ func _build_environment() -> void:
 	rim.light_energy = 0.45
 	add_child(rim)
 
-func _make_chunk(index: int) -> Node3D:
+func _make_chunk(index: int, mats: Dictionary) -> Node3D:
+	var c_floor: StandardMaterial3D = mats["floor"]
+	var c_edge: StandardMaterial3D = mats["edge"]
+	var c_dim: StandardMaterial3D = mats["dim"]
+	var c_dark: StandardMaterial3D = mats["dark"]
 	var chunk := Node3D.new()
 	chunk.name = "Sector%02d" % index
 	var track := Node3D.new()
 	track.name = "StraightTrack"
 	chunk.add_child(track)
 	chunk.set_meta("track", track)
-	_box(track, Vector3(0, -0.3, 0), Vector3(TRACK_WIDTH, 0.55, CHUNK_LENGTH), mat_floor)
+	_box(track, Vector3(0, -0.3, 0), Vector3(TRACK_WIDTH, 0.55, CHUNK_LENGTH), c_floor)
 	# Deep illuminated seams make forward motion readable.
 	for x in [-4.75, -1.4, 1.4, 4.75]:
-		_box(track, Vector3(x, 0.005, 0), Vector3(0.035, 0.025, CHUNK_LENGTH), mat_dim if absf(x) < 4.0 else mat_edge)
+		_box(track, Vector3(x, 0.005, 0), Vector3(0.035, 0.025, CHUNK_LENGTH), c_dim if absf(x) < 4.0 else c_edge)
 	for z in [-11.8, 0.0, 11.8]:
-		_box(track, Vector3(0, 0.008, z), Vector3(TRACK_WIDTH, 0.018, 0.035), mat_dim)
+		_box(track, Vector3(0, 0.008, z), Vector3(TRACK_WIDTH, 0.018, 0.035), c_dim)
 	# Broken lane dashes and chevrons.
 	for lane_x in LANES:
 		for z in [-8.0, 0.0, 8.0]:
-			_box(track, Vector3(lane_x, 0.018, z), Vector3(0.22, 0.022, 1.15), mat_dim)
+			_box(track, Vector3(lane_x, 0.018, z), Vector3(0.22, 0.022, 1.15), c_dim)
 	# Understructure and side rails.
 	for side in [-1.0, 1.0]:
-		_box(track, Vector3(side * 5.05, -0.8, 0), Vector3(0.35, 1.25, CHUNK_LENGTH), mat_dark)
-		_box(track, Vector3(side * 5.15, 0.18, 0), Vector3(0.06, 0.08, CHUNK_LENGTH), mat_edge)
+		_box(track, Vector3(side * 5.05, -0.8, 0), Vector3(0.35, 1.25, CHUNK_LENGTH), c_dark)
+		_box(track, Vector3(side * 5.15, 0.18, 0), Vector3(0.06, 0.08, CHUNK_LENGTH), c_edge)
 		for z in [-10.0, -5.0, 0.0, 5.0, 10.0]:
-			_box(track, Vector3(side * 5.15, 0.05, z), Vector3(0.12, 0.38, 0.12), mat_dim)
-		_build_city_side(chunk, side, index)
+			_box(track, Vector3(side * 5.15, 0.05, z), Vector3(0.12, 0.38, 0.12), c_dim)
+		_build_city_side(chunk, side, index, mats)
 	return chunk
 
 func set_forward_limit(limit = null) -> void:
@@ -245,24 +300,27 @@ func forward_track_chunk_count() -> int:
 			count += 1
 	return count
 
-func _build_city_side(chunk: Node3D, side: float, index: int) -> void:
+func _build_city_side(chunk: Node3D, side: float, index: int, mats: Dictionary) -> void:
+	var c_building: StandardMaterial3D = mats["building"]
+	var c_window: StandardMaterial3D = mats["window"]
+	var c_dim: StandardMaterial3D = mats["dim"]
 	for j in 3:
 		var height := rng.randf_range(5.0, 19.0)
 		var width := rng.randf_range(3.0, 6.0)
 		var depth := rng.randf_range(4.5, 7.5)
 		var x := side * rng.randf_range(10.0, 19.0)
 		var z := -8.0 + float(j) * 8.0 + rng.randf_range(-1.5, 1.5)
-		_box(chunk, Vector3(x, height * 0.5 - 2.0, z), Vector3(width, height, depth), mat_building)
+		_box(chunk, Vector3(x, height * 0.5 - 2.0, z), Vector3(width, height, depth), c_building)
 		# Architectural ribs and sparse lit windows.
 		for y in range(1, int(height), 2):
 			if rng.randf() > 0.3:
 				var face_x := x - side * (width * 0.5 + 0.015)
-				_box(chunk, Vector3(face_x, float(y) - 1.8, z), Vector3(0.025, 0.055, depth * 0.72), mat_window if rng.randf() > 0.6 else mat_dim)
+				_box(chunk, Vector3(face_x, float(y) - 1.8, z), Vector3(0.025, 0.055, depth * 0.72), c_window if rng.randf() > 0.6 else c_dim)
 		for local_z in [-depth * 0.42, depth * 0.42]:
-			_box(chunk, Vector3(x - side * (width * 0.5 + 0.025), height * 0.5 - 2.0, z + local_z), Vector3(0.035, height * 0.92, 0.045), mat_dim)
+			_box(chunk, Vector3(x - side * (width * 0.5 + 0.025), height * 0.5 - 2.0, z + local_z), Vector3(0.035, height * 0.92, 0.045), c_dim)
 		# Rooftop antenna.
 		if (index + j) % 2 == 0:
-			_box(chunk, Vector3(x, height - 0.8, z), Vector3(0.045, 3.0, 0.045), mat_dim)
+			_box(chunk, Vector3(x, height - 0.8, z), Vector3(0.045, 3.0, 0.045), c_dim)
 
 func _make_code_rain() -> void:
 	# Shared glyph-strip textures match the web without thousands of Label3D nodes.
@@ -326,11 +384,15 @@ func advance(distance: float, delta: float) -> void:
 		if chunk.position.z > CHUNK_LENGTH + 12.0:
 			chunk.position.z -= CHUNK_LENGTH * CHUNK_COUNT
 	_apply_forward_limit()
+	_apply_chunk_glow()
 	for stream_data in glyph_streams:
-		var stream: Node3D = stream_data.node
+		var stream: MeshInstance3D = stream_data.node
 		stream.position.z += distance * 0.35
 		if stream.position.z > 14.0:
 			stream.position.z -= 164.0
+		# Glyph rain shares its materials across streams, so the
+		# near-camera fade rides the per-instance transparency.
+		stream.transparency = 1.0 - near_glow_scale(stream.position.z)
 		if not reduced_motion:
 			stream.position.y -= float(stream_data.speed) * delta
 			if stream.position.y < -12.0:

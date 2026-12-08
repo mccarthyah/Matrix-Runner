@@ -8,6 +8,15 @@ const LAUNCH_ARROW_SWEEP := PI * 0.25
 const LAUNCH_ARROW_THICKNESS := 0.05
 const LAUNCH_ARROW_Y := 0.34
 const LAUNCH_ARROW_SIZE := 0.72
+# Near-camera bloom control, matching the world's fade in
+# world_environment.gd but shifted for gameplay: an entity keeps full
+# glow while it approaches and while the player interacts with it,
+# then fades once past the player (z > NEAR_GLOW_START_Z; the player
+# runs at z=4, the camera plane is z=12.5) so it does not bloom into
+# the lens on its way out.
+const NEAR_GLOW_START_Z := 6.0
+const NEAR_GLOW_CAMERA_Z := 12.5
+const NEAR_GLOW_FLOOR := 0.3
 
 enum Kind { BARRIER, BEAM, WALL, SHARD, MAGNET, BOOST, RAMP, PLATFORM, TURN, JUMP_PAD, RUNWAY }
 
@@ -36,6 +45,7 @@ var magnet_mat: StandardMaterial3D
 var boost_mat: StandardMaterial3D
 var jump_mat: StandardMaterial3D
 var platform_mat: StandardMaterial3D
+var glow_materials: Array[StandardMaterial3D] = []
 
 func _ready() -> void:
 	visible = false
@@ -54,6 +64,9 @@ func _ready() -> void:
 	jump_mat = _material(Color("8fffc1"), Color("67ffac"), 1.35)
 	platform_mat = _material(Color("070d1c"), Color("001338"), 0.35)
 	platform_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	glow_materials = [glow_mat, terrain_glow_mat, danger_mat, dark_mat, shard_mat, shard_ring_mat, magnet_mat, boost_mat, jump_mat, platform_mat]
+	for mat in glow_materials:
+		mat.set_meta("base_energy", mat.emission_energy_multiplier)
 
 func _material(color: Color, emission: Color, energy: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -383,6 +396,9 @@ func advance(distance: float, delta: float) -> void:
 	if not active:
 		return
 	position.z += distance
+	var glow_scale := lerpf(NEAR_GLOW_FLOOR, 1.0, clampf((NEAR_GLOW_CAMERA_Z - position.z) / (NEAR_GLOW_CAMERA_Z - NEAR_GLOW_START_Z), 0.0, 1.0))
+	for mat in glow_materials:
+		mat.emission_energy_multiplier = float(mat.get_meta("base_energy")) * glow_scale
 	spin += delta
 	if kind == Kind.SHARD:
 		visual.rotation.y = spin * 2.4

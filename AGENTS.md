@@ -70,3 +70,16 @@ HUD popups: the toast card sits below the top-left HUD stack (y=252) so it
 never covers the magnet/boost progress bars, and the game-start countdown
 renders near-white on a dark backing card — blue type over the blue course
 is unreadable. The layout test asserts both.
+
+Near-camera bloom: Godot's glow is screen-space with no distance term,
+so `world_environment.gd` fades emission by course-space distance to the
+camera plane instead (`near_glow_scale`: full 30 units ahead of the
+camera at z=12.5, floor 0.3 at the plane). Chunks carry per-chunk
+material duplicates (`chunk_materials`, colours synced from the shared
+materials on area changes) purely so their emission energy can be
+chunk-local; glyph rain fades via per-instance transparency (its
+materials stay shared); entities fade only after passing the player
+(z > 6) so obstacle readability on approach is unaffected. The smoke
+test pins the scale endpoints and both fades. Tune `NEAR_GLOW_FLOOR` /
+`NEAR_GLOW_RANGE` for strength, not the global glow settings — distant
+neon must keep the additive bloom the device testing approved.
