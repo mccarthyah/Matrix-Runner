@@ -1,0 +1,111 @@
+name: iOS Simulator Smoke (diagnostic)
+
+# Temporary diagnostic: build the exported Xcode project for the iOS
+# Simulator, boot it, and surface the engine console as annotations.
+# This exists because a device build "hangs at the Godot splash" and
+# job logs cannot be downloaded from the debugging sandbox; the engine
+# log lines below show exactly where startup stops.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  APP_BUNDLE_ID: top.velocedigital.neonfinity
+  GODOT_VERSION: '4.7.2'
+  EXPORT_PRESET: iOS
+  EXPORT_DIR: build/ios
+
+jobs:
+  sim-smoke:
+    name: Export, build for simulator, boot
+    runs-on: macos-latest
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@v4
+
+      - name: Install Godot ${{ env.GODOT_VERSION }} and the export templates
+        run: |
+          set -euo pipefail
+          TAG="${GODOT_VERSION}-stable"
+          BASE="https://github.com/godotengine/godot/releases/download/${TAG}"
+          curl -fLO "${BASE}/Godot_v${TAG}_macos.universal.zip"
+          curl -fLO "${BASE}/Godot_v${TAG}_export_templates.tpz"
+          unzip -q "Godot_v${TAG}_macos.universal.zip" -d /tmp/godot
+          GODOT_BIN="$(find /tmp/godot -path '*Contents/MacOS/Godot' -type f | head -1)"
+          echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
+          "$GODOT_BIN" --version
+          unzip -q "Godot_v${TAG}_export_templates.tpz" -d /tmp/templates
+          TEMPLATE_VERSION="$(cat /tmp/templates/templates/version.txt)"
+          TEMPLATE_DIR="$HOME/Library/Application Support/Godot/export_templates/${TEMPLATE_VERSION}"
+          mkdir -p "$TEMPLATE_DIR"
+          cp -R /tmp/templates/templates/. "$TEMPLATE_DIR/"
+
+      - name: Import and export the iOS project
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --import --path .
+          mkdir -p "$EXPORT_DIR"
+          "$GODOT_BIN" --headless --path . --export-release "$EXPORT_PRESET" "$EXPORT_DIR" 2>&1 | tail -5
+          XCODEPROJ="$(find "$(dirname "$EXPORT_DIR")" -name '*.xcodeproj' | head -1)"
+          test -n "$XCODEPROJ"
+          echo "XCODEPROJ=$XCODEPROJ" >> "$GITHUB_ENV"
+          echo "::notice::exported project: $XCODEPROJ"
+
+      - name: Build the app for the iOS Simulator
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project "$XCODEPROJ" \
+            -scheme ios \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath /tmp/derived \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tail -15
+          APP_PATH="$(find /tmp/derived -name '*.app' -type d | head -1)"
+          test -n "$APP_PATH"
+          echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
+          echo "::notice::built app: $APP_PATH"
+
+      - name: Boot the app in the simulator and capture the console
+        run: |
+          set -uo pipefail
+          UDID="$(xcrun simctl list devices available --json \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for xs in d["devices"].values() for x in xs if "iPhone" in x["name"]))')"
+          echo "::notice::simulator: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP_PATH"
+          # Launch with the console attached; the engine log streams here.
+          (xcrun simctl launch --console "$UDID" "$APP_BUNDLE_ID" > /tmp/appconsole.log 2>&1 &)
+          echo $! > /tmp/launch.pid
+          sleep 45
+          echo "::notice::console bytes: $(wc -c < /tmp/appconsole.log)"
+          if xcrun simctl terminate "$UDID" "$APP_BUNDLE_ID" 2>/dev/null; then
+            echo "::notice::APP_ALIVE_AFTER_45S: yes (terminated by us)"
+          else
+            echo "::error::APP_ALIVE_AFTER_45S: NO (crashed or exited)"
+          fi
+          xcrun simctl io "$UDID" screenshot /tmp/shot.png || true
+          ls -la /tmp/shot.png 2>/dev/null || true
+
+      - name: Surface the engine console
+        if: always()
+        run: |
+          python3 - <<'PYEOF'
+          text = open('/tmp/appconsole.log', errors='replace').read() if __import__('os').path.exists('/tmp/appconsole.log') else '(no console log)'
+          lines = text.splitlines()
+          print(f'::notice::console lines: {len(lines)}')
+          interesting = [l for l in lines if any(k in l for k in
+              ('Godot Engine', 'Rendering', 'Vulkan', 'Metal', 'ERROR', 'error',
+               'WARNING', 'driver', 'Driver', 'shader', 'Shader', 'OS_', 'main',
+               'NEON', 'SMOKE', 'SCRIPT'))][:25]
+          for l in interesting:
+              print('::notice::console: ' + l.replace('%', '%25')[:900])
+          tail = lines[-8:] if lines else []
+          for l in tail:
+              print('::notice::tail: ' + l.replace('%', '%25')[:900])
+          PYEOF
