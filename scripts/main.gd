@@ -1695,14 +1695,14 @@ func _run_smoke_test() -> void:
 	# (godot #99682/#124881); iOS must go through MoltenVK Vulkan.
 	assert(ProjectSettings.get_setting("rendering/rendering_device/driver.ios") == "vulkan")
 	assert(world.atmosphere.glow_enabled)
-	assert(is_equal_approx(world.atmosphere.glow_intensity, 0.68))
+	assert(is_equal_approx(world.atmosphere.glow_intensity, 0.77))
 	assert(is_equal_approx(world.atmosphere.glow_hdr_threshold, 0.3))
 	# The web bloom composites additively; Godot's default Screen blend
 	# reads far weaker, which is why the neon barely glowed on device.
 	assert(world.atmosphere.glow_blend_mode == Environment.GLOW_BLEND_MODE_ADDITIVE)
-	assert(is_equal_approx(world.atmosphere.glow_strength, 1.0))
+	assert(is_equal_approx(world.atmosphere.glow_strength, 1.12))
 	assert(is_equal_approx(world.atmosphere.glow_bloom, 0.08))
-	assert(is_equal_approx(world.atmosphere.tonemap_exposure, 0.84))
+	assert(is_equal_approx(world.atmosphere.tonemap_exposure, 0.95))
 	assert(is_equal_approx(float(world.atmosphere.get("glow_levels/4")), 1.0))
 	# Near-camera bloom fade: distant geometry keeps full emission,
 	# geometry at the camera plane drops to the floor.
@@ -1722,6 +1722,11 @@ func _run_smoke_test() -> void:
 	assert(is_equal_approx(far_chunk_edge.emission_energy_multiplier, 2.8), "Distant chunk keeps full neon")
 	assert(is_equal_approx(player.ring.material_override.albedo_color.a, 0.75))
 	assert(is_equal_approx(player.powerup_ring_mat.albedo_color.a, 0.75))
+	# The foot trail kicks up from ground level in small particles.
+	assert(player.trail.position.y < 0.2, "Trail particles originate at the feet")
+	var trail_quad := player.trail.draw_pass_1 as QuadMesh
+	assert(trail_quad.size.x <= 0.08, "Trail particles are small")
+	assert((player.trail.process_material as ParticleProcessMaterial).scale_max <= 0.05, "Trail particle scale stays small")
 	var glowing_rain: StandardMaterial3D = world.rain_maps[0].materials[2]
 	assert(glowing_rain.emission_enabled and glowing_rain.emission_texture != null)
 	assert(is_equal_approx(glowing_rain.emission_energy_multiplier, 2.2))
