@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   APP_BUNDLE_ID: top.velocedigital.neonfinity
@@ -69,7 +69,7 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath /tmp/derived \
             ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGNING_ALLOWED=NO > /tmp/xcodebuild.log 2>&1
+            CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- > /tmp/xcodebuild.log 2>&1
           status=$?
           set -e
           tail -15 /tmp/xcodebuild.log
@@ -95,21 +95,39 @@ jobs:
           UDID="$(xcrun simctl list devices available --json \
             | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for xs in d["devices"].values() for x in xs if "iPhone" in x["name"]))')"
           echo "::notice::simulator: $UDID"
-          xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl install "$UDID" "$APP_PATH"
+          xcrun simctl boot "$UDID" 2>&1 | head -3 || true
+          xcrun simctl bootstatus "$UDID" -b 2>&1 | tail -2 || true
+          if ! xcrun simctl install "$UDID" "$APP_PATH" 2>/tmp/install.err; then
+            echo "::error::install failed: $(tail -5 /tmp/install.err | tr '\n' ' ')"
+            exit 1
+          fi
           # Launch with the console attached; the engine log streams here.
           (xcrun simctl launch --console "$UDID" "$APP_BUNDLE_ID" > /tmp/appconsole.log 2>&1 &)
-          echo $! > /tmp/launch.pid
           sleep 45
-          echo "::notice::console bytes: $(wc -c < /tmp/appconsole.log)"
+          echo "::notice::console bytes: $(wc -c < /tmp/appconsole.log 2>/dev/null || echo 0)"
+          if xcrun simctl io "$UDID" screenshot /tmp/shot.png 2>/tmp/shot.err; then
+            echo "::notice::screenshot ok: $(stat -f%z /tmp/shot.png) bytes"
+          else
+            echo "::error::screenshot failed: $(tail -3 /tmp/shot.err | tr '\n' ' ')"
+          fi
           if xcrun simctl terminate "$UDID" "$APP_BUNDLE_ID" 2>/dev/null; then
             echo "::notice::APP_ALIVE_AFTER_45S: yes (terminated by us)"
           else
             echo "::error::APP_ALIVE_AFTER_45S: NO (crashed or exited)"
           fi
-          xcrun simctl io "$UDID" screenshot /tmp/shot.png || true
-          ls -la /tmp/shot.png 2>/dev/null || true
+          # Bring the screenshot back onto the (scratch) diagnostics ref so
+          # it can be eyeballed; best-effort only.
+          if [ -f /tmp/shot.png ]; then
+            sips -Z 640 -s format jpeg /tmp/shot.png --out "$GITHUB_WORKSPACE/sim-shot.jpg" >/dev/null 2>&1 || true
+            git config user.name "github-actions"
+            git config user.email "actions@github.com"
+            git add sim-shot.jpg 2>/dev/null || true
+            git commit -q -m "Simulator screenshot (diagnostic)" 2>/dev/null || true
+            git push -q origin HEAD:arena/3131cff8-matrix-runner 2>/dev/null \
+              && echo "::notice::screenshot pushed to arena branch" \
+              || echo "::notice::screenshot push failed (non-fatal)"
+          fi
+          true
 
       - name: Surface the engine console
         if: always()
