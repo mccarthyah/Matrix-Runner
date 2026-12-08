@@ -59,6 +59,7 @@ var speed_block: Control
 var hud_footer: Label
 var flash: ColorRect
 var toast: Label
+var toast_panel: Panel
 var toast_time := 0.0
 var score_label: Label
 var distance_label: Label
@@ -66,6 +67,13 @@ var area_label: Label
 var shard_label: Label
 var magnet_label: Label
 var boost_label: Label
+var magnet_bar: ProgressBar
+var boost_bar: ProgressBar
+
+# Powerup bar ranges, mirroring Main.MAGNET_DURATION / Main.BOOST_DURATION
+# in scripts/main.gd (the HUD only ever receives seconds remaining).
+const MAGNET_SECONDS := 8.0
+const BOOST_SECONDS := 6.0
 var speed_label: Label
 var status_label: Label
 var speed_bar: ProgressBar
@@ -99,9 +107,16 @@ func _ready() -> void:
 	_build_pause()
 	_build_game_over()
 	_build_touch_controls()
-	toast = _label(root, "", 18, BLUE, true)
+	# Info popups (sector transitions, turn and hit warnings) must read
+	# at a glance on a phone: large type on a dark backing card, not the
+	# 18pt line that used to sit bare over the course.
+	toast_panel = _panel(root, Color(0.008, 0.02, 0.06, 0.85), BLUE)
+	_place(toast_panel, Control.PRESET_CENTER_TOP, Vector2(-350, 146), Vector2(700, 64))
+	toast_panel.modulate.a = 0.0
+	toast = _label(root, "", 30, BLUE, true)
 	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_place(toast, Control.PRESET_CENTER_TOP, Vector2(-300, 152), Vector2(600, 40))
+	toast.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_place(toast, Control.PRESET_CENTER_TOP, Vector2(-350, 146), Vector2(700, 64))
 	show_menu(0)
 
 func _panel(parent: Control, color: Color, border: Color = Color.TRANSPARENT) -> Panel:
@@ -181,6 +196,20 @@ func _place(control: Control, preset: int, offset: Vector2, dimensions: Vector2)
 	control.offset_top = offset.y
 	control.offset_right = offset.x + dimensions.x
 	control.offset_bottom = offset.y + dimensions.y
+
+func _power_bar(fill_color: Color) -> ProgressBar:
+	var bar := ProgressBar.new()
+	bar.show_percentage = false
+	bar.value = 0.0
+	bar.visible = false
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = DIM
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = fill_color
+	bar.add_theme_stylebox_override("background", bg)
+	bar.add_theme_stylebox_override("fill", fill)
+	return bar
 
 func _build_flash() -> void:
 	flash = ColorRect.new()
@@ -372,21 +401,31 @@ func _build_game_hud() -> void:
 	shard_icon.position = Vector2(42, 108)
 	shard_label = _label(game_hud, "00", 20, BLUE, true)
 	shard_label.position = Vector2(78, 111)
-	magnet_label = _label(game_hud, "∪  MAGNET  //  8s", 11, CYAN, true)
-	magnet_label.position = Vector2(42, 154)
-	magnet_label.size = Vector2(220, 24)
+	magnet_label = _label(game_hud, "∪  MAGNET  //  8s", 14, CYAN, true)
+	magnet_label.position = Vector2(42, 148)
+	magnet_label.size = Vector2(260, 26)
 	magnet_label.visible = false
-	boost_label = _label(game_hud, "»  BOOST  //  6s", 11, AMBER, true)
-	boost_label.position = Vector2(42, 181)
-	boost_label.size = Vector2(220, 24)
+	magnet_bar = _power_bar(CYAN)
+	magnet_bar.position = Vector2(42, 178)
+	magnet_bar.size = Vector2(220, 10)
+	magnet_bar.max_value = MAGNET_SECONDS
+	game_hud.add_child(magnet_bar)
+	boost_label = _label(game_hud, "»  BOOST  //  6s", 14, AMBER, true)
+	boost_label.position = Vector2(42, 200)
+	boost_label.size = Vector2(260, 26)
 	boost_label.visible = false
+	boost_bar = _power_bar(AMBER)
+	boost_bar.position = Vector2(42, 230)
+	boost_bar.size = Vector2(220, 10)
+	boost_bar.max_value = BOOST_SECONDS
+	game_hud.add_child(boost_bar)
 	var distance_title := _label(game_hud, "DISTANCE", 11, MUTED)
 	_place(distance_title, Control.PRESET_CENTER_TOP, Vector2(-55, 30), Vector2(110, 20))
 	distance_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	distance_label = _label(game_hud, "0000 m", 26, PALE, true)
 	_place(distance_label, Control.PRESET_CENTER_TOP, Vector2(-100, 51), Vector2(200, 40))
 	distance_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	area_label = _label(game_hud, "SECTOR 07 // NEON CAUSEWAY", 10, BLUE)
+	area_label = _label(game_hud, "SECTOR 07 // NEON CAUSEWAY", 14, BLUE)
 	_place(area_label, Control.PRESET_CENTER_TOP, Vector2(-180, 94), Vector2(360, 24))
 	area_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	speed_block = Control.new()
@@ -421,9 +460,10 @@ func _build_game_hud() -> void:
 	hud_footer = _label(game_hud, "STAY IN THE STREAM  //  COLLECT DATA  //  AVOID FIREWALLS", 11, MUTED)
 	_place(hud_footer, Control.PRESET_CENTER_BOTTOM, Vector2(-330, -38), Vector2(660, 24))
 	hud_footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	countdown_label = _label(game_hud, "", 26, BLUE, true)
-	_place(countdown_label, Control.PRESET_CENTER, Vector2(-300, -130), Vector2(600, 80))
+	countdown_label = _label(game_hud, "", 44, BLUE, true)
+	_place(countdown_label, Control.PRESET_CENTER, Vector2(-350, -145), Vector2(700, 110))
 	countdown_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	countdown_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
 func _build_pause() -> void:
 	pause_screen = _fullscreen()
@@ -533,6 +573,8 @@ func show_menu(best: int) -> void:
 	instability_remaining = 0.0
 	magnet_label.visible = false
 	boost_label.visible = false
+	magnet_bar.visible = false
+	boost_bar.visible = false
 	menu.visible = true
 	game_hud.visible = false
 	pause_screen.visible = false
@@ -559,6 +601,8 @@ func show_results(score: int, distance: int, shards: int, best: int, is_best: bo
 	instability_remaining = 0.0
 	magnet_label.visible = false
 	boost_label.visible = false
+	magnet_bar.visible = false
+	boost_bar.visible = false
 	game_hud.visible = false
 	touch_controls.visible = false
 	game_over.visible = true
@@ -577,8 +621,12 @@ func update_stats(score: int, distance: int, shards: int, speed: float, stumble_
 	speed_bar.value = speed
 	magnet_label.visible = magnet_remaining > 0.0
 	magnet_label.text = "∪  MAGNET  //  %ds" % ceili(magnet_remaining)
+	magnet_bar.visible = magnet_remaining > 0.0
+	magnet_bar.value = magnet_remaining
 	boost_label.visible = boost_remaining > 0.0
 	boost_label.text = "»  BOOST  //  %ds" % ceili(boost_remaining)
+	boost_bar.visible = boost_remaining > 0.0
+	boost_bar.value = boost_remaining
 	instability_remaining = maxf(0.0, stumble_remaining)
 	var unstable := stumble_remaining > 0.0
 	status_label.text = "●  CONNECTION UNSTABLE // %ds" % ceili(stumble_remaining) if unstable else "●  SIGNAL STABLE"
@@ -607,6 +655,8 @@ func _process(delta: float) -> void:
 		toast.modulate.a = minf(1.0, toast_time * 3.0)
 	else:
 		toast.text = ""
+		toast.modulate.a = 0.0
+	toast_panel.modulate.a = toast.modulate.a
 	if countdown_time > 0.0:
 		countdown_time -= delta
 		if countdown_time > 1.65:

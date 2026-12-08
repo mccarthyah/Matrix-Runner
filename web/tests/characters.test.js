@@ -28,6 +28,6 @@ test('all characters are available now; invalid saved IDs recover to the operati
 
 test('both screen orientations use the shared camera specification', () => {
   assert.deepEqual(CAMERA, config.camera);
-  assert.equal(CAMERA.fov, 62);
+  assert.equal(CAMERA.fov, 52);
   assert.equal(CAMERA.chase_distance, 8.5);
 });

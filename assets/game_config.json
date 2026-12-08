@@ -2,7 +2,7 @@
   "schema_version": 1,
   "unlock_all": true,
   "camera": {
-    "fov": 62.0,
+    "fov": 52.0,
     "height": 5.1,
     "chase_distance": 8.5,
     "menu_height": 4.8,

@@ -27,6 +27,13 @@ func _run() -> void:
 	_assert_rect(scene.hud.status_label.get_global_rect(), root.get_visible_rect(), "connection instability HUD")
 	_assert_rect(scene.hud.magnet_label.get_global_rect(), root.get_visible_rect(), "Magnet HUD")
 	_assert_rect(scene.hud.boost_label.get_global_rect(), root.get_visible_rect(), "Boost HUD")
+	assert(scene.hud.magnet_bar.visible and is_equal_approx(scene.hud.magnet_bar.value, 8.0), "Magnet progress bar shows the remaining time")
+	assert(scene.hud.boost_bar.visible and is_equal_approx(scene.hud.boost_bar.value, 6.0), "Boost progress bar shows the remaining time")
+	_assert_rect(scene.hud.magnet_bar.get_global_rect(), root.get_visible_rect(), "Magnet progress bar")
+	_assert_rect(scene.hud.boost_bar.get_global_rect(), root.get_visible_rect(), "Boost progress bar")
+	scene.hud.show_toast("SECTOR 08 // TEST POPUP", 1.5)
+	assert(scene.hud.toast.get_theme_font_size("font_size") >= 28, "Info popups are phone-legible")
+	_assert_rect(scene.hud.toast.get_global_rect(), root.get_visible_rect(), "toast popup")
 	scene.hud.show_pause()
 	await process_frame
 	var pause_box := _dialog_panel(scene.hud.pause_screen)
@@ -40,7 +47,7 @@ func _run() -> void:
 			_assert_rect(child.get_global_rect(), root.get_visible_rect(), "touch control " + child.text)
 	# Portrait (device rotated / held upright): the sensor layout must
 	# engage and every visible screen must still fit the tall window.
-	# Portrait mirrors the web edition exactly: 62-degree lens, the
+	# Portrait mirrors the web edition exactly: shared 52-degree lens, the
 	# same chase offset as landscape, full-width menu panel with
 	# centred content, world annotations hidden. It also proves the
 	# detection channel, because _ready() ran before this resize and
@@ -49,7 +56,7 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	assert(scene.portrait_layout, "portrait aspect engages the portrait layout")
-	assert(is_equal_approx(scene.camera_base_fov, 62.0), "portrait keeps the web edition's 62-degree lens")
+	assert(is_equal_approx(scene.camera_base_fov, 52.0), "portrait keeps the shared 52-degree lens")
 	assert(is_equal_approx(scene.camera_back_distance, 8.5), "portrait keeps the web chase offset")
 	assert(is_equal_approx(scene.menu_camera_distance, 12.5), "portrait keeps the web menu camera")
 	scene.hud.show_menu(0)
@@ -76,7 +83,7 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	assert(not scene.portrait_layout, "landscape aspect restores the landscape layout")
-	assert(is_equal_approx(scene.camera_base_fov, 62.0), "landscape uses the shared camera framing")
+	assert(is_equal_approx(scene.camera_base_fov, 52.0), "landscape uses the shared camera framing")
 	assert(is_equal_approx(scene.camera_back_distance, 8.5), "landscape uses the shared chase distance")
 	assert(scene.hud.menu_sector.visible, "landscape restores the world annotations")
 	scene.queue_free()
