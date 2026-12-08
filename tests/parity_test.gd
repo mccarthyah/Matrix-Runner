@@ -77,10 +77,19 @@ func _run() -> void:
 				if material == null or material.albedo_texture == null:
 					continue
 				textured += 1
-				assert("::" in material.albedo_texture.resource_path,
-					"Albedo embedded in the GLB import: " + entry.id)
+				# The bound texture may be the GLB-embedded image or the
+				# player's GPU-safe runtime copy of it; what it must
+				# never be is an extracted standalone image file.
+				var tex_path := material.albedo_texture.resource_path
+				assert(not (tex_path.begins_with("res://assets/") and (tex_path.ends_with(".png") or tex_path.ends_with(".jpg"))),
+					"Albedo not an extracted image file: " + entry.id)
 				var image := material.albedo_texture.get_image()
 				assert(image != null and not image.is_empty(), "Albedo decodes: " + entry.id)
+				# 24-bit RGB cannot be sampled by Metal/MoltenVK and the
+				# renderer falls back to a white texture; the player must
+				# hand the GPU RGBA8 (with mipmaps) instead.
+				assert(image.get_format() == Image.FORMAT_RGBA8, "Albedo is GPU-safe RGBA8: " + entry.id)
+				assert(image.has_mipmaps(), "Albedo has mipmaps: " + entry.id)
 				if largest_albedo == null or material.albedo_texture.get_width() > largest_albedo.get_width():
 					largest_albedo = material.albedo_texture
 		assert(textured >= 2, "Character is textured: " + entry.id)
