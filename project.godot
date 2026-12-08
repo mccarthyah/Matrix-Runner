@@ -28,8 +28,12 @@ window/handheld/orientation=6
 window/vsync/vsync_mode=1
 
 [rendering]
-renderer/rendering_method="gl_compatibility"
-renderer/rendering_method.mobile="gl_compatibility"
+; Mobile (not Compatibility): the Compatibility renderer has no glow
+; and ignores the filmic tonemapper, which is why the iOS build lost
+; every neon bloom the web edition has (UnrealBloom). The world
+; environment (scripts/world_environment.gd) is built around both.
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
 ; Required for iOS export: the Apple exporter refuses the project
 ; (silently, with an empty configuration-error list) unless textures
 ; are imported with ETC2/ASTC variants for the mobile GPU.

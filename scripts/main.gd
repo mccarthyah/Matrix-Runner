@@ -1570,6 +1570,13 @@ func _run_smoke_test() -> void:
 	assert(player.slide_direction == -1)
 	assert(absf(player.visual.rotation.y) < 0.05)
 	assert(player.visual.scale.x < -0.9)
+	# Ending that slide must not flip the model on its way back to the
+	# run: the centre lane keeps the remembered side (the iOS build used
+	# to unwind the mirror to +1 here, crossing zero scale mid-run).
+	player.slide_time = 0.0
+	for i in 90:
+		await get_tree().physics_frame
+	assert(player.visual.scale.x < -0.9)
 	# Right slide mirrors every articulated limb; its slide turn is baked into the authored clip.
 	player.lane = 2
 	player.position = Vector3(2.8, 0, PLAYER_Z)
@@ -1612,7 +1619,16 @@ func _run_smoke_test() -> void:
 	assert(absf(player.visual.rotation.y) < 0.05)
 	assert(player.visual.scale.x > 0.9)
 	assert(player.right_knee.rotation.x < player.left_knee.rotation.x - 1.0)
+	# Symmetric hold on the right side after the slide ends.
+	player.slide_time = 0.0
+	for i in 90:
+		await get_tree().physics_frame
+	assert(player.visual.scale.x > 0.9)
 	# Balanced neon bloom reaches glyphs without obscuring halos or signs.
+	# The Compatibility renderer silently drops glow and filmic
+	# tonemapping, so the project must stay on the Mobile renderer.
+	assert(ProjectSettings.get_setting("rendering/renderer/rendering_method") == "mobile")
+	assert(ProjectSettings.get_setting("rendering/renderer/rendering_method.mobile") == "mobile")
 	assert(world.atmosphere.glow_enabled)
 	assert(is_equal_approx(world.atmosphere.glow_intensity, 0.85))
 	assert(is_equal_approx(world.atmosphere.glow_hdr_threshold, 0.3))

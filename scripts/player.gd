@@ -32,6 +32,12 @@ var slide_time := 0.0
 var slide_direction := -1
 # 1 = right-directed pose, -1 = its mirror; the accepted authored slide is right.
 var slide_mirror := 1.0
+# The side the model is mirrored toward, shared by run, jump and slide
+# alike (the web edition's mirrorSide): the last non-centre lane the
+# runner occupied. One memory for every pose is what keeps the model
+# from flipping after a slide: the slide is only ever the run's own
+# reflection continued, never a temporary one to unwind.
+var mirror_side := 1
 var restart_slide_clip := false
 var run_time := 0.0
 var enabled := false
@@ -841,6 +847,7 @@ func reset() -> void:
 	visual.position = Vector3.ZERO
 	visual.scale = Vector3.ONE
 	slide_mirror = 1.0
+	mirror_side = 1
 	restart_slide_clip = false
 	head_pivot.rotation = Vector3.ZERO
 	trail.emitting = false
@@ -860,6 +867,8 @@ func move(direction: int) -> void:
 	if not enabled:
 		return
 	lane = clampi(lane + direction, 0, 2)
+	if lane != 1:
+		mirror_side = -1 if lane == 0 else 1
 
 func jump() -> void:
 	if not enabled:
@@ -885,8 +894,11 @@ func slide() -> void:
 	if not grounded and position.y > 0.02:
 		vertical_velocity = minf(vertical_velocity, -15.0)
 	else:
+		# The slide's direction is the runner's current side: the lane in
+		# the side lanes, the remembered side in the centre (web parity).
 		if lane != 1:
-			slide_direction = -1 if lane == 0 else 1
+			mirror_side = -1 if lane == 0 else 1
+		slide_direction = mirror_side
 		# Both lanes share one authored clip, so a repeat slide has to restart it.
 		restart_slide_clip = true
 		slide_time = SLIDE_DURATION
@@ -958,9 +970,13 @@ func tick(delta: float, speed: float, support_height: float = 0.0) -> void:
 	visual.rotation.y = lerpf(visual.rotation.y, target_yaw, pose_blend)
 	var target_y := (0.0 if authored_animation else 0.16) if sliding else (absf(sin(run_time)) * 0.045 if running else 0.0)
 	visual.position.y = lerpf(visual.position.y, target_y, 1.0 - exp(-delta * 18.0))
-	# Mirror bookkeeping for the authored slide: the left lane is the mirrored image
-	# of the accepted right-directed pose.
-	var wants_mirror := sliding and slide_direction < 0 and authored_animation
+	# Mirror bookkeeping for the authored model: slide, run and jump all
+	# reflect toward the same side (the slide's captured direction while
+	# sliding, the remembered lane side otherwise), so ending a slide
+	# never changes the target and the model never unwinds through a
+	# zero-scale flip on its way back to the run.
+	var mirror_target := float(slide_direction) if sliding else float(mirror_side)
+	var wants_mirror := authored_animation and mirror_target < 0.0
 	slide_mirror = lerpf(slide_mirror, -1.0 if wants_mirror else 1.0, 1.0 - exp(-delta * 24.0))
 	if absf(slide_mirror) < 0.04:
 		slide_mirror = -1.0 if slide_mirror < 0.0 else 1.0
