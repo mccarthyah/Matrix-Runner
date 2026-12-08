@@ -403,7 +403,9 @@ func _build_imported_runner() -> void:
 	model_scale = RUNNER_HEIGHT / initial_size.y
 	model.scale = Vector3.ONE * model_scale
 	model.position = Vector3(-initial_center.x, -initial_bounds.position.y, -initial_center.z) * model_scale
-	model_height = _imported_bounds().size.y
+	# Uniform scaling preserves the bounds measured above; do not skin every
+	# vertex a second time before the first frame can be presented on iOS.
+	model_height = initial_size.y * model_scale
 
 	head = model.find_child("CPD_Head_CPD_0", true, false) as MeshInstance3D
 	torso = model.find_child("CPD_Body_CPD_0", true, false) as MeshInstance3D
@@ -419,7 +421,11 @@ func _build_imported_runner() -> void:
 	if torso != null:
 		mat_fabric = torso.get_active_material(0) as StandardMaterial3D
 func _skin_world_point(source: MeshInstance3D, vertex_index: int) -> Vector3:
-	var arrays: Array = mesh_arrays.get(source.get_instance_id(), source.mesh.surface_get_arrays(0))
+	# All model meshes are cached by _build_imported_runner. Dictionary.get's
+	# default argument is evaluated even on a cache hit: putting
+	# surface_get_arrays() there reads the entire mesh back from the renderer
+	# for EVERY vertex, blocking startup especially with Vulkan/MoltenVK.
+	var arrays: Array = mesh_arrays[source.get_instance_id()]
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var point := vertices[vertex_index]
 	if source.skin == null:

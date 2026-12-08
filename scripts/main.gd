@@ -1313,6 +1313,15 @@ func _run_smoke_test() -> void:
 	assert(player.mat_fabric.roughness >= 0.9 and player.mat_fabric.metallic <= 0.45)
 	assert(player.model_meshes.size() == 9 and player.skinned_mesh_count == 6)
 	assert(player.skeleton_bone_count == 56 and player.model_triangles == 24500)
+	# CPU skin sampling must use the cached arrays without reading the mesh
+	# back from the GPU. Detach it briefly so an eager readback fails here.
+	var cached_source: MeshInstance3D = player.model_meshes[0]
+	var cached_point: Vector3 = player._skin_world_point(cached_source, 0)
+	var cached_mesh: Mesh = cached_source.mesh
+	cached_source.mesh = null
+	var detached_point: Vector3 = player._skin_world_point(cached_source, 0)
+	cached_source.mesh = cached_mesh
+	assert(cached_point.is_equal_approx(detached_point), "Skin sampling uses cached CPU arrays")
 	assert(is_equal_approx(player.RUNNER_HEIGHT, 2.75 * 0.75))
 	assert(absf(player.model_height - player.RUNNER_HEIGHT) < 0.0001)
 	var model_bounds: AABB = player._imported_bounds(true)
