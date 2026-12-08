@@ -897,19 +897,23 @@ func _build_trail() -> void:
 	trail.amount = 32
 	trail.lifetime = 0.7
 	trail.local_coords = false
-	trail.position = Vector3(0, _body_y(1.1), 0.3)
+	# Particles kick up from the feet, not the waist: emitter at
+	# ground level just behind the heels, spread across both boots.
+	trail.position = Vector3(0, 0.07, 0.28)
 	var particle_mat := ParticleProcessMaterial.new()
+	particle_mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	particle_mat.emission_box_extents = Vector3(0.26, 0.04, 0.1)
 	particle_mat.direction = Vector3(0, 0.1, 1)
 	particle_mat.spread = 18.0
 	particle_mat.initial_velocity_min = 1.0
 	particle_mat.initial_velocity_max = 2.8
 	particle_mat.gravity = Vector3.ZERO
-	particle_mat.scale_min = 0.025
-	particle_mat.scale_max = 0.075
+	particle_mat.scale_min = 0.02
+	particle_mat.scale_max = 0.05
 	particle_mat.color = Color("338fff")
 	trail.process_material = particle_mat
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.12, 0.12)
+	quad.size = Vector2(0.07, 0.07)
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color("63b7ff")
 	m.emission_enabled = true

@@ -5,15 +5,18 @@ const CHUNK_LENGTH := 24.0
 const CHUNK_COUNT := 9
 const TRACK_WIDTH := 9.6
 const LANES := [-2.8, 0.0, 2.8]
-# Overall brightness: exposure and both bloom gains sit 20% below
+# Overall brightness: exposure and both bloom gains sit 10% below
 # the values device testing first approved (exposure 1.05, intensity
-# 0.85, response 1.25) - the scene still read too bright overall.
-const GLOW_STRENGTH := 0.68
+# 0.85, response 1.25). A 20% cut went too far - glow response is
+# applied squared in the gather pass, so halos lost roughly 60% of
+# their energy and read as unlit. Halfway back restores the halos
+# while keeping the scene calmer than the original tuning.
+const GLOW_STRENGTH := 0.77
 const GLOW_THRESHOLD := 0.3
-const GLOW_RESPONSE := 1.0
+const GLOW_RESPONSE := 1.12
 const GLOW_BLOOM := 0.08
 const GLOW_LEVELS := [0.7, 0.9, 1.0, 1.0, 0.9, 0.8, 0.6]
-const TONEMAP_EXPOSURE := 0.84
+const TONEMAP_EXPOSURE := 0.95
 const GLYPH_EMISSION := 2.2
 # Near-camera bloom control. Godot's glow pass is screen-space and has
 # no distance term, so emissive geometry that sweeps past the lens
