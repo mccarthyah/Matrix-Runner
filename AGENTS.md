@@ -8,23 +8,32 @@ Use `assets/game_config.json` for the shared roster, unlock policy, camera and
 input settings. Preserve the original model assets and animation bake tests.
 Model GLBs embed their textures (`gltf/embedded_image_handling=3` in their
 `.import` files). The GLB artwork decodes to 24-bit RGB images, which Metal
-(MoltenVK on iOS/macOS) cannot sample — the renderer substitutes a white
-texture, so textured models came out plain white in Godot builds while
-three.js (which converts internally) showed them fine. `player.gd`
-therefore rebinds every model texture as an RGBA8 ImageTexture with
+(MoltenVK on iOS/macOS) cannot sample — there is no R8G8B8 pixel format —
+so `player.gd` rebinds every model texture as an RGBA8 ImageTexture with
 mipmaps at build time; do not remove that sanitising step. The parity
 test asserts every roster character's albedos stay decodable, RGBA8,
 and real artwork.
-Texture format alone was not the whole story: the operative GLB also
-carries TEXCOORD_1/TEXCOORD_2 sets, which Godot stores as UV2 and
-CUSTOM0 vertex attributes. No material map reads them (all textures
-sample the primary UVs), but their presence breaks texture sampling
-on Metal/MoltenVK — the operative stayed flat white after the RGBA8
-fix while the single-UV-set police bot textured correctly. `player.gd`
-therefore also rebuilds imported surfaces without UV2/custom
-attributes at build time; do not remove that normalising step either.
-The parity test asserts the stripped vertex layout per character.
-Godot loads animation-only menu tracks onto each character's named skeleton.
+The plain-white models on device, however, were caused by material
+processing, not textures: `player.gd` used to force white emission
+sampled from each material's albedo (0.48), which blew the human
+characters out to flat white (the robot's authored emissive look
+masked the same wash). A build-29 diagnostic proved it — operative
+with the override disabled textured correctly. Emission now stays
+exactly as authored in the GLBs, as in the web edition; the parity
+test asserts no material's emission texture is its albedo.
+Menu idle: `tools/make_menu_idle.mjs` bakes the Mixamo idle onto each
+rig; its rest-alignment must measure limb directions from the
+successor bone by role key (arm->forearm, upleg->leg, ...). Picking
+the first bone child instead silently produced identity alignment
+(zero-length/twist-axis directions), so the baked clips held both
+human rigs in their T bind pose and only the robot (arms already
+down at rest) looked right. In Godot, `_attach_menu_idle` must
+retarget the clip in world space (evaluate source world rotations,
+solve bone locals top-down with a rest-measured frame alignment) —
+node-local rotations pasted onto bones verbatim pose the human
+rigs wrong because bone local frames differ from node frames. The
+parity test asserts the menu idle lowers the right arm below 65
+degrees from vertical on every character.
 Do not reintroduce mesh readbacks inside per-vertex skin sampling.
 
 Run `npm test` and `npm run build` in `web/`, and run:

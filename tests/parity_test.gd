@@ -73,17 +73,17 @@ func _run() -> void:
 		var largest_albedo: Texture2D = null
 		for mesh_instance in player.model_meshes:
 			for surface in mesh_instance.mesh.get_surface_count():
-				# Extra UV/custom vertex attributes (the operative GLB's
-				# TEXCOORD_1/2) break texture sampling on Metal/MoltenVK
-				# even though no material map reads them; the player
-				# must strip them to the single-UV-set layout.
-				const EXTRA_ATTRIBUTES := Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_CUSTOM0 | Mesh.ARRAY_FORMAT_CUSTOM1 | Mesh.ARRAY_FORMAT_CUSTOM2 | Mesh.ARRAY_FORMAT_CUSTOM3
-				assert((mesh_instance.mesh.surface_get_format(surface) & EXTRA_ATTRIBUTES) == 0,
-					"GPU-safe vertex layout: " + entry.id)
 				var material := mesh_instance.get_active_material(surface) as StandardMaterial3D
 				if material == null or material.albedo_texture == null:
 					continue
 				textured += 1
+				# Emission must stay as authored in the GLB. Forcing
+				# white emission sampled from the albedo rendered the
+				# human characters flat white on device (build-29
+				# diagnostic); the robot's authored emissive map is a
+				# different texture, so this never trips on it.
+				assert(not (material.emission_enabled and material.emission_texture == material.albedo_texture),
+					"No emission-from-albedo override: " + entry.id)
 				# The bound texture may be the GLB-embedded image or the
 				# player's GPU-safe runtime copy of it; what it must
 				# never be is an extracted standalone image file.
@@ -117,6 +117,26 @@ func _run() -> void:
 		for frame in 20:
 			player.tick(1.0 / 30.0, 0.0)
 		assert(initial_pose.angle_to(player.skeleton.get_bone_pose_rotation(bone)) > 0.001, "Menu actually animates the rig: " + entry.id)
+		# The menu idle must pose the character, not leave the rig in its
+		# T-shaped bind pose: the right upper arm must hang well below
+		# horizontal while MenuIdle plays. (Node-local clip rotations
+		# pasted onto bones verbatim left both human rigs T-posed; the
+		# world-space retarget in _attach_menu_idle is what lowers them.)
+		var arm_bone := -1
+		var forearm_bone := -1
+		for index in player.skeleton.get_bone_count():
+			var normalized: String = player._normalized_bone_name(player.skeleton.get_bone_name(index))
+			if not ("right" in normalized or normalized.begins_with("r")):
+				continue
+			if "forearm" in normalized:
+				forearm_bone = index
+			elif "arm" in normalized and not "hand" in normalized:
+				arm_bone = index
+		assert(arm_bone >= 0 and forearm_bone >= 0, "Arm bones found: " + entry.id)
+		var arm_direction: Vector3 = (player.skeleton.get_bone_global_pose(forearm_bone).origin
+			- player.skeleton.get_bone_global_pose(arm_bone).origin).normalized()
+		assert(arm_direction.angle_to(Vector3.DOWN) < deg_to_rad(65.0),
+			"Menu idle lowers the arms (no T-pose): " + entry.id + " at " + str(rad_to_deg(arm_direction.angle_to(Vector3.DOWN))))
 		scene.start_run()
 		assert(not player.menu_presentation and player.menu_yaw > 1.0, "Run turns away smoothly")
 		for frame in 120:

@@ -105,7 +105,6 @@ var model_height := 0.0
 var model_triangles := 0
 var model_scale := 1.0
 var _sanitized_textures := {}
-var _normalized_meshes := {}
 
 func _ready() -> void:
 	_build_materials()
@@ -328,26 +327,7 @@ func _build_runner() -> void:
 
 const TEXTURE_SLOTS := ["albedo_texture", "metallic_texture", "roughness_texture", "normal_texture", "ao_texture", "emission_texture"]
 
-## TEMPORARY device diagnostic (remove once textures are confirmed):
-## operative keeps its GLB textures with emission-from-albedo off,
-## yiqi gets a runtime-generated checker albedo with emission off,
-## police-bot is the untouched control. Which of the three renders
-## textured on device isolates where sampling actually breaks.
-const TEXTURE_DIAGNOSTIC := true
 
-var _diagnostic_checker: Texture2D
-
-func _diagnostic_checker_texture() -> Texture2D:
-	if _diagnostic_checker != null:
-		return _diagnostic_checker
-	var image := Image.create(256, 256, false, Image.FORMAT_RGBA8)
-	for y in 256:
-		for x in 256:
-			var cell := (x / 32 + y / 32) % 2 == 0
-			image.set_pixel(x, y, Color(0.9, 0.15, 0.6) if cell else Color(0.05, 0.8, 0.95))
-	image.generate_mipmaps()
-	_diagnostic_checker = ImageTexture.create_from_image(image)
-	return _diagnostic_checker
 
 ## The GLB artwork decodes to 24-bit RGB images, which Metal (via
 ## MoltenVK on iOS/macOS) cannot sample — there is no R8G8B8 pixel
@@ -379,47 +359,6 @@ func _sanitize_material_textures(material: StandardMaterial3D) -> void:
 		var texture: Texture2D = material.get(slot)
 		if texture != null:
 			material.set(slot, _sanitize_texture(texture))
-
-## The operative GLB carries TEXCOORD_1 and TEXCOORD_2 on top of the
-## primary UV set; Godot stores those as the mesh's UV2 and CUSTOM0
-## vertex attributes. No material map reads them (every texture samples
-## the primary UVs — the importer's AO/emission-on-UV2 flags are unset
-## and the extra sets are copies of UV1), and three.js ignores them,
-## but on Metal/MoltenVK their presence breaks texture sampling for
-## the whole mesh: the operative rendered flat white while the
-## single-UV-set robot textured correctly. Rebuild each imported
-## surface without the dead attributes so every character uploads
-## with the robot's known-good vertex layout. Skin, bones, weights,
-## tangents and materials are preserved verbatim.
-func _normalize_imported_mesh(mesh: Mesh) -> Mesh:
-	if mesh == null:
-		return mesh
-	var key := mesh.get_instance_id()
-	if _normalized_meshes.has(key):
-		return _normalized_meshes[key]
-	var result := mesh
-	var array_mesh := mesh as ArrayMesh
-	if array_mesh != null and array_mesh.get_blend_shape_count() == 0:
-		const EXTRA_ATTRIBUTES := Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_CUSTOM0 | Mesh.ARRAY_FORMAT_CUSTOM1 | Mesh.ARRAY_FORMAT_CUSTOM2 | Mesh.ARRAY_FORMAT_CUSTOM3
-		var needs_rebuild := false
-		for surface in array_mesh.get_surface_count():
-			if (array_mesh.surface_get_format(surface) & EXTRA_ATTRIBUTES) != 0:
-				needs_rebuild = true
-				break
-		if needs_rebuild:
-			var rebuilt := ArrayMesh.new()
-			for surface in array_mesh.get_surface_count():
-				var arrays := array_mesh.surface_get_arrays(surface)
-				arrays[Mesh.ARRAY_TEX_UV2] = null
-				for custom in [Mesh.ARRAY_CUSTOM0, Mesh.ARRAY_CUSTOM1, Mesh.ARRAY_CUSTOM2, Mesh.ARRAY_CUSTOM3]:
-					arrays[custom] = null
-				rebuilt.add_surface_from_arrays(array_mesh.surface_get_primitive_type(surface), arrays)
-				var material := array_mesh.surface_get_material(surface)
-				if material != null:
-					rebuilt.surface_set_material(rebuilt.get_surface_count() - 1, material)
-			result = rebuilt
-	_normalized_meshes[key] = result
-	return result
 
 func _build_imported_runner() -> bool:
 	var entry := GameConfig.character(character_id)
@@ -477,7 +416,6 @@ func _build_imported_runner() -> bool:
 	for node in model.find_children("*", "MeshInstance3D", true, false):
 		if node is MeshInstance3D:
 			model_meshes.append(node)
-			node.mesh = _normalize_imported_mesh(node.mesh)
 			mesh_arrays[node.get_instance_id()] = node.mesh.surface_get_arrays(0)
 			var arrays: Array = mesh_arrays[node.get_instance_id()]
 			var indices = arrays[Mesh.ARRAY_INDEX]
@@ -490,20 +428,15 @@ func _build_imported_runner() -> bool:
 					_sanitize_material_textures(material)
 					material.roughness = maxf(0.9, material.roughness)
 					material.metallic = minf(0.45, material.metallic)
-					if TEXTURE_DIAGNOSTIC and character_id == "yiqi" and material.albedo_texture != null:
-						# Bisect: a texture built at runtime, known-good
-						# RGBA8 with mipmaps, on this model's own mesh.
-						material.albedo_texture = _diagnostic_checker_texture()
-					if TEXTURE_DIAGNOSTIC and (character_id == "operative" or character_id == "yiqi"):
-						# Bisect: no emission-from-albedo, so any white
-						# on device is the albedo sampling itself.
-						material.emission_enabled = false
-						material.emission_texture = null
-					elif material.albedo_texture != null:
-						material.emission_enabled = true
-						material.emission = Color.WHITE
-						material.emission_texture = material.albedo_texture
-						material.emission_energy_multiplier = 0.48
+					# Emission stays exactly as authored in the GLB.
+					# An earlier emission-from-albedo override (white
+					# emission sampled from the albedo at 0.48) rendered
+					# the human characters flat white on device — the
+					# build-29 diagnostic proved it: with the override
+					# disabled the operative textured correctly, while
+					# the robot (whose authored emissive map carried
+					# its look) had masked the same wash. The web
+					# edition uses the authored materials too.
 	var skeletons := model.find_children("*", "Skeleton3D", true, false)
 	if not skeletons.is_empty():
 		skeleton = skeletons[0]
@@ -566,8 +499,18 @@ func _normalized_bone_name(value: String) -> String:
 	return result
 
 func _attach_menu_idle() -> void:
-	# The animation-only GLBs have transform tracks on ordinary nodes. Map
-	# those nodes onto the same named bones in the imported character rig.
+	# The animation-only GLBs carry transform tracks on ordinary nodes in
+	# the character's node hierarchy (the same clips drive the web menu,
+	# where three.js applies them to like-named bone nodes directly).
+	# Pasting those node-local rotations onto Skeleton3D bones verbatim
+	# is wrong: a bone's local frame is not its namesake node's frame.
+	# The robot's frames happen to coincide, so only it idled; the two
+	# human rigs stayed in their T-shaped bind pose. Retarget in world
+	# space instead: evaluate the source clip's global bone rotations,
+	# then solve each bone's local rotation top-down in skeleton space.
+	# One constant alignment, measured between the two hierarchies at
+	# rest, carries the source frame onto the skeleton frame, so the
+	# rest pose maps to itself exactly on every rig.
 	if animation_player.has_animation("MenuIdle"):
 		return
 	var entry := GameConfig.character(character_id)
@@ -579,21 +522,145 @@ func _attach_menu_idle() -> void:
 	if players.is_empty() or not players[0].has_animation("MenuIdle"):
 		source.free()
 		return
-	var clip := players[0].get_animation("MenuIdle").duplicate() as Animation
-	var skeleton_path := animation_player.get_node(animation_player.root_node).get_path_to(skeleton)
-	for track in range(clip.get_track_count() - 1, -1, -1):
-		var path := clip.track_get_path(track)
-		var name := str(path.get_name(path.get_name_count() - 1))
-		var bone := -1
-		for index in skeleton.get_bone_count():
-			if _normalized_bone_name(skeleton.get_bone_name(index)) == _normalized_bone_name(name):
-				bone = index
-				break
-		if bone < 0:
-			clip.remove_track(track)
+	var source_clip: Animation = players[0].get_animation("MenuIdle")
+
+	# Source nodes in parent-first order, with rest locals and tracks.
+	var nodes: Array = []
+	var node_by_name := {}
+	var stack: Array = [source]
+	while not stack.is_empty():
+		var node := stack.pop_back() as Node
+		if node is Node3D:
+			var node_3d := node as Node3D
+			var record := {
+				"node": node_3d,
+				"name": node_3d.name,
+				"parent": null,
+				"rest_local": node_3d.transform.basis.orthonormalized().get_rotation_quaternion(),
+				"rest_position": node_3d.position,
+				"rotation_track": -1,
+				"position_track": -1,
+				"global_rest": Quaternion.IDENTITY,
+				"bone": -1,
+			}
+			var parent := node_3d.get_parent()
+			while parent != null and not node_by_name.has(parent.get_instance_id()):
+				parent = parent.get_parent()
+			if parent != null:
+				record.parent = node_by_name[parent.get_instance_id()]
+			nodes.append(record)
+			node_by_name[node_3d.get_instance_id()] = record
+			if not node_by_name.has("name:" + node_3d.name):
+				node_by_name["name:" + node_3d.name] = record
+		for child in node.get_children():
+			stack.append(child)
+	for record in nodes:
+		if record.parent != null:
+			record.global_rest = (record.parent.global_rest as Quaternion) * record.rest_local
 		else:
-			clip.track_set_path(track, NodePath(str(skeleton_path) + ":" + skeleton.get_bone_name(bone)))
+			record.global_rest = record.rest_local
+	for track in source_clip.get_track_count():
+		var path := source_clip.track_get_path(track)
+		var record = node_by_name.get("name:" + str(path.get_name(path.get_name_count() - 1)))
+		if record == null:
+			continue
+		if source_clip.track_get_type(track) == Animation.TYPE_ROTATION_3D:
+			record.rotation_track = track
+		elif source_clip.track_get_type(track) == Animation.TYPE_POSITION_3D:
+			record.position_track = track
+
+	# Name-match nodes onto skeleton bones, as before.
+	for record in nodes:
+		for index in skeleton.get_bone_count():
+			if _normalized_bone_name(skeleton.get_bone_name(index)) == _normalized_bone_name(record.name):
+				record.bone = index
+				break
+	var mapped: Array = nodes.filter(func(record): return record.bone >= 0 and record.rotation_track >= 0)
+	if mapped.is_empty():
+		source.free()
+		return
+
+	# Frame alignment from the highest mapped bone (closest to the root).
+	var reference = mapped[0]
+	for record in mapped:
+		var depth := 0
+		var cursor = record.parent
+		while cursor != null:
+			depth += 1
+			cursor = cursor.parent
+		record["depth"] = depth
+		if depth < int(reference.get("depth", 1 << 30)):
+			reference = record
+	var alignment := skeleton.get_bone_global_rest(reference.bone).basis.orthonormalized().get_rotation_quaternion() \
+		* (reference.global_rest as Quaternion).inverse()
+
+	# Bones in parent-first order for the top-down local solve.
+	var bone_order: Array = []
+	for index in skeleton.get_bone_count():
+		bone_order.append(index)
+	bone_order.sort_custom(func(a: int, b: int) -> bool:
+		var depth_a := 0
+		var parent_a := skeleton.get_bone_parent(a)
+		while parent_a >= 0:
+			depth_a += 1
+			parent_a = skeleton.get_bone_parent(parent_a)
+		var depth_b := 0
+		var parent_b := skeleton.get_bone_parent(b)
+		while parent_b >= 0:
+			depth_b += 1
+			parent_b = skeleton.get_bone_parent(parent_b)
+		return depth_a < depth_b)
+
+	var skeleton_path := animation_player.get_node(animation_player.root_node).get_path_to(skeleton)
+	var clip := Animation.new()
+	clip.length = source_clip.length
 	clip.loop_mode = Animation.LOOP_LINEAR
+	var rotation_tracks := {}
+	var position_tracks := {}
+	for record in mapped:
+		var track := clip.add_track(Animation.TYPE_ROTATION_3D)
+		clip.track_set_path(track, NodePath(str(skeleton_path) + ":" + skeleton.get_bone_name(record.bone)))
+		rotation_tracks[record.bone] = track
+		if record.position_track >= 0:
+			var position_track := clip.add_track(Animation.TYPE_POSITION_3D)
+			clip.track_set_path(position_track, NodePath(str(skeleton_path) + ":" + skeleton.get_bone_name(record.bone)))
+			position_tracks[record.bone] = position_track
+
+	# Resample: the bakes are 30 fps keyframe streams, so sample at 30 fps.
+	var frame_count := maxi(2, int(ceil(source_clip.length * 30.0)) + 1)
+	for frame in frame_count:
+		var time := minf(float(frame) / 30.0, source_clip.length)
+		var node_globals := {}
+		for record in nodes:
+			var local: Quaternion = record.rest_local
+			if record.rotation_track >= 0:
+				local = source_clip.rotation_track_interpolate(record.rotation_track, time)
+			node_globals[record.node.get_instance_id()] = local if record.parent == null \
+				else (node_globals[record.parent.node.get_instance_id()] as Quaternion) * local
+		var bone_globals := {}
+		for index in bone_order:
+			var parent := skeleton.get_bone_parent(index)
+			var parent_global: Quaternion = bone_globals.get(parent, Quaternion.IDENTITY)
+			var record = null
+			for candidate in mapped:
+				if candidate.bone == index:
+					record = candidate
+					break
+			if record != null:
+				bone_globals[index] = alignment * (node_globals[record.node.get_instance_id()] as Quaternion)
+				var local_rotation: Quaternion = bone_globals[index] if parent < 0 \
+					else parent_global.inverse() * bone_globals[index]
+				clip.rotation_track_insert_key(rotation_tracks[index], time, local_rotation)
+				if position_tracks.has(index):
+					var animated_position: Vector3 = source_clip.position_track_interpolate(record.position_track, time)
+					var rest_position: Vector3 = skeleton.get_bone_rest(index).origin
+					clip.position_track_insert_key(position_tracks[index], time,
+						rest_position + (animated_position - (record.rest_position as Vector3)))
+			elif parent >= 0:
+				bone_globals[index] = parent_global * skeleton.get_bone_rest(index).basis.orthonormalized().get_rotation_quaternion()
+			else:
+				bone_globals[index] = skeleton.get_bone_global_rest(index).basis.orthonormalized().get_rotation_quaternion()
+
 	# PackedScene instances share animation resources. Keep a private library
 	# so selecting a character repeatedly never mutates the cached import.
 	var library := animation_player.get_animation_library("").duplicate() as AnimationLibrary

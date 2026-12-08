@@ -141,17 +141,38 @@ function rigHeight(rest, bones) {
   return Math.max(...ys) - Math.min(...ys) || 1;
 }
 
-/** Shortest-arc alignment from the target bone's rest limb direction onto the source's. */
-function restAlignment(sourceBone, targetBone, sourceRest, targetRest) {
-  const sourceChild = sourceBone.children.find((child) => child.isBone);
-  const targetChild = targetBone.children.find((child) => child.isBone);
-  if (!sourceChild || !targetChild) return new THREE.Quaternion();
-  const sourceDir = sourceRest.get(sourceChild).position.clone()
-    .sub(sourceRest.get(sourceBone).position).normalize();
-  const targetDir = targetRest.get(targetChild).position.clone()
-    .sub(targetRest.get(targetBone).position).normalize();
-  if (sourceDir.lengthSq() < 0.5 || targetDir.lengthSq() < 0.5) return new THREE.Quaternion();
-  return new THREE.Quaternion().setFromUnitVectors(targetDir, sourceDir);
+/** The next bone along each aligned limb, by shared role key. */
+const SUCCESSOR_PART = {
+  arm: 'forearm', forearm: 'hand', upleg: 'leg', leg: 'foot', foot: 'toebase',
+};
+
+function successorKey(key) {
+  const side = key.startsWith('left') ? 'left' : 'right';
+  const part = SUCCESSOR_PART[key.slice(side.length)];
+  return part ? side + part : null;
+}
+
+/**
+ * Shortest-arc alignment from the target bone's rest limb direction onto
+ * the source's. The limb direction must come from the successor bone
+ * (arm -> forearm, upleg -> leg, ...), looked up by role: picking the
+ * first bone child instead is rig-dependent - on the Mixamo source the
+ * first child of an arm bone sits at the same origin (zero-length
+ * direction, alignment silently identity), and on the RPM rig the
+ * first child points down the arm's twist axis. With identity
+ * alignment the retarget degenerated to rest-pose locals, which is
+ * why the baked idles held both human rigs in their T bind pose and
+ * only the robot (same rig family as the source, arms already down
+ * at rest) looked right.
+ */
+function restAlignment(sourceNext, targetNext, sourceBone, targetBone, sourceRest, targetRest) {
+  if (!sourceNext || !targetNext) return new THREE.Quaternion();
+  const sourceDir = sourceRest.get(sourceNext).position.clone()
+    .sub(sourceRest.get(sourceBone).position);
+  const targetDir = targetRest.get(targetNext).position.clone()
+    .sub(targetRest.get(targetBone).position);
+  if (sourceDir.lengthSq() < 1e-10 || targetDir.lengthSq() < 1e-10) return new THREE.Quaternion();
+  return new THREE.Quaternion().setFromUnitVectors(targetDir.normalize(), sourceDir.normalize());
 }
 
 function bakeMenuIdle({ sourceObject, sourceClip, target }) {
@@ -166,16 +187,25 @@ function bakeMenuIdle({ sourceObject, sourceClip, target }) {
     const key = boneKey(bone.name);
     if (!sourceByKey.has(key)) sourceByKey.set(key, bone);
   }
+  const targetByKey = new Map();
+  for (const bone of targetBones) {
+    const key = boneKey(bone.name);
+    if (!targetByKey.has(key)) targetByKey.set(key, bone);
+  }
   const mapping = new Map(); // target bone -> { source, alignment }
   for (const bone of targetBones) {
     const key = boneKey(bone.name);
     const source = sourceByKey.get(key);
     if (!source) continue;
+    const next = successorKey(key);
     mapping.set(bone, {
       source,
       key,
       alignment: ALIGNED_KEYS.has(key)
-        ? restAlignment(source, bone, sourceRest, targetRest)
+        ? restAlignment(
+          next ? sourceByKey.get(next) : null,
+          next ? targetByKey.get(next) : null,
+          source, bone, sourceRest, targetRest)
         : new THREE.Quaternion(),
     });
   }
