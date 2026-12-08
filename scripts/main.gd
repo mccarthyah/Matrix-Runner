@@ -1704,6 +1704,22 @@ func _run_smoke_test() -> void:
 	assert(is_equal_approx(world.atmosphere.glow_bloom, 0.08))
 	assert(is_equal_approx(world.atmosphere.tonemap_exposure, 1.05))
 	assert(is_equal_approx(float(world.atmosphere.get("glow_levels/4")), 1.0))
+	# Near-camera bloom fade: distant geometry keeps full emission,
+	# geometry at the camera plane drops to the floor.
+	assert(is_equal_approx(world.near_glow_scale(-40.0), 1.0))
+	assert(is_equal_approx(world.near_glow_scale(12.5), 0.3))
+	world.advance(0.0, 0.0)
+	var nearest_chunk := 0
+	var farthest_chunk := 0
+	for i in world.chunks.size():
+		if world.chunks[i].position.z > world.chunks[nearest_chunk].position.z:
+			nearest_chunk = i
+		if world.chunks[i].position.z < world.chunks[farthest_chunk].position.z:
+			farthest_chunk = i
+	var near_chunk_edge := world.chunk_materials[nearest_chunk]["edge"] as StandardMaterial3D
+	var far_chunk_edge := world.chunk_materials[farthest_chunk]["edge"] as StandardMaterial3D
+	assert(near_chunk_edge.emission_energy_multiplier < 1.0, "Chunk at the camera has faded neon")
+	assert(is_equal_approx(far_chunk_edge.emission_energy_multiplier, 2.8), "Distant chunk keeps full neon")
 	assert(is_equal_approx(player.ring.material_override.albedo_color.a, 0.75))
 	assert(is_equal_approx(player.powerup_ring_mat.albedo_color.a, 0.75))
 	var glowing_rain: StandardMaterial3D = world.rain_maps[0].materials[2]
@@ -1713,6 +1729,10 @@ func _run_smoke_test() -> void:
 	assert(is_equal_approx(glowing_barrier.danger_mat.emission_energy_multiplier, 1.8))
 	assert(glowing_barrier.danger_mat.emission == Color("b48cff"))
 	assert(glowing_barrier.visual.get_children().any(func(child): return child is Label3D and child.modulate.r > 1.0))
+	# Once past the player the same barrier must stop blooming into
+	# the camera (full glow is kept throughout the approach).
+	glowing_barrier.advance(40.0, 0.016)
+	assert(glowing_barrier.danger_mat.emission_energy_multiplier < 1.1 and glowing_barrier.danger_mat.emission_energy_multiplier > 0.3, "Passed obstacles fade near the camera")
 	_clear_entities()
 	# A same-lane shard must be collected exactly once.
 	player.lane = 1
