@@ -7,6 +7,10 @@ const TRACK_WIDTH := 9.6
 const LANES := [-2.8, 0.0, 2.8]
 const GLOW_STRENGTH := 0.85
 const GLOW_THRESHOLD := 0.3
+const GLOW_RESPONSE := 1.25
+const GLOW_BLOOM := 0.08
+const GLOW_LEVELS := [0.7, 0.9, 1.0, 1.0, 0.9, 0.8, 0.6]
+const TONEMAP_EXPOSURE := 1.05
 const GLYPH_EMISSION := 2.2
 const AREA_PROFILES := [
 	{"name": "NEON CAUSEWAY", "code": "SECTOR 07", "accent": "2b8cff", "window": "1d78d1", "dim": "164b8c", "fog": "050d22", "background": "01040d"},
@@ -154,12 +158,22 @@ func _build_environment() -> void:
 	env.ambient_light_color = Color("1b4f87")
 	env.ambient_light_energy = 0.42
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_exposure = TONEMAP_EXPOSURE
 	# Emissive glyphs, halos, signs, and obstacle trim share the neon bloom.
+	# Match the web edition's UnrealBloom composite: additive blending
+	# (Godot's default Screen blend saturates toward white and reads far
+	# weaker), a response above 1.0 (glow_strength is applied squared in
+	# the gather pass), a small bloom floor so mid-bright neon halos too,
+	# and level strengths weighted toward the wide levels that give the
+	# web's 0.55-radius spread.
 	env.glow_enabled = true
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	env.glow_intensity = GLOW_STRENGTH
-	env.glow_strength = 1.0
-	env.glow_bloom = 0.0
+	env.glow_strength = GLOW_RESPONSE
+	env.glow_bloom = GLOW_BLOOM
 	env.glow_hdr_threshold = GLOW_THRESHOLD
+	for level in GLOW_LEVELS.size():
+		env.set("glow_levels/%d" % (level + 1), GLOW_LEVELS[level])
 	env.fog_enabled = true
 	env.fog_light_color = Color("050d22")
 	env.fog_light_energy = 0.55
