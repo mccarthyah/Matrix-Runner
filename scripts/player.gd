@@ -328,6 +328,27 @@ func _build_runner() -> void:
 
 const TEXTURE_SLOTS := ["albedo_texture", "metallic_texture", "roughness_texture", "normal_texture", "ao_texture", "emission_texture"]
 
+## TEMPORARY device diagnostic (remove once textures are confirmed):
+## operative keeps its GLB textures with emission-from-albedo off,
+## yiqi gets a runtime-generated checker albedo with emission off,
+## police-bot is the untouched control. Which of the three renders
+## textured on device isolates where sampling actually breaks.
+const TEXTURE_DIAGNOSTIC := true
+
+var _diagnostic_checker: Texture2D
+
+func _diagnostic_checker_texture() -> Texture2D:
+	if _diagnostic_checker != null:
+		return _diagnostic_checker
+	var image := Image.create(256, 256, false, Image.FORMAT_RGBA8)
+	for y in 256:
+		for x in 256:
+			var cell := (x / 32 + y / 32) % 2 == 0
+			image.set_pixel(x, y, Color(0.9, 0.15, 0.6) if cell else Color(0.05, 0.8, 0.95))
+	image.generate_mipmaps()
+	_diagnostic_checker = ImageTexture.create_from_image(image)
+	return _diagnostic_checker
+
 ## The GLB artwork decodes to 24-bit RGB images, which Metal (via
 ## MoltenVK on iOS/macOS) cannot sample — there is no R8G8B8 pixel
 ## format — so the renderer substitutes a white texture and the models
@@ -469,7 +490,16 @@ func _build_imported_runner() -> bool:
 					_sanitize_material_textures(material)
 					material.roughness = maxf(0.9, material.roughness)
 					material.metallic = minf(0.45, material.metallic)
-					if material.albedo_texture != null:
+					if TEXTURE_DIAGNOSTIC and character_id == "yiqi" and material.albedo_texture != null:
+						# Bisect: a texture built at runtime, known-good
+						# RGBA8 with mipmaps, on this model's own mesh.
+						material.albedo_texture = _diagnostic_checker_texture()
+					if TEXTURE_DIAGNOSTIC and (character_id == "operative" or character_id == "yiqi"):
+						# Bisect: no emission-from-albedo, so any white
+						# on device is the albedo sampling itself.
+						material.emission_enabled = false
+						material.emission_texture = null
+					elif material.albedo_texture != null:
 						material.emission_enabled = true
 						material.emission = Color.WHITE
 						material.emission_texture = material.albedo_texture
