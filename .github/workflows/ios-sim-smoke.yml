@@ -57,6 +57,7 @@ jobs:
       - name: Build the app for the iOS Simulator
         run: |
           set -euo pipefail
+          set +e
           xcodebuild build \
             -project "$XCODEPROJ" \
             -scheme ios \
@@ -64,7 +65,21 @@ jobs:
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath /tmp/derived \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tail -15
+            CODE_SIGNING_ALLOWED=NO > /tmp/xcodebuild.log 2>&1
+          status=$?
+          set -e
+          tail -15 /tmp/xcodebuild.log
+          if [ "$status" -ne 0 ]; then
+            python3 - <<'PYEOF'
+          lines = open('/tmp/xcodebuild.log', errors='replace').read().splitlines()
+          picks = [l for l in lines if ('error:' in l or 'BUILD FAILED' in l
+              or 'Undefined symbol' in l or 'not found' in l or 'ld:' in l
+              or 'ARCHS' in l or 'VALID_ARCHS' in l or 'slice' in l.lower())][:30]
+          msg = '\n'.join(picks) or '\n'.join(lines[-30:])
+          print('::error::xcodebuild for simulator failed:%0A' + msg.replace('%', '%25').replace('\n', '%0A').replace('\r', '%0D'))
+          PYEOF
+            exit "$status"
+          fi
           APP_PATH="$(find /tmp/derived -name '*.app' -type d | head -1)"
           test -n "$APP_PATH"
           echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
