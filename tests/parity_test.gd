@@ -73,6 +73,13 @@ func _run() -> void:
 		var largest_albedo: Texture2D = null
 		for mesh_instance in player.model_meshes:
 			for surface in mesh_instance.mesh.get_surface_count():
+				# Extra UV/custom vertex attributes (the operative GLB's
+				# TEXCOORD_1/2) break texture sampling on Metal/MoltenVK
+				# even though no material map reads them; the player
+				# must strip them to the single-UV-set layout.
+				const EXTRA_ATTRIBUTES := Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_CUSTOM0 | Mesh.ARRAY_FORMAT_CUSTOM1 | Mesh.ARRAY_FORMAT_CUSTOM2 | Mesh.ARRAY_FORMAT_CUSTOM3
+				assert((mesh_instance.mesh.surface_get_format(surface) & EXTRA_ATTRIBUTES) == 0,
+					"GPU-safe vertex layout: " + entry.id)
 				var material := mesh_instance.get_active_material(surface) as StandardMaterial3D
 				if material == null or material.albedo_texture == null:
 					continue
