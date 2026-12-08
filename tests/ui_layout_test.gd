@@ -71,13 +71,13 @@ func _run() -> void:
 		if child is Button:
 			_assert_rect(child.get_global_rect(), root.get_visible_rect(), "portrait touch control " + child.text)
 	# Rotating back must restore the landscape layout just as directly,
-	# including its deliberate tighter-than-web zoom.
+	# including the shared web camera framing.
 	root.size = Vector2i(1280, 720)
 	await process_frame
 	await process_frame
 	assert(not scene.portrait_layout, "landscape aspect restores the landscape layout")
-	assert(is_equal_approx(scene.camera_base_fov, 57.0), "landscape camera is the zoomed framing")
-	assert(is_equal_approx(scene.camera_back_distance, 7.4), "landscape chase camera sits closer")
+	assert(is_equal_approx(scene.camera_base_fov, 62.0), "landscape uses the shared camera framing")
+	assert(is_equal_approx(scene.camera_back_distance, 8.5), "landscape uses the shared chase distance")
 	assert(scene.hud.menu_sector.visible, "landscape restores the world annotations")
 	scene.queue_free()
 	await process_frame

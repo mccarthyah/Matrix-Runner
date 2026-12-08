@@ -19,7 +19,7 @@ import {
 } from './scene.js';
 import { SynthAudio } from './audio.js';
 import { loadProgress, saveProgress } from './storage.js';
-import { CAMERA, CHARACTERS, isUnlocked, characterById, licenseUrl } from './characters.js';
+import { CAMERA, INPUT, CHARACTERS, isUnlocked, characterById, licenseUrl } from './characters.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -169,7 +169,7 @@ function resetCourse() {
   world.setArea(0);
   updateAreaHUD();
   world.setForwardLimit(null);
-  camera.position.set(1.2, 4.8, 12.5);
+  camera.position.set(1.2, CAMERA.menu_height, CAMERA.menu_distance);
   camera.lookAt(0, 1.35, -7);
 }
 
@@ -982,7 +982,7 @@ function bindControls() {
     if (!pointerStart || pointerStart.id !== event.pointerId) return;
     const dx = event.clientX - pointerStart.x;
     const dy = event.clientY - pointerStart.y;
-    if (Math.hypot(dx, dy) > 50) {
+    if (Math.hypot(dx, dy) > INPUT.swipe_drag_threshold) {
       handleSwipe(dx, dy);
       pointerStart = null;
     }
@@ -1003,7 +1003,7 @@ function bindControls() {
 }
 
 function handleSwipe(dx, dy) {
-  if (state !== State.RUNNING || Math.hypot(dx, dy) < 24) return;
+  if (state !== State.RUNNING || Math.hypot(dx, dy) < INPUT.swipe_release_threshold) return;
   if (Math.abs(dx) > Math.abs(dy)) moveLane(dx > 0 ? 1 : -1);
   else if (dy < 0) jump();
   else slide();

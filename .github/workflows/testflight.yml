@@ -106,6 +106,13 @@ jobs:
             exit "$status"
           fi
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate gameplay and web feature parity before exporting
+        run: python3 tools/run_godot_checks.py --godot "$GODOT_BIN" --skip-import
+
       - name: Export the iOS Xcode project
         env:
           MARKETING_VERSION: ${{ inputs.marketing_version || '1.0.0' }}

@@ -1,0 +1,142 @@
+extends SceneTree
+## Exercises the actual Godot roster, then exports values for the JS comparison.
+
+const Main = preload("res://scripts/main.gd")
+const Player = preload("res://scripts/player.gd")
+const Config = preload("res://scripts/game_config.gd")
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _run() -> void:
+	var scene = load("res://scenes/main.tscn").instantiate()
+	scene.test_mode = true
+	root.add_child(scene)
+	scene.set_physics_process(false)
+	var constants: Dictionary = scene.get_script().get_script_constant_map()
+	constants.merge(scene.player.get_script().get_script_constant_map())
+	var numeric: Dictionary = {}
+	for key in constants:
+		if constants[key] is float or constants[key] is int or constants[key] is Array:
+			numeric[key] = constants[key]
+	var samples: Array = []
+	for y in [0.0, 0.85, 2.0]:
+		for velocity in [-15.0, 0.0, 11.5, 20.0]:
+			for support in [0.0, 0.85, -10000.0]:
+				var result := Player.step_vertical(y, velocity, false, 1.0 / 60.0, support)
+				samples.append({"y": y, "velocity": velocity, "support": support, "result": result})
+	var turns: Array = []
+	for turn in ["left", "right", "both"]:
+		for direction in [-1, 0, 1]:
+			for boost in [false, true]:
+				turns.append({"turn": turn, "direction": direction, "boost": boost, "result": scene._resolve_turn(turn, direction, boost)})
+	var death: Array = []
+	for reduced in [false, true]:
+		scene.reduced_motion = reduced
+		for elapsed in [0.0, 0.05, 0.12, 0.22, 0.5, 1.4]:
+			death.append({"reduced": reduced, "elapsed": elapsed, "scale": scene._death_slow_scale(elapsed)})
+	scene.reduced_motion = false
+	# Compare the actual spawned geometry with every web pattern. Lane choices
+	# are random per engine; compare the full shape multiset independently.
+	var patterns: Array = []
+	var kinds := ["barrier", "beam", "wall", "shard", "magnet", "boost", "ramp", "platform", "turn", "jumpPad", "runway"]
+	for pattern in 20:
+		scene._clear_entities()
+		scene.speed = 24.0
+		scene.row_index = 10 # A scheduled Magnet makes the high pickup deterministic.
+		scene._spawn_pattern(pattern)
+		var shapes: Array = []
+		for entity in scene.entities:
+			var kind: String = kinds[entity.kind]
+			var terrain: bool = kind in ["ramp", "platform", "jumpPad", "runway"]
+			var y: float = entity.position.y if kind in ["shard", "magnet", "boost"] else entity.section_height if terrain else 0.0
+			shapes.append([kind, entity.position.z, y, entity.section_length if terrain else 0.0, entity.section_start_height if kind == "ramp" else 0.0, entity.turn_direction])
+		patterns.append(shapes)
+		await process_frame
+	scene._clear_entities()
+	var roster: Array = []
+	for entry in Config.characters():
+		assert(scene._select_character(entry.id), "Character loads: " + entry.id)
+		var player = scene.player
+		assert(player.imported and player.character_id == entry.id)
+		assert(player.animation_player.has_animation("MenuIdle"), "Menu animation: " + entry.id)
+		assert(player.animation_name == "MenuIdle" and player.menu_presentation)
+		assert(is_equal_approx(player.menu_yaw, PI))
+		assert(player.visual.get_child_count() == 2, "Swaps leave one imported model and one hidden fallback")
+		var bounds: AABB = player._imported_bounds(true)
+		assert(absf(bounds.size.y - player.RUNNER_HEIGHT) < 0.001, "Menu height: " + entry.id + str(bounds))
+		assert(absf(bounds.position.y) < 0.001, "Menu feet grounded: " + entry.id + str(bounds))
+		var bone: int = player._find_bone("head_05")
+		assert(bone >= 0 and player._find_bone("spine3_03") >= 0)
+		var initial_pose: Quaternion = player.skeleton.get_bone_pose_rotation(bone)
+		for frame in 20:
+			player.tick(1.0 / 30.0, 0.0)
+		assert(initial_pose.angle_to(player.skeleton.get_bone_pose_rotation(bone)) > 0.001, "Menu actually animates the rig: " + entry.id)
+		scene.start_run()
+		assert(not player.menu_presentation and player.menu_yaw > 1.0, "Run turns away smoothly")
+		for frame in 120:
+			player.tick(1.0 / 60.0, 18.0)
+		assert(player.animation_name == "Run" and absf(player.menu_yaw) < 0.01)
+		for direction in [-1, 1]:
+			player.lane = 0 if direction < 0 else 2
+			player.position.x = player.LANE_X[player.lane]
+			player.slide()
+			for frame in 30:
+				player.tick(1.0 / 60.0, 18.0)
+			assert(player.animation_name == "SlideRight")
+			assert(player.slide_direction == direction and player.visual.scale.x * direction > 0.9)
+			var issues: Array = player.slide_contract_issues()
+			assert(issues.is_empty(), entry.id + " slide: " + str(issues))
+			player.tick(1.2, 18.0)
+			assert(player.visual.scale.x * direction > 0.9, "Slide exit keeps reflection")
+		player.jump()
+		player.tick(0.1, 18.0)
+		assert(player.animation_name == "Jump" and player.position.y > 0.5)
+		assert(player.magnet_target().is_finite() and player.head_world_position().is_finite())
+		player.update_powerup_effects(0.1, true, true, false)
+		assert(player.powerup_ring.visible)
+		scene.end_run()
+		assert(player.shatter_pieces.size() == 96, "Every rig supports death fragments")
+		scene.return_to_menu()
+		roster.append({"id": entry.id, "model": entry.model, "menu_idle": entry.menu_idle})
+	# Repeated switching back to the original must not accumulate ghost models.
+	assert(scene._select_character("operative"))
+	assert(scene.player.visual.get_child_count() == 2)
+	scene.start_run()
+	scene._handle_swipe(Vector2.ZERO)
+	scene._handle_swipe(Vector2(23, 0))
+	assert(scene.player.lane == 1 and not scene.player.is_sliding(), "Taps and tiny drags do not trigger actions")
+	scene._handle_swipe(Vector2(60, 0))
+	assert(scene.player.lane == 2)
+	scene.return_to_menu()
+	for size in [Vector2i(1280, 720), Vector2i(720, 1280), Vector2i(844, 390)]:
+		root.size = size
+		await process_frame
+		await process_frame
+		scene._apply_layout(size.y > size.x)
+		assert(is_equal_approx(scene.camera_base_fov, Config.data().camera.fov))
+		for button in scene.hud.character_buttons.values():
+			assert(root.get_visible_rect().encloses(button.get_global_rect()), "Roster fits " + str(size))
+		assert(root.get_visible_rect().encloses(scene.hud.character_credit.get_global_rect()))
+	# Check real save/load with an isolated filename, never the player's save.
+	var writer = Main.new()
+	writer.save_path = "user://neonfinity-parity-test.cfg"
+	writer.selected_character = "police-bot"
+	writer.total_shards = 123
+	writer._save()
+	var reader = Main.new()
+	reader.save_path = writer.save_path
+	reader._load_save()
+	assert(reader.selected_character == "police-bot" and reader.total_shards == 123)
+	DirAccess.remove_absolute(writer.save_path)
+	reader.free()
+	writer.free()
+	var report := {"constants": numeric, "camera": Config.data().camera, "input": Config.data().input, "roster": roster, "unlock_all": Config.data().unlock_all, "vertical": samples, "turns": turns, "death": death, "patterns": patterns}
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--contract-path="):
+			var file := FileAccess.open(argument.trim_prefix("--contract-path="), FileAccess.WRITE)
+			file.store_string(JSON.stringify(report, "  "))
+	scene.queue_free()
+	await process_frame
+	print("PARITY_TEST_PASS: roster/menu animation/switching/slide/jump/magnet/death/save/layout")
+	quit(0)

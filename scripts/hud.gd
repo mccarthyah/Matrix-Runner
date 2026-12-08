@@ -293,28 +293,49 @@ func apply_layout(portrait: bool) -> void:
 		menu_divider.offset_right = 510
 		menu_divider.offset_top = 0
 		menu_divider.offset_bottom = 0
-	# Fit the full roster, settings and credit in both orientations.
-	var top := maxf(100.0, (vp.y - 570.0) * 0.5)
+	# Use a portrait design viewport and touch-sized controls, rather than
+	# shrinking a 1280-wide desktop panel into a phone screen.
+	var scale_factor := 1.4 if portrait else 1.0
+	var content_width := vp.x - 108.0 if portrait else 372.0
+	var top := maxf(100.0, (vp.y - 570.0 * scale_factor) * 0.5)
+	var title_size := 84 if portrait else 58
+	menu_title_neon.add_theme_font_size_override("font_size", title_size)
+	menu_title_finity.add_theme_font_size_override("font_size", title_size)
 	menu_eyebrow.position = Vector2(54, top)
-	menu_title_neon.position = Vector2(47, top + 36)
-	menu_title_finity.position = Vector2(187, top + 36)
-	menu_rule.position = Vector2(54, top + 122)
-	menu_subtitle.position = Vector2(54, top + 140)
-	menu_start.position = Vector2(54, top + 220)
-	best_menu_label.position = Vector2(55, top + 290)
-	character_legend.position = Vector2(54, top + 322)
+	menu_title_neon.position = Vector2(47, top + 36 * scale_factor)
+	menu_title_finity.position = Vector2(47 + bold.get_string_size("NEON", HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x, top + 36 * scale_factor)
+	menu_rule.position = Vector2(54, top + 122 * scale_factor)
+	menu_subtitle.position = Vector2(54, top + 140 * scale_factor)
+	menu_subtitle.add_theme_font_size_override("font_size", 24 if portrait else 17)
+	menu_eyebrow.add_theme_font_size_override("font_size", 18 if portrait else 13)
+	menu_start.position = Vector2(54, top + 220 * scale_factor)
+	menu_start.size = Vector2(content_width, 80 if portrait else 56)
+	menu_start.add_theme_font_size_override("font_size", 23 if portrait else 16)
+	best_menu_label.position = Vector2(55, top + 290 * scale_factor)
+	best_menu_label.add_theme_font_size_override("font_size", 18 if portrait else 12)
+	character_legend.position = Vector2(54, top + 322 * scale_factor)
+	character_legend.add_theme_font_size_override("font_size", 17 if portrait else 11)
 	var index := 0
 	for button in character_buttons.values():
-		button.position = Vector2(54 + index * 127, top + 344)
-		button.size = Vector2(118, 50)
+		var width := (content_width - 16.0) / 3.0
+		button.position = Vector2(54 + index * (width + 8), top + 344 * scale_factor)
+		button.size = Vector2(width, 80 if portrait else 50)
+		button.add_theme_font_size_override("font_size", 17 if portrait else 11)
 		index += 1
-	menu_controls.position = Vector2(54, top + 412)
-	sound_button.position = Vector2(54, top + 476)
-	motion_button.position = Vector2(214, top + 476)
-	character_credit.position = Vector2(54, top + 522)
-	character_credit.size = Vector2(372, 32)
+	menu_controls.position = Vector2(54, top + 412 * scale_factor)
+	menu_controls.add_theme_font_size_override("font_size", 16 if portrait else 11)
+	sound_button.position = Vector2(54, top + 476 * scale_factor)
+	motion_button.position = Vector2(54 + content_width * 0.5 + 8, top + 476 * scale_factor)
+	for button in [sound_button, motion_button]:
+		button.size = Vector2(content_width * 0.5 - 8, 60 if portrait else 34)
+		button.add_theme_font_size_override("font_size", 18 if portrait else 11)
+	character_credit.position = Vector2(54, top + 530 * scale_factor)
+	character_credit.size = Vector2(content_width, 46 if portrait else 32)
+	character_credit.add_theme_font_size_override("font_size", 15 if portrait else 10)
 	menu_brand.position = Vector2(52, 38)
 	menu_version.position = Vector2(327, 43)
+	menu_version.visible = not portrait
+	menu_node_tag.visible = not portrait
 	# The web hides its right-hand annotations entirely when narrow.
 	menu_sector.visible = not portrait
 	menu_hint.visible = not portrait

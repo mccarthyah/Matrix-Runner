@@ -1,63 +1,46 @@
 ; Engine configuration file.
-; NEONFINITY — Godot 4.7.2
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
 config_version=5
 
 [application]
+
 config/name="NEONFINITY"
 config/description="An endless run through a living stream of code."
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
 config/icon="res://assets/icon_1024x1024.png"
 
+[audio]
+
+default_bus_layout="res://assets/default_bus_layout.tres"
+
 [display]
+
 window/size/viewport_width=1280
 window/size/viewport_height=720
 window/size/window_width_override=1280
 window/size/window_height_override=720
-window/size/min_width=800
-window/size/min_height=450
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
-; Follow the device orientation sensor on mobile: the iOS export turns
-; this into UISupportedInterfaceOrientations with all four entries, so
-; the app launches in whichever orientation the device is already held
-; in. scripts/main.gd detects the live orientation and swaps between
-; the landscape and portrait camera/HUD layouts (scripts/hud.gd).
-; 6 = DisplayServer.SCREEN_SENSOR (never locked to one orientation).
 window/handheld/orientation=6
-window/vsync/vsync_mode=1
-
-[rendering]
-; Mobile (not Compatibility): the Compatibility renderer has no glow
-; and ignores the filmic tonemapper, which is why the iOS build lost
-; every neon bloom the web edition has (UnrealBloom). The world
-; environment (scripts/world_environment.gd) is built around both.
-renderer/rendering_method="mobile"
-renderer/rendering_method.mobile="mobile"
-; iOS RenderingDevice driver: Godot's newer native Metal driver leaves
-; a range of A-series chips stuck on the boot splash with the Mobile
-; renderer (godotengine/godot #99682, #124881). MoltenVK Vulkan is the
-; known-good driver on iOS and renders the same glow pipeline.
-rendering_device/driver.ios="vulkan"
-; Required for iOS export: the Apple exporter refuses the project
-; (silently, with an empty configuration-error list) unless textures
-; are imported with ETC2/ASTC variants for the mobile GPU.
-textures/vram_compression/import_etc2_astc=true
-textures/default_filters/use_nearest_mipmap_filter=false
-textures/default_filters/anisotropic_filtering_level=2
-anti_aliasing/quality/msaa_3d=1
-environment/defaults/default_clear_color=Color(0.001, 0.008, 0.006, 1)
-lights_and_shadows/directional_shadow/size=2048
-
-[physics]
-common/physics_ticks_per_second=60
-
-[audio]
-default_bus_layout="res://assets/default_bus_layout.tres"
+window/size/min_width=800
+window/size/min_height=450
 
 [gui]
+
 theme/default_font_multichannel_signed_distance_field=true
 
-[debug]
-gdscript/warnings/untyped_declaration=0
-gdscript/warnings/inferred_declaration=0
+[rendering]
+
+rendering_device/driver.ios="vulkan"
+renderer/rendering_method="mobile"
+textures/vram_compression/import_etc2_astc=true
+lights_and_shadows/directional_shadow/size=2048
+anti_aliasing/quality/msaa_3d=1
+environment/defaults/default_clear_color=Color(0.001, 0.008, 0.006, 1)

@@ -13,6 +13,4 @@ else
   exit 1
 fi
 
-"$GODOT" --headless --path "$ROOT" --editor --import --quit
-"$GODOT" --headless --path "$ROOT" -- --smoke-test
-"$GODOT" --headless --path "$ROOT" --script res://tests/ui_layout_test.gd
+python3 "$ROOT/tools/run_godot_checks.py" --godot "$GODOT"

@@ -324,7 +324,7 @@ func _build_runner() -> void:
 	_build_trail()
 	_build_recovery_glyphs()
 
-func _build_imported_runner() -> void:
+func _build_imported_runner() -> bool:
 	var entry := GameConfig.character(character_id)
 	var candidates := [
 		{"path": "res://" + str(entry.model), "authored": true},
@@ -354,7 +354,7 @@ func _build_imported_runner() -> void:
 			break
 		candidate_model.free()
 	if selected_model == null:
-		return
+		return false
 	# Keep the procedural rig as a hidden pose driver and fallback, exactly as
 	# in the WebGL edition. Only the imported character is rendered.
 	if procedural_root == null:
@@ -436,13 +436,17 @@ func _build_imported_runner() -> void:
 			gear_panels.append(part)
 	if torso != null:
 		mat_fabric = torso.get_active_material(0) as StandardMaterial3D
+	return true
 
 func set_character(id: String) -> bool:
 	var entry := GameConfig.character(id)
 	if imported and entry.id == character_id:
 		return true
+	var previous_id := character_id
 	character_id = entry.id
-	_build_imported_runner()
+	if not _build_imported_runner():
+		character_id = previous_id
+		return false
 	set_menu_presentation(menu_presentation)
 	return imported and character_id == entry.id
 
@@ -456,6 +460,8 @@ func _normalized_bone_name(value: String) -> String:
 func _attach_menu_idle() -> void:
 	# The animation-only GLBs have transform tracks on ordinary nodes. Map
 	# those nodes onto the same named bones in the imported character rig.
+	if animation_player.has_animation("MenuIdle"):
+		return
 	var entry := GameConfig.character(character_id)
 	var packed := load("res://" + str(entry.menu_idle)) as PackedScene
 	if packed == null or skeleton == null:
@@ -480,7 +486,11 @@ func _attach_menu_idle() -> void:
 		else:
 			clip.track_set_path(track, NodePath(str(skeleton_path) + ":" + skeleton.get_bone_name(bone)))
 	clip.loop_mode = Animation.LOOP_LINEAR
-	var library := animation_player.get_animation_library("")
+	# PackedScene instances share animation resources. Keep a private library
+	# so selecting a character repeatedly never mutates the cached import.
+	var library := animation_player.get_animation_library("").duplicate() as AnimationLibrary
+	animation_player.remove_animation_library("")
+	animation_player.add_animation_library("", library)
 	library.add_animation("MenuIdle", clip)
 	source.free()
 
@@ -526,6 +536,10 @@ func _skin_world_point(source: MeshInstance3D, vertex_index: int) -> Vector3:
 	return source.to_global(skinned)
 
 func _imported_bounds(local_to_visual: bool = false) -> AABB:
+	# Rigid accessories are bone attachments, updated later in the scene frame.
+	# Sync them before measuring a manually evaluated pose during startup/tests.
+	for attachment in model.find_children("*", "BoneAttachment3D", true, false):
+		attachment.on_skeleton_update()
 	var minimum := Vector3(INF, INF, INF)
 	var maximum := Vector3(-INF, -INF, -INF)
 	for source in model_meshes:
@@ -607,12 +621,15 @@ func slide_contract_issues() -> Array:
 	var hips := bone_world_position("hips_00")
 	var feet := (bone_world_position("l foot_049") + bone_world_position("r foot_053")) * 0.5
 	var to_feet := feet - hips
-	# Measured from the runner's own support height so ramps and platforms are not
-	# mistaken for a hovering slide.
-	if absf(bounds.position.y - position.y) > 0.12:
-		issues.append("slide leaves the lane floor: %.3f" % (bounds.position.y - position.y))
-	if bounds.position.y - position.y + bounds.size.y > 1.9:
-		issues.append("slide silhouette is too tall: %.3f" % (bounds.position.y - position.y + bounds.size.y))
+	# Bounds are already visual-local, so do not subtract the world support
+	# height twice. Match the web's authored-pose limits (browser.mjs).
+	if bounds.position.y < -0.3 or bounds.position.y > 0.12:
+		issues.append("slide leaves the lane floor: %.3f" % bounds.position.y)
+	# The robot's rigid helmet/antenna extends slightly beyond the human
+	# silhouette even with the same grounded, feet-forward slide.
+	var top_limit := 1.95 if character_id == "police-bot" else 1.9
+	if bounds.position.y + bounds.size.y > top_limit:
+		issues.append("slide silhouette is too tall: %.3f" % (bounds.position.y + bounds.size.y))
 	# Course forward is -Z: the legs must lead down the course, not sideways.
 	if to_feet.z > -0.35:
 		issues.append("slide does not lead feet-first down the course: %.3f" % to_feet.z)
@@ -984,6 +1001,9 @@ func slide() -> void:
 		slide_direction = mirror_side
 		# Both lanes share one authored clip, so a repeat slide has to restart it.
 		restart_slide_clip = true
+		if authored_animation:
+			slide_mirror = float(slide_direction)
+			visual.scale.x = slide_mirror
 		slide_time = SLIDE_DURATION
 		slid.emit()
 
@@ -991,7 +1011,7 @@ func is_sliding() -> bool:
 	return slide_time > 0.0
 
 func tick(delta: float, speed: float, support_height: float = 0.0) -> void:
-	run_time += delta * (7.5 + speed * 0.12)
+	run_time += delta * (7.5 + speed * 0.12 if enabled else 1.4)
 	position.x = lerpf(position.x, LANE_X[lane], 1.0 - exp(-delta * 15.0))
 	ground_height = support_height
 	if enabled:

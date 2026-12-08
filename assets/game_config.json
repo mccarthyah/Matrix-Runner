@@ -47,5 +47,9 @@
       },
       "unlockLabel": "COLLECT 120 SHARDS"
     }
-  ]
+  ],
+  "input": {
+    "swipe_drag_threshold": 50,
+    "swipe_release_threshold": 24
+  }
 }

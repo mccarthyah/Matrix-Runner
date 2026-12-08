@@ -20,7 +20,39 @@ From a terminal:
 /path/to/Godot_v4.7.2-stable_linux.x86_64 --path .
 ```
 
-The project uses the **GL Compatibility** renderer and requires no plugins, network access, or C# support. The cyberpunk character is bundled locally as a GLB with its skeleton, textures, animations, and CC BY 4.0 notice. Fonts are included with their licenses.
+The project uses the **Mobile** renderer (Vulkan/MoltenVK on iOS) and requires no plugins, network access, or C# support. The cyberpunk character is bundled locally as a GLB with its skeleton, textures, animations, and CC BY 4.0 notice. Fonts are included with their licenses.
+
+## Keeping iOS and web aligned
+
+Both editions offer Operative, Yiqi and Police Bot, with saved selection, the
+character-specific `MenuIdle` animation, a camera-facing menu and a turn into
+the run. All characters are currently unlocked. Character credits open the
+bundled attribution in Godot; the web links to the same notices.
+
+`assets/game_config.json` is shared by both engines for the roster, unlock
+policy, camera framing and swipe thresholds. Asset URLs remain static in the
+web loader so Vite can package them correctly. Gameplay code is still separate;
+new features must be implemented and tested in both engines.
+
+Run the full Godot and cross-edition checks with Python and Node installed:
+
+```bash
+python tools/run_godot_checks.py --godot /path/to/godot
+```
+
+The checks exercise all three rigs, menu animation, slides, jumps, chest targets,
+death fragments, repeated swaps, save/load and both layouts. They also compare
+75 gameplay constants, all 20 obstacle pattern geometries, swipe thresholds,
+vertical physics, turn decisions and death timing against the JavaScript rules.
+Execution is bounded and missing pass markers or
+script errors fail validation. The same checks run in the parity workflow and
+before a TestFlight export. The existing web tests and browser workflow remain
+in place.
+
+Pages and TestFlight have separate release triggers. Compare builds from the
+same commit; a newly deployed website does not update an installed iOS build.
+Rendering still uses different engines, so these checks establish covered
+features and rules, rather than pixel-identical output or iOS device validation.
 
 ## Run the web edition locally
 
