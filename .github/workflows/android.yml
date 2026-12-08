@@ -65,20 +65,30 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up the Android SDK
-        uses: android-actions/setup-android@v3
-
+      # No setup-android action: its installer step proved unreliable
+      # on this runner image, and ubuntu-24.04 already ships the
+      # Android SDK (ANDROID_HOME) with cmdline-tools. Drive
+      # sdkmanager directly and surface what was found as annotations.
       - name: Install the SDK packages Godot 4.7.2's template needs
         run: |
           set -euo pipefail
-          sdkmanager --install \
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "::notice::sdkmanager: $SDKMANAGER (java: $(java -version 2>&1 | head -1))"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
             "platforms;android-${ANDROID_PLATFORM}" \
             "build-tools;${ANDROID_BUILD_TOOLS}" \
             "platform-tools" \
             "ndk;${ANDROID_NDK}" \
             "cmake;3.10.2.4988404"
-          echo "ANDROID_HOME=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" >> "$GITHUB_ENV"
-          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
+          ls "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools" \
+            | while IFS= read -r line; do echo "::notice::sdk: $line"; done
 
       - name: Install Godot ${{ env.GODOT_VERSION }} and the export templates
         run: |
