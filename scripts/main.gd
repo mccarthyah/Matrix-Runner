@@ -205,20 +205,25 @@ func _on_root_size_changed() -> void:
 func _apply_layout(portrait: bool) -> void:
 	portrait_layout = portrait
 	if portrait:
-		# Portrait phones see the world through a narrow slot: widen the
-		# lens and pull the chase camera back and up so all three lanes
-		# and the incoming hazards stay readable.
-		camera_base_fov = 80.0
-		camera_base_height = 6.6
-		camera_back_distance = 13.5
-		menu_camera_height = 5.6
-		menu_camera_distance = 15.0
-	else:
+		# Portrait matches the web edition exactly: the same 62-degree
+		# lens and the same chase offset in both orientations, letting
+		# the narrow aspect crop the view (wide camera tricks made the
+		# runner shrink away; the web never does this). The lane-follow
+		# factor in _update_camera does the tracking work instead.
 		camera_base_fov = 62.0
 		camera_base_height = 5.1
 		camera_back_distance = 8.5
 		menu_camera_height = 4.8
 		menu_camera_distance = 12.5
+	else:
+		# Landscape is framed tighter than the web edition (device
+		# feedback: the runner felt distant in build 13): narrower lens,
+		# camera closer behind the runner, menu camera slightly in.
+		camera_base_fov = 57.0
+		camera_base_height = 5.1
+		camera_back_distance = 7.4
+		menu_camera_height = 4.8
+		menu_camera_distance = 11.5
 	if hud != null:
 		hud.apply_layout(portrait_layout)
 
@@ -571,7 +576,9 @@ func _update_menu_camera(delta: float) -> void:
 
 func _update_camera(delta: float) -> void:
 	var viewport_size := get_viewport().get_visible_rect().size
-	var lane_follow := 0.85 if viewport_size.x / maxf(viewport_size.y, 1.0) < 0.8 else 0.17
+	# Same thresholds and factors as the web edition, so portrait tracks
+	# the runner's lane exactly the way the web version does.
+	var lane_follow := 0.92 if viewport_size.x / maxf(viewport_size.y, 1.0) < 0.8 else 0.17
 	var centre := course_root.to_global(Vector3(0, 0, PLAYER_Z))
 	var runner_position := player.global_position
 	var base := centre.lerp(runner_position, lane_follow)
