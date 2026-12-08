@@ -40,15 +40,18 @@ func _run() -> void:
 			_assert_rect(child.get_global_rect(), root.get_visible_rect(), "touch control " + child.text)
 	# Portrait (device rotated / held upright): the sensor layout must
 	# engage and every visible screen must still fit the tall window.
-	# The menu is the interesting case; it also proves immediate
-	# detection, because _ready() ran before this resize and the layout
-	# has to flip without a restart.
+	# Portrait mirrors the web edition exactly: 62-degree lens, the
+	# same chase offset as landscape, full-width menu panel with
+	# centred content, world annotations hidden. It also proves the
+	# detection channel, because _ready() ran before this resize and
+	# the layout has to flip without a restart.
 	root.size = Vector2i(720, 1280)
 	await process_frame
 	await process_frame
 	assert(scene.portrait_layout, "portrait aspect engages the portrait layout")
-	assert(scene.camera_base_fov > 62.0, "portrait camera widens the lens")
-	assert(scene.camera.position.z >= 12.5, "portrait camera pulls back")
+	assert(is_equal_approx(scene.camera_base_fov, 62.0), "portrait keeps the web edition's 62-degree lens")
+	assert(is_equal_approx(scene.camera_back_distance, 8.5), "portrait keeps the web chase offset")
+	assert(is_equal_approx(scene.menu_camera_distance, 12.5), "portrait keeps the web menu camera")
 	scene.hud.show_menu(0)
 	await process_frame
 	title_parts.clear()
@@ -59,18 +62,23 @@ func _run() -> void:
 	assert(title_parts.size() == 2)
 	_assert_rect(scene.hud.menu_start.get_global_rect(), root.get_visible_rect(), "portrait menu start button")
 	_assert_rect(scene.hud.menu_shade.get_global_rect(), root.get_visible_rect(), "portrait menu shade")
+	assert(not scene.hud.menu_sector.visible, "portrait hides the world annotations like the web narrow layout")
+	assert(scene.hud.menu_shade.get_global_rect().size.x >= root.get_visible_rect().size.x - 1.0, "portrait menu panel is full width like the web")
 	scene.hud.show_game()
 	await process_frame
 	_assert_rect(scene.hud.distance_label.get_global_rect(), root.get_visible_rect(), "portrait distance HUD")
 	for child in scene.hud.touch_controls.get_children():
 		if child is Button:
 			_assert_rect(child.get_global_rect(), root.get_visible_rect(), "portrait touch control " + child.text)
-	# Rotating back must restore the landscape layout just as directly.
+	# Rotating back must restore the landscape layout just as directly,
+	# including its deliberate tighter-than-web zoom.
 	root.size = Vector2i(1280, 720)
 	await process_frame
 	await process_frame
 	assert(not scene.portrait_layout, "landscape aspect restores the landscape layout")
-	assert(is_equal_approx(scene.camera_base_fov, 62.0), "landscape camera framing restored")
+	assert(is_equal_approx(scene.camera_base_fov, 57.0), "landscape camera is the zoomed framing")
+	assert(is_equal_approx(scene.camera_back_distance, 7.4), "landscape chase camera sits closer")
+	assert(scene.hud.menu_sector.visible, "landscape restores the world annotations")
 	scene.queue_free()
 	await process_frame
 	await process_frame

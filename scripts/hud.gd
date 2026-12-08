@@ -46,6 +46,8 @@ var menu_controls: Label
 var menu_node_tag: Label
 var menu_sector: Label
 var menu_hint: Label
+var speed_block: Control
+var hud_footer: Label
 var flash: ColorRect
 var toast: Label
 var toast_time := 0.0
@@ -229,22 +231,37 @@ func _build_menu() -> void:
 	_place(menu_hint, Control.PRESET_BOTTOM_RIGHT, Vector2(-366, -46), Vector2(323, 24))
 	apply_layout(false)
 
-## Arrange the menu for the current orientation. The game HUD, dialogs
-## and touch controls are anchor-driven and follow the window by
-## themselves; only the menu's hand-placed column needs two variants.
-## Portrait stacks the same column under a top shade band so the runner
-## stays visible in the lower half of the tall screen.
+## Arrange screens for the current orientation, mirroring the web
+## edition's responsive rules (web/src/style.css): on narrow/portrait
+## viewports the web menu panel goes full-width with its content
+## vertically centred and the settings pinned to the bottom, the
+## right-hand world annotations are dropped, the HUD shrinks (smaller
+## score/distance, the speed block drops below the pause corner), the
+## sector line moves down above the touch controls, and the footer
+## motto is hidden on touch devices.
 func apply_layout(portrait: bool) -> void:
 	if menu == null:
 		return
+	var vp := get_viewport().get_visible_rect().size
 	if portrait:
-		menu_shade.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-		menu_shade.offset_bottom = 1180
-		menu_divider.set_anchors_preset(Control.PRESET_TOP_WIDE)
-		menu_divider.offset_left = 0
+		menu_shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		menu_divider.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+		menu_divider.offset_left = -1
 		menu_divider.offset_right = 0
-		menu_divider.offset_top = 1179
-		menu_divider.offset_bottom = 1180
+		menu_divider.offset_top = 0
+		menu_divider.offset_bottom = 0
+		# Content block vertically centred like the web's flex column.
+		var top := maxf(vp.y * 0.5 - 430.0, 120.0)
+		menu_eyebrow.position = Vector2(54, top)
+		menu_title_neon.position = Vector2(47, top + 80)
+		menu_title_finity.position = Vector2(187, top + 80)
+		menu_rule.position = Vector2(54, top + 173)
+		menu_subtitle.position = Vector2(54, top + 198)
+		menu_start.position = Vector2(54, top + 370)
+		best_menu_label.position = Vector2(55, top + 510)
+		menu_controls.position = Vector2(54, top + 582)
+		sound_button.position = Vector2(54, vp.y - 110.0)
+		motion_button.position = Vector2(214, vp.y - 110.0)
 	else:
 		menu_shade.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
 		menu_shade.offset_right = 510
@@ -253,20 +270,6 @@ func apply_layout(portrait: bool) -> void:
 		menu_divider.offset_right = 510
 		menu_divider.offset_top = 0
 		menu_divider.offset_bottom = 0
-	menu_brand.position = Vector2(52, 38)
-	menu_version.position = Vector2(327, 43)
-	if portrait:
-		menu_eyebrow.position = Vector2(54, 250)
-		menu_title_neon.position = Vector2(47, 330)
-		menu_title_finity.position = Vector2(187, 330)
-		menu_rule.position = Vector2(54, 423)
-		menu_subtitle.position = Vector2(54, 448)
-		menu_start.position = Vector2(54, 620)
-		best_menu_label.position = Vector2(55, 760)
-		menu_controls.position = Vector2(54, 832)
-		sound_button.position = Vector2(54, 930)
-		motion_button.position = Vector2(214, 930)
-	else:
 		menu_eyebrow.position = Vector2(54, 143)
 		menu_title_neon.position = Vector2(47, 197)
 		menu_title_finity.position = Vector2(187, 197)
@@ -277,6 +280,29 @@ func apply_layout(portrait: bool) -> void:
 		menu_controls.position = Vector2(54, 584)
 		sound_button.position = Vector2(54, 650)
 		motion_button.position = Vector2(214, 650)
+	menu_brand.position = Vector2(52, 38)
+	menu_version.position = Vector2(327, 43)
+	# The web hides its right-hand annotations entirely when narrow.
+	menu_sector.visible = not portrait
+	menu_hint.visible = not portrait
+	# Game HUD: the sections that exist by the time this runs. The
+	# in-game screens are built after the menu, so guard for the
+	# apply_layout(false) that _build_menu performs.
+	if score_label != null:
+		if portrait:
+			score_label.add_theme_font_size_override("font_size", 26)
+			distance_label.add_theme_font_size_override("font_size", 20)
+			speed_label.add_theme_font_size_override("font_size", 17)
+			_place(speed_block, Control.PRESET_TOP_RIGHT, Vector2(-300, 96), Vector2(258, 90))
+			_place(area_label, Control.PRESET_CENTER_BOTTOM, Vector2(-180, -178), Vector2(360, 24))
+			hud_footer.visible = false
+		else:
+			score_label.add_theme_font_size_override("font_size", 34)
+			distance_label.add_theme_font_size_override("font_size", 26)
+			speed_label.add_theme_font_size_override("font_size", 20)
+			_place(speed_block, Control.PRESET_TOP_RIGHT, Vector2(-300, 28), Vector2(258, 90))
+			_place(area_label, Control.PRESET_CENTER_TOP, Vector2(-180, 94), Vector2(360, 24))
+			hud_footer.visible = true
 
 func set_area(code: String, title: String) -> void:
 	area_label.text = "%s // %s" % [code, title]
@@ -309,15 +335,15 @@ func _build_game_hud() -> void:
 	area_label = _label(game_hud, "SECTOR 07 // NEON CAUSEWAY", 10, BLUE)
 	_place(area_label, Control.PRESET_CENTER_TOP, Vector2(-180, 94), Vector2(360, 24))
 	area_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var right := Control.new()
-	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	game_hud.add_child(right)
-	_place(right, Control.PRESET_TOP_RIGHT, Vector2(-300, 28), Vector2(258, 90))
-	status_label = _label(right, "●  SIGNAL STABLE", 11, BLUE)
+	speed_block = Control.new()
+	speed_block.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	game_hud.add_child(speed_block)
+	_place(speed_block, Control.PRESET_TOP_RIGHT, Vector2(-300, 28), Vector2(258, 90))
+	status_label = _label(speed_block, "●  SIGNAL STABLE", 11, BLUE)
 	status_label.position = Vector2(0, 0)
 	status_label.size = Vector2(210, 20)
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	speed_label = _label(right, "18.0 m/s", 20, PALE, true)
+	speed_label = _label(speed_block, "18.0 m/s", 20, PALE, true)
 	speed_label.position = Vector2(0, 26)
 	speed_label.size = Vector2(210, 30)
 	speed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -333,14 +359,14 @@ func _build_game_hud() -> void:
 	fill.bg_color = BLUE
 	speed_bar.add_theme_stylebox_override("background", bg)
 	speed_bar.add_theme_stylebox_override("fill", fill)
-	right.add_child(speed_bar)
+	speed_block.add_child(speed_bar)
 	var pause_button := _button(game_hud, "Ⅱ")
 	pause_button.custom_minimum_size = Vector2(40, 40)
 	_place(pause_button, Control.PRESET_TOP_RIGHT, Vector2(-67, 28), Vector2(40, 40))
 	pause_button.pressed.connect(func(): pause_requested.emit())
-	var footer := _label(game_hud, "STAY IN THE STREAM  //  COLLECT DATA  //  AVOID FIREWALLS", 11, MUTED)
-	_place(footer, Control.PRESET_CENTER_BOTTOM, Vector2(-330, -38), Vector2(660, 24))
-	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud_footer = _label(game_hud, "STAY IN THE STREAM  //  COLLECT DATA  //  AVOID FIREWALLS", 11, MUTED)
+	_place(hud_footer, Control.PRESET_CENTER_BOTTOM, Vector2(-330, -38), Vector2(660, 24))
+	hud_footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	countdown_label = _label(game_hud, "", 26, BLUE, true)
 	_place(countdown_label, Control.PRESET_CENTER, Vector2(-300, -130), Vector2(600, 80))
 	countdown_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
