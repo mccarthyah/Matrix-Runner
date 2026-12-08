@@ -19,7 +19,7 @@ import {
 } from './scene.js';
 import { SynthAudio } from './audio.js';
 import { loadProgress, saveProgress } from './storage.js';
-import { CHARACTERS, isUnlocked, characterById, licenseUrl } from './characters.js';
+import { CAMERA, CHARACTERS, isUnlocked, characterById, licenseUrl } from './characters.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -732,7 +732,7 @@ function updateCamera(delta) {
   if (state === State.MENU) {
     const targetX = 1.2 + Math.sin(menuTime * 0.16) * (progress.reducedMotion ? 0 : 0.3);
     camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetX, 1 - Math.exp(-delta * 2));
-    camera.position.y = THREE.MathUtils.lerp(camera.position.y, 4.8, 1 - Math.exp(-delta * 2));
+    camera.position.y = THREE.MathUtils.lerp(camera.position.y, CAMERA.menu_height, 1 - Math.exp(-delta * 2));
     camera.lookAt(0, 1.35, -7);
     return;
   }
@@ -741,10 +741,10 @@ function updateCamera(delta) {
   const runnerPosition = player.group.getWorldPosition(new THREE.Vector3());
   const base = centre.clone().lerp(runnerPosition, laneFollow);
   const highArcLift = Math.max(0, runnerPosition.y - 2) * 0.55;
-  const cameraOffset = new THREE.Vector3(0, 5.1 + runnerPosition.y * 0.14 + highArcLift - base.y, 8.5)
+  const cameraOffset = new THREE.Vector3(0, CAMERA.height + runnerPosition.y * 0.14 + highArcLift - base.y, CAMERA.chase_distance)
     .applyAxisAngle(new THREE.Vector3(0, 1, 0), cameraHeading);
   camera.position.lerp(base.clone().add(cameraOffset), smoothing);
-  camera.fov = THREE.MathUtils.lerp(camera.fov, 62 + ((speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED)) * 5, 1 - Math.exp(-delta * 2));
+  camera.fov = THREE.MathUtils.lerp(camera.fov, CAMERA.fov + ((speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED)) * 5, 1 - Math.exp(-delta * 2));
   camera.updateProjectionMatrix();
   let shakeX = 0;
   let shakeY = 0;

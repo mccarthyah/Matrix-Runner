@@ -1,6 +1,8 @@
 extends Node3D
 ## Shared cyberpunk skeletal operative with a retained procedural pose driver.
 
+const GameConfig = preload("res://scripts/game_config.gd")
+
 signal landed
 signal jumped
 signal slid
@@ -23,6 +25,10 @@ const HEAD_OFFSET := HEAD_Y - 1.69 * BODY_SCALE
 const JUMP_STRIDE_ANGLE := 0.72
 const JUMP_LEAD_KNEE_BEND := -0.12
 const JUMP_TRAIL_KNEE_BEND := -0.68
+
+var character_id := "operative"
+var menu_presentation := false
+var menu_yaw := 0.0
 
 var lane := 1
 var vertical_velocity := 0.0
@@ -319,8 +325,9 @@ func _build_runner() -> void:
 	_build_recovery_glyphs()
 
 func _build_imported_runner() -> void:
+	var entry := GameConfig.character(character_id)
 	var candidates := [
-		{"path": "res://assets/models/cyberpunk_runner_animated.glb", "authored": true},
+		{"path": "res://" + str(entry.model), "authored": true},
 		{"path": "res://assets/models/cyberpunk_runner.glb", "authored": false},
 	]
 	var selected_model: Node3D = null
@@ -338,8 +345,7 @@ func _build_imported_runner() -> void:
 			var candidate_player := candidate_players[0] as AnimationPlayer
 			for clip in ["Idle", "Run", "Jump", "SlideLeft", "SlideRight"]:
 				valid = valid and candidate_player.has_animation(clip)
-			for part in ["CPD_Head_CPD_0", "CPD_Body_CPD_0", "CPD_Hood_CPP_0", "CPD_Glasses_CPP_Glasses_0", "CPD_Hat_CPP_0", "CPD_Mask_CPD_0", "CPD_Arm_CPP_0"]:
-				valid = valid and candidate_model.find_child(part, true, false) != null
+			valid = valid and not candidate_model.find_children("*", "Skeleton3D", true, false).is_empty()
 		if valid:
 			selected_model = candidate_model
 			animation_player = candidate_players[0]
@@ -351,13 +357,21 @@ func _build_imported_runner() -> void:
 		return
 	# Keep the procedural rig as a hidden pose driver and fallback, exactly as
 	# in the WebGL edition. Only the imported character is rendered.
-	procedural_root = Node3D.new()
-	procedural_root.name = "HiddenProceduralAnimationDriver"
-	var old_children := visual.get_children()
-	visual.add_child(procedural_root)
-	for child in old_children:
-		child.reparent(procedural_root, false)
-	procedural_root.hide()
+	if procedural_root == null:
+		procedural_root = Node3D.new()
+		procedural_root.name = "HiddenProceduralAnimationDriver"
+		var old_children := visual.get_children()
+		visual.add_child(procedural_root)
+		for child in old_children:
+			child.reparent(procedural_root, false)
+		procedural_root.hide()
+	if is_instance_valid(model):
+		model.free()
+	mesh_arrays.clear()
+	model_triangles = 0
+	skinned_mesh_count = 0
+	skeleton_bone_count = 0
+	character_id = entry.id if asset_name == str(entry.model).get_file() else "operative"
 
 	model = selected_model
 	model.name = "CyberpunkOperative_CC_BY_4d_Bob"
@@ -381,7 +395,7 @@ func _build_imported_runner() -> void:
 						material.emission_enabled = true
 						material.emission = Color.WHITE
 						material.emission_texture = material.albedo_texture
-						material.emission_energy_multiplier = 0.32
+						material.emission_energy_multiplier = 0.48
 	var skeletons := model.find_children("*", "Skeleton3D", true, false)
 	if not skeletons.is_empty():
 		skeleton = skeletons[0]
@@ -390,10 +404,12 @@ func _build_imported_runner() -> void:
 	for clip in ["Idle", "Run"]:
 		animation_player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 	imported = true
-	_play_imported_animation("Idle", 0.0)
+	_attach_menu_idle()
+	animation_name = ""
+	_play_imported_animation("MenuIdle" if animation_player.has_animation("MenuIdle") else "Idle", 0.0)
 	animation_player.advance(0.0)
 
-	# Normalize the actual first Idle frame rather than a different source
+	# Normalize the menu pose, as in the web edition, rather than a different source
 	# A-pose. Gameplay then supplies travel while authored feet stay grounded.
 	# Sampled skin points are global; normalize in visual-local space so the
 	# runner's world z=4 offset is not baked into the model transform twice.
@@ -420,6 +436,63 @@ func _build_imported_runner() -> void:
 			gear_panels.append(part)
 	if torso != null:
 		mat_fabric = torso.get_active_material(0) as StandardMaterial3D
+
+func set_character(id: String) -> bool:
+	var entry := GameConfig.character(id)
+	if imported and entry.id == character_id:
+		return true
+	character_id = entry.id
+	_build_imported_runner()
+	set_menu_presentation(menu_presentation)
+	return imported and character_id == entry.id
+
+func _normalized_bone_name(value: String) -> String:
+	var result := ""
+	for letter in value.to_lower():
+		if letter in "abcdefghijklmnopqrstuvwxyz0123456789":
+			result += letter
+	return result
+
+func _attach_menu_idle() -> void:
+	# The animation-only GLBs have transform tracks on ordinary nodes. Map
+	# those nodes onto the same named bones in the imported character rig.
+	var entry := GameConfig.character(character_id)
+	var packed := load("res://" + str(entry.menu_idle)) as PackedScene
+	if packed == null or skeleton == null:
+		return
+	var source := packed.instantiate()
+	var players := source.find_children("*", "AnimationPlayer", true, false)
+	if players.is_empty() or not players[0].has_animation("MenuIdle"):
+		source.free()
+		return
+	var clip := players[0].get_animation("MenuIdle").duplicate() as Animation
+	var skeleton_path := animation_player.get_node(animation_player.root_node).get_path_to(skeleton)
+	for track in range(clip.get_track_count() - 1, -1, -1):
+		var path := clip.track_get_path(track)
+		var name := str(path.get_name(path.get_name_count() - 1))
+		var bone := -1
+		for index in skeleton.get_bone_count():
+			if _normalized_bone_name(skeleton.get_bone_name(index)) == _normalized_bone_name(name):
+				bone = index
+				break
+		if bone < 0:
+			clip.remove_track(track)
+		else:
+			clip.track_set_path(track, NodePath(str(skeleton_path) + ":" + skeleton.get_bone_name(bone)))
+	clip.loop_mode = Animation.LOOP_LINEAR
+	var library := animation_player.get_animation_library("")
+	library.add_animation("MenuIdle", clip)
+	source.free()
+
+func set_menu_presentation(on: bool) -> void:
+	menu_presentation = on
+	if on:
+		menu_yaw = PI
+		visual.rotation.y = menu_yaw
+		if imported and animation_player.has_animation("MenuIdle"):
+			_play_imported_animation("MenuIdle", 0.0)
+			animation_player.advance(0.0)
+
 func _skin_world_point(source: MeshInstance3D, vertex_index: int) -> Vector3:
 	# All model meshes are cached by _build_imported_runner. Dictionary.get's
 	# default argument is evaluated even on a cache hit: putting
@@ -476,7 +549,8 @@ func _update_imported_animation(delta: float, speed: float, sliding: bool, airbo
 		return
 	# Both slides play the accepted right-directed pose; the left lane mirrors the
 	# model instead of using a different clip.
-	var clip := "SlideRight" if sliding else "Jump" if airborne else "Run" if running else "Idle"
+	var in_menu_pose := animation_player.has_animation("MenuIdle") and (menu_presentation or absf(menu_yaw) > 1.35)
+	var clip := "SlideRight" if sliding else "Jump" if airborne else "MenuIdle" if in_menu_pose else "Run" if running else "Idle"
 	if restart_slide_clip and clip == "SlideRight":
 		# A fresh slide always plays from the top of the accepted clip. Both lanes
 		# share this clip, so it has to be stopped explicitly; otherwise it would
@@ -493,27 +567,33 @@ func _update_imported_animation(delta: float, speed: float, sliding: bool, airbo
 		animation_player.speed_scale = 1.0
 	animation_player.advance(delta)
 
-func head_world_position() -> Vector3:
-	if imported and skeleton != null:
-		var bone_index := skeleton.find_bone("head_05")
-		if bone_index >= 0:
-			return skeleton.to_global(skeleton.get_bone_global_pose(bone_index).origin)
-	return head.global_position
+func _find_bone(bone_name: String) -> int:
+	if skeleton == null:
+		return -1
+	var exact := skeleton.find_bone(bone_name)
+	if exact >= 0:
+		return exact
+	var roles := {"head_05": ["head"], "hips_00": ["hips"], "spine3_03": ["spine3", "spine2", "spine1", "spine"], "l foot_049": ["leftfoot"], "r foot_053": ["rightfoot"]}
+	for role in roles.get(bone_name, [_normalized_bone_name(bone_name)]):
+		for index in skeleton.get_bone_count():
+			var name := _normalized_bone_name(skeleton.get_bone_name(index))
+			if str(role) in name and not "end" in name:
+				return index
+	return -1
 
-# Magnet target: the runner's chest in world space. Shards home here so they
-# converge on the body instead of lining up in the player's lane.
+func head_world_position() -> Vector3:
+	return bone_world_position("head_05")
+
 func magnet_target() -> Vector3:
-	var chest := bone_world_position("spine3_03")
-	if imported and skeleton != null and skeleton.find_bone("spine3_03") >= 0:
-		return chest
+	if imported and _find_bone("spine3_03") >= 0:
+		return bone_world_position("spine3_03")
 	return global_position + Vector3(0.0, 1.1, 0.0)
 
 func bone_world_position(bone_name: String) -> Vector3:
-	if imported and skeleton != null:
-		var bone_index := skeleton.find_bone(bone_name)
-		if bone_index >= 0:
-			return skeleton.to_global(skeleton.get_bone_global_pose(bone_index).origin)
-	return head.global_position
+	var index := _find_bone(bone_name) if imported else -1
+	if index >= 0:
+		return skeleton.to_global(skeleton.get_bone_global_pose(index).origin)
+	return head.global_position if head != null else global_position + Vector3.UP * RUNNER_HEIGHT
 
 # Mirrors the WebGL slide checks: the authored slide must sit on the lane floor
 # and travel feet-first down the course. A clip that loses its hips crouch floats
@@ -767,14 +847,10 @@ func shatter(reduced_motion: bool = false, floor_y: float = 0.0) -> void:
 			sources.append(node)
 	# Weight the hood, face, and torso so every body region contributes fragments.
 	var weighted_sources: Array[MeshInstance3D] = sources.duplicate()
-	for i in 6:
-		weighted_sources.append(hood)
-	for i in 10:
-		weighted_sources.append(head)
-	for i in 8:
-		weighted_sources.append(torso)
-	weighted_sources.append(visor)
-	weighted_sources.append(backpack)
+	for item in [[hood, 6], [head, 10], [torso, 8], [visor, 1], [backpack, 1]]:
+		if item[0] != null:
+			for i in int(item[1]):
+				weighted_sources.append(item[0])
 	var center := to_global(Vector3(0, RUNNER_HEIGHT * 0.48, 0))
 	var motion_scale := 0.35 if reduced_motion else 1.0
 	for i in 96:
@@ -849,7 +925,7 @@ func reset() -> void:
 	enabled = false
 	invulnerable = false
 	turn_yaw = 0.0
-	visual.rotation = Vector3.ZERO
+	visual.rotation = Vector3(0.0, menu_yaw if menu_presentation else 0.0, 0.0)
 	visual.position = Vector3.ZERO
 	visual.scale = Vector3.ONE
 	slide_mirror = 1.0
@@ -866,6 +942,7 @@ func reset() -> void:
 		animation_player.advance(0.0)
 
 func start() -> void:
+	set_menu_presentation(false)
 	enabled = true
 	trail.emitting = true
 
@@ -972,8 +1049,11 @@ func tick(delta: float, speed: float, support_height: float = 0.0) -> void:
 	var slide_yaw := 0.0
 	if sliding:
 		slide_yaw = 0.0 if authored_animation else (slide_direction * PI * 0.5 if imported else float(slide_direction))
-	var target_yaw := (slide_yaw if sliding else (sin(run_time) * 0.055 if running else 0.0)) + turn_yaw
-	visual.rotation.y = lerpf(visual.rotation.y, target_yaw, pose_blend)
+	menu_yaw = lerpf(menu_yaw, PI if menu_presentation else 0.0, 1.0 - exp(-float(GameConfig.data().camera.menu_turn_rate) * delta))
+	if absf(menu_yaw - (PI if menu_presentation else 0.0)) < 0.01:
+		menu_yaw = PI if menu_presentation else 0.0
+	var target_yaw := (slide_yaw if sliding else (sin(run_time) * 0.055 if running else 0.0)) + turn_yaw + menu_yaw
+	visual.rotation.y = target_yaw if sliding and authored_animation else lerpf(visual.rotation.y, target_yaw, pose_blend)
 	var target_y := (0.0 if authored_animation else 0.16) if sliding else (absf(sin(run_time)) * 0.045 if running else 0.0)
 	visual.position.y = lerpf(visual.position.y, target_y, 1.0 - exp(-delta * 18.0))
 	# Mirror bookkeeping for the authored model: slide, run and jump all
@@ -981,11 +1061,15 @@ func tick(delta: float, speed: float, support_height: float = 0.0) -> void:
 	# sliding, the remembered lane side otherwise), so ending a slide
 	# never changes the target and the model never unwinds through a
 	# zero-scale flip on its way back to the run.
-	var mirror_target := float(slide_direction) if sliding else float(mirror_side)
-	var wants_mirror := authored_animation and mirror_target < 0.0
-	slide_mirror = lerpf(slide_mirror, -1.0 if wants_mirror else 1.0, 1.0 - exp(-delta * 24.0))
-	if absf(slide_mirror) < 0.04:
-		slide_mirror = -1.0 if slide_mirror < 0.0 else 1.0
+	if lane == 0:
+		mirror_side = -1
+	elif lane == 2:
+		mirror_side = 1
+	if authored_animation and not sliding:
+		var mirror_target := float(mirror_side)
+		slide_mirror = lerpf(slide_mirror, mirror_target, 1.0 - exp(-delta * 24.0))
+		if absf(slide_mirror - mirror_target) < 0.04:
+			slide_mirror = mirror_target
 	visual.scale.x = slide_mirror
 	if not enabled:
 		visual.position.y = sin(run_time * 0.35) * 0.025

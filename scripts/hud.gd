@@ -1,6 +1,9 @@
 extends CanvasLayer
 ## Resolution-independent terminal UI, including touch controls and menu flow.
 
+const GameConfig = preload("res://scripts/game_config.gd")
+
+signal character_requested(id: String)
 signal start_requested
 signal restart_requested
 signal resume_requested
@@ -46,6 +49,12 @@ var menu_controls: Label
 var menu_node_tag: Label
 var menu_sector: Label
 var menu_hint: Label
+var character_legend: Label
+var character_buttons: Dictionary = {}
+var character_credit: Button
+var license_dialog: AcceptDialog
+var license_text: TextEdit
+var selected_character := "operative"
 var speed_block: Control
 var hud_footer: Label
 var flash: ColorRect
@@ -221,6 +230,32 @@ func _build_menu() -> void:
 	motion_button.size = Vector2(170, 34)
 	motion_button.add_theme_font_size_override("font_size", 11)
 	motion_button.pressed.connect(func(): motion_toggled.emit())
+	character_legend = _label(menu, "SELECT OPERATIVE", 11, MUTED)
+	var group := ButtonGroup.new()
+	for entry in GameConfig.characters():
+		var button := _button(menu, entry.name)
+		button.custom_minimum_size = Vector2(0, 50)
+		button.add_theme_font_size_override("font_size", 11)
+		button.toggle_mode = true
+		button.button_group = group
+		button.tooltip_text = entry.subtitle
+		button.pressed.connect(func(): character_requested.emit(entry.id))
+		character_buttons[entry.id] = button
+	character_credit = _button(menu, "")
+	character_credit.custom_minimum_size = Vector2.ZERO
+	character_credit.add_theme_font_size_override("font_size", 10)
+	character_credit.pressed.connect(_show_character_license)
+	license_dialog = AcceptDialog.new()
+	license_dialog.title = "Character credits and licence"
+	root.add_child(license_dialog)
+	license_text = TextEdit.new()
+	license_text.editable = false
+	license_text.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	license_dialog.add_child(license_text)
+	license_text.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	license_text.offset_top = 10
+	license_text.offset_bottom = -60
+	set_character_selection("operative", 0, 0)
 	# Right-side world annotations.
 	menu_node_tag = _label(menu, "●  LIVE SIMULATION", 12, BLUE)
 	_place(menu_node_tag, Control.PRESET_TOP_RIGHT, Vector2(-245, 42), Vector2(200, 24))
@@ -250,18 +285,6 @@ func apply_layout(portrait: bool) -> void:
 		menu_divider.offset_right = 0
 		menu_divider.offset_top = 0
 		menu_divider.offset_bottom = 0
-		# Content block vertically centred like the web's flex column.
-		var top := maxf(vp.y * 0.5 - 430.0, 120.0)
-		menu_eyebrow.position = Vector2(54, top)
-		menu_title_neon.position = Vector2(47, top + 80)
-		menu_title_finity.position = Vector2(187, top + 80)
-		menu_rule.position = Vector2(54, top + 173)
-		menu_subtitle.position = Vector2(54, top + 198)
-		menu_start.position = Vector2(54, top + 370)
-		best_menu_label.position = Vector2(55, top + 510)
-		menu_controls.position = Vector2(54, top + 582)
-		sound_button.position = Vector2(54, vp.y - 110.0)
-		motion_button.position = Vector2(214, vp.y - 110.0)
 	else:
 		menu_shade.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
 		menu_shade.offset_right = 510
@@ -270,16 +293,26 @@ func apply_layout(portrait: bool) -> void:
 		menu_divider.offset_right = 510
 		menu_divider.offset_top = 0
 		menu_divider.offset_bottom = 0
-		menu_eyebrow.position = Vector2(54, 143)
-		menu_title_neon.position = Vector2(47, 197)
-		menu_title_finity.position = Vector2(187, 197)
-		menu_rule.position = Vector2(54, 290)
-		menu_subtitle.position = Vector2(54, 315)
-		menu_start.position = Vector2(54, 430)
-		best_menu_label.position = Vector2(55, 523)
-		menu_controls.position = Vector2(54, 584)
-		sound_button.position = Vector2(54, 650)
-		motion_button.position = Vector2(214, 650)
+	# Fit the full roster, settings and credit in both orientations.
+	var top := maxf(100.0, (vp.y - 570.0) * 0.5)
+	menu_eyebrow.position = Vector2(54, top)
+	menu_title_neon.position = Vector2(47, top + 36)
+	menu_title_finity.position = Vector2(187, top + 36)
+	menu_rule.position = Vector2(54, top + 122)
+	menu_subtitle.position = Vector2(54, top + 140)
+	menu_start.position = Vector2(54, top + 220)
+	best_menu_label.position = Vector2(55, top + 290)
+	character_legend.position = Vector2(54, top + 322)
+	var index := 0
+	for button in character_buttons.values():
+		button.position = Vector2(54 + index * 127, top + 344)
+		button.size = Vector2(118, 50)
+		index += 1
+	menu_controls.position = Vector2(54, top + 412)
+	sound_button.position = Vector2(54, top + 476)
+	motion_button.position = Vector2(214, top + 476)
+	character_credit.position = Vector2(54, top + 522)
+	character_credit.size = Vector2(372, 32)
 	menu_brand.position = Vector2(52, 38)
 	menu_version.position = Vector2(327, 43)
 	# The web hides its right-hand annotations entirely when narrow.
@@ -459,6 +492,21 @@ func _build_touch_controls() -> void:
 	_place(jump_button, Control.PRESET_BOTTOM_RIGHT, Vector2(-104, -92), Vector2(76, 58))
 	jump_button.pressed.connect(func(): jump_requested.emit())
 	touch_controls.visible = DisplayServer.is_touchscreen_available()
+
+func set_character_selection(id: String, shards: int, best: int) -> void:
+	selected_character = GameConfig.character(id).id
+	for entry in GameConfig.characters():
+		var button: Button = character_buttons[entry.id]
+		button.disabled = not GameConfig.is_unlocked(entry, shards, best)
+		button.set_pressed_no_signal(entry.id == selected_character)
+		button.tooltip_text = entry.unlockLabel if button.disabled else entry.subtitle
+	character_credit.text = GameConfig.character(selected_character).credit
+
+func _show_character_license() -> void:
+	var entry := GameConfig.character(selected_character)
+	license_text.text = FileAccess.get_file_as_string("res://assets/models/" + str(entry.license))
+	var viewport := get_viewport().get_visible_rect().size
+	license_dialog.popup_centered_clamped(Vector2i(minf(680.0, viewport.x * 0.85), minf(600.0, viewport.y * 0.8)))
 
 func show_menu(best: int) -> void:
 	instability_remaining = 0.0

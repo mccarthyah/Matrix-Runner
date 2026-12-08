@@ -1,57 +1,22 @@
-/**
- * Alternate unlockable characters.
- *
- * Each entry is a GLB baked by tools/prepare_alternate_character.mjs: the five
- * authored clips retargeted through rest-pose deltas onto that rig, with the
- * character normalised to the game's 2.0625-unit collision height.
- *
- * Unlocks were earned: a character stayed hidden until its condition was met, so
- * the roster doubled as a progression track. For now every character is offered
- * regardless of progress — see UNLOCK_ALL below. The per-character conditions are
- * kept so the progression track can be switched back on in one place.
- */
+import config from '../../assets/game_config.json' with { type: 'json' };
 
-/** Every character is selectable regardless of shard/best progress, for now. */
-export const UNLOCK_ALL = true;
-export const CHARACTERS = [
-  {
-    id: 'operative',
-    name: 'OPERATIVE',
-    subtitle: '4d_Bob · CC BY 4.0',
-    url: null,
-    // Animation-only GLB baked by tools/make_menu_idle.mjs from the Mixamo
-    // `Idle-for-main.fbx`: a `MenuIdle` clip on this character's own bones,
-    // played while the menu faces the runner toward the camera. Kept out of
-    // the character GLB itself because that file is SHA-256 locked.
-    menuIdleUrl: new URL('../../assets/models/menu-idle/operative.glb', import.meta.url).href,
-    credit: 'CHARACTER: 4d_Bob  /  CC BY 4.0  ↗',
-    license: 'LICENSE-cyberpunk.txt',
-    unlock: 'default',
-    unlockLabel: 'STARTER',
-  },
-  {
-    id: 'yiqi',
-    name: 'YIQI',
-    subtitle: 'yiqi · CC BY 4.0',
-    url: new URL('../../assets/models/alternates/yiqi.glb', import.meta.url).href,
-    menuIdleUrl: new URL('../../assets/models/menu-idle/yiqi.glb', import.meta.url).href,
-    credit: 'CHARACTER: yiqi  /  CC BY 4.0  ↗',
-    license: 'alternates/LICENSE-yiqi.txt',
-    unlock: { shards: 60 },
-    unlockLabel: 'COLLECT 60 SHARDS',
-  },
-  {
-    id: 'police-bot',
-    name: 'POLICE BOT',
-    subtitle: 'everlasting17th · CC BY 4.0',
-    url: new URL('../../assets/models/alternates/police-bot.glb', import.meta.url).href,
-    menuIdleUrl: new URL('../../assets/models/menu-idle/police-bot.glb', import.meta.url).href,
-    credit: 'CHARACTER: everlasting17th  /  CC BY 4.0  ↗',
-    license: 'alternates/LICENSE-police-bot.txt',
-    unlock: { shards: 120 },
-    unlockLabel: 'COLLECT 120 SHARDS',
-  },
-];
+// Keep URLs statically analyzable by Vite so project-subpath builds emit assets.
+const modelUrls = {
+  yiqi: new URL('../../assets/models/alternates/yiqi.glb', import.meta.url).href,
+  'police-bot': new URL('../../assets/models/alternates/police-bot.glb', import.meta.url).href,
+};
+const menuIdleUrls = {
+  operative: new URL('../../assets/models/menu-idle/operative.glb', import.meta.url).href,
+  yiqi: new URL('../../assets/models/menu-idle/yiqi.glb', import.meta.url).href,
+  'police-bot': new URL('../../assets/models/menu-idle/police-bot.glb', import.meta.url).href,
+};
+export const UNLOCK_ALL = config.unlock_all;
+export const CAMERA = Object.freeze(config.camera);
+export const CHARACTERS = config.characters.map((entry) => Object.freeze({
+  ...entry,
+  url: entry.id === 'operative' ? null : modelUrls[entry.id],
+  menuIdleUrl: menuIdleUrls[entry.id],
+}));
 
 /**
  * Resolve a licence notice against the page, never against the module bundle.

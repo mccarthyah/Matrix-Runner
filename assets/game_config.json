@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "unlock_all": true,
+  "camera": {
+    "fov": 62.0,
+    "height": 5.1,
+    "chase_distance": 8.5,
+    "menu_height": 4.8,
+    "menu_distance": 12.5,
+    "menu_turn_rate": 3.4
+  },
+  "characters": [
+    {
+      "id": "operative",
+      "name": "OPERATIVE",
+      "subtitle": "4d_Bob / CC BY 4.0",
+      "model": "assets/models/cyberpunk_runner_animated.glb",
+      "menu_idle": "assets/models/menu-idle/operative.glb",
+      "credit": "CHARACTER: 4d_Bob / CC BY 4.0",
+      "license": "LICENSE-cyberpunk.txt",
+      "unlock": "default",
+      "unlockLabel": "STARTER"
+    },
+    {
+      "id": "yiqi",
+      "name": "YIQI",
+      "subtitle": "yiqi / CC BY 4.0",
+      "model": "assets/models/alternates/yiqi.glb",
+      "menu_idle": "assets/models/menu-idle/yiqi.glb",
+      "credit": "CHARACTER: yiqi / CC BY 4.0",
+      "license": "alternates/LICENSE-yiqi.txt",
+      "unlock": {
+        "shards": 60
+      },
+      "unlockLabel": "COLLECT 60 SHARDS"
+    },
+    {
+      "id": "police-bot",
+      "name": "POLICE BOT",
+      "subtitle": "everlasting17th / CC BY 4.0",
+      "model": "assets/models/alternates/police-bot.glb",
+      "menu_idle": "assets/models/menu-idle/police-bot.glb",
+      "credit": "CHARACTER: everlasting17th / CC BY 4.0",
+      "license": "alternates/LICENSE-police-bot.txt",
+      "unlock": {
+        "shards": 120
+      },
+      "unlockLabel": "COLLECT 120 SHARDS"
+    }
+  ]
+}

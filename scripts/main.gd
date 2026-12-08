@@ -1,6 +1,7 @@
 extends Node3D
 ## NEONFINITY — game state, procedural director, collision and persistence.
 
+const GameConfig = preload("res://scripts/game_config.gd")
 const WorldScript = preload("res://scripts/world_environment.gd")
 const PlayerScript = preload("res://scripts/player.gd")
 const EntityScript = preload("res://scripts/entities.gd")
@@ -122,6 +123,7 @@ var area_transition: Dictionary = {}
 var area_not_before := 0.0
 var row_terrain_extra := 0.0
 var row_index := 0
+var selected_character := "operative"
 var total_shards := 0
 var sound_enabled := true
 var reduced_motion := false
@@ -139,6 +141,7 @@ var swipe_active := false
 var test_mode := false
 
 func _ready() -> void:
+	test_mode = test_mode or "--smoke-test" in OS.get_cmdline_user_args()
 	rng.randomize()
 	# Detect the orientation the device is already held in and pick the
 	# landscape/portrait layout NOW, synchronously: the camera framing
@@ -160,7 +163,9 @@ func _ready() -> void:
 	course_root.add_child(world)
 	player = PlayerScript.new()
 	player.name = "Runner"
+	player.character_id = selected_character
 	course_root.add_child(player)
+	selected_character = player.character_id
 	_build_camera()
 	audio = AudioScript.new()
 	add_child(audio)
@@ -173,6 +178,8 @@ func _ready() -> void:
 	hud.set_reduced_motion(reduced_motion)
 	hud.set_sound(sound_enabled)
 	hud.show_menu(best_score)
+	hud.set_character_selection(selected_character, total_shards, best_score)
+	player.set_menu_presentation(true)
 	player.jumped.connect(func(): audio.play("jump"))
 	player.slid.connect(func(): audio.play("slide"))
 	# Opt-in automated smoke test: godot --path . -- --smoke-test
@@ -221,26 +228,13 @@ func _recheck_layout_after_boot() -> void:
 
 func _apply_layout(portrait: bool) -> void:
 	portrait_layout = portrait
-	if portrait:
-		# Portrait matches the web edition exactly: the same 62-degree
-		# lens and the same chase offset in both orientations, letting
-		# the narrow aspect crop the view (wide camera tricks made the
-		# runner shrink away; the web never does this). The lane-follow
-		# factor in _update_camera does the tracking work instead.
-		camera_base_fov = 62.0
-		camera_base_height = 5.1
-		camera_back_distance = 8.5
-		menu_camera_height = 4.8
-		menu_camera_distance = 12.5
-	else:
-		# Landscape is framed tighter than the web edition (device
-		# feedback: the runner felt distant in build 13): narrower lens,
-		# camera closer behind the runner, menu camera slightly in.
-		camera_base_fov = 57.0
-		camera_base_height = 5.1
-		camera_back_distance = 7.4
-		menu_camera_height = 4.8
-		menu_camera_distance = 11.5
+	# One camera specification serves portrait and landscape in both engines.
+	var framing: Dictionary = GameConfig.data().camera
+	camera_base_fov = framing.fov
+	camera_base_height = framing.height
+	camera_back_distance = framing.chase_distance
+	menu_camera_height = framing.menu_height
+	menu_camera_distance = framing.menu_distance
 	if hud != null:
 		hud.apply_layout(portrait_layout)
 
@@ -281,6 +275,24 @@ func _connect_ui() -> void:
 	hud.slide_requested.connect(_slide)
 	hud.sound_toggled.connect(_toggle_sound)
 	hud.motion_toggled.connect(_toggle_motion)
+	hud.character_requested.connect(_select_character)
+
+func _select_character(id: String) -> bool:
+	if state != State.MENU:
+		return false
+	var entry := GameConfig.character(id)
+	if not GameConfig.is_unlocked(entry, total_shards, best_score):
+		return false
+	if not player.set_character(entry.id):
+		hud.set_character_selection(selected_character, total_shards, best_score)
+		hud.show_toast("CHARACTER UNAVAILABLE", 1.8)
+		return false
+	selected_character = player.character_id
+	hud.set_character_selection(selected_character, total_shards, best_score)
+	player.set_menu_presentation(true)
+	_save()
+	audio.play("click")
+	return true
 
 func _update_area_hud() -> void:
 	if not area_transition.is_empty():
@@ -472,7 +484,9 @@ func return_to_menu() -> void:
 	death_time = 0.0
 	death_scale = 1.0
 	player.reset()
+	player.set_menu_presentation(true)
 	hud.show_menu(best_score)
+	hud.set_character_selection(selected_character, total_shards, best_score)
 	audio.play("click")
 
 func end_run() -> void:
@@ -585,7 +599,7 @@ func _physics_process(delta: float) -> void:
 			pass
 
 func _update_menu_camera(delta: float) -> void:
-	var target_x := 1.2 + sin(menu_time * 0.16) * 0.3
+	var target_x := 1.2 + sin(menu_time * 0.16) * (0.0 if reduced_motion else 0.3)
 	camera.position.x = lerpf(camera.position.x, target_x, 1.0 - exp(-delta * 2.0))
 	camera.position.y = lerpf(camera.position.y, menu_camera_height, 1.0 - exp(-delta * 2.0))
 	camera.position.z = lerpf(camera.position.z, menu_camera_distance, 1.0 - exp(-delta * 2.0))
@@ -1200,12 +1214,16 @@ func _toggle_motion() -> void:
 	_save()
 
 func _load_save() -> void:
+	if test_mode:
+		return
 	var config := ConfigFile.new()
 	if config.load(SAVE_PATH) == OK:
 		best_score = int(config.get_value("progress", "best_score", 0))
 		total_shards = int(config.get_value("progress", "total_shards", 0))
 		sound_enabled = bool(config.get_value("settings", "sound", true))
 		reduced_motion = bool(config.get_value("settings", "reduced_motion", false))
+		var entry := GameConfig.character(str(config.get_value("progress", "character", "operative")))
+		selected_character = entry.id if GameConfig.is_unlocked(entry, total_shards, best_score) else "operative"
 
 func _save() -> void:
 	if test_mode:
@@ -1213,6 +1231,7 @@ func _save() -> void:
 	var config := ConfigFile.new()
 	config.set_value("progress", "best_score", best_score)
 	config.set_value("progress", "total_shards", total_shards)
+	config.set_value("progress", "character", selected_character)
 	config.set_value("settings", "sound", sound_enabled)
 	config.set_value("settings", "reduced_motion", reduced_motion)
 	config.save(SAVE_PATH)
@@ -1301,6 +1320,9 @@ func _run_smoke_test() -> void:
 	# Exercises actual game state without requiring a window or input device.
 	assert(ProjectSettings.get_setting("application/config/name") == "NEONFINITY")
 	await get_tree().physics_frame
+	# Menu turning is covered by parity_test; isolate the gameplay fixture.
+	player.set_menu_presentation(false)
+	player.menu_yaw = 0.0
 	start_run()
 	assert(state == State.RUNNING)
 	assert(player.enabled)

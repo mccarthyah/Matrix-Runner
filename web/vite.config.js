@@ -8,7 +8,7 @@ import { defineConfig } from 'vite';
 // credit is a dead link in production, which breaks the licence obligation.
 const LICENSE_DIR = fileURLToPath(new URL('../assets/models', import.meta.url));
 const LICENSE_ROUTE = '/assets/models/';
-const LICENSE_FILES = ['LICENSE-cyberpunk.txt', 'alternates/LICENSE-yiqi.txt'];
+const LICENSE_FILES = ['LICENSE-cyberpunk.txt', 'alternates/LICENSE-yiqi.txt', 'alternates/LICENSE-police-bot.txt'];
 
 function licenseNotices() {
   const send = (request, response, next) => {

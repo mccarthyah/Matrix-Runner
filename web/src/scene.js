@@ -8,6 +8,7 @@ import {
   EntityKind, RAMP_LENGTH, JUMP_VELOCITY, LANES, PLAYER_Z, PLATFORM_HEIGHT, PLATFORM_LENGTH, SPAWN_Z,
   TURN_CENTER_OFFSET, isPowerupKind, isTerrainKind, stepVertical,
 } from './gameLogic.js';
+import { CAMERA } from './characters.js';
 import { SIGNAL_GLYPHS, drawSignalGlyph } from './signalGlyphs.js';
 
 const BLUE = 0x43a5ff;
@@ -1263,7 +1264,7 @@ export class Runner {
     // than the pose blend below so pressing start reads as the character
     // turning around and then running, not snapping to face down-course.
     this.menuYaw = THREE.MathUtils.damp(
-      this.menuYaw, this.menuPresentation ? Math.PI : 0, 3.4, delta,
+      this.menuYaw, this.menuPresentation ? Math.PI : 0, CAMERA.menu_turn_rate, delta,
     );
     if (Math.abs(this.menuYaw - (this.menuPresentation ? Math.PI : 0)) < 0.01) {
       this.menuYaw = this.menuPresentation ? Math.PI : 0;
@@ -1744,8 +1745,8 @@ export function createRenderer(canvas) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 240);
-  camera.position.set(1.2, 4.8, 12.5);
+  const camera = new THREE.PerspectiveCamera(CAMERA.fov, window.innerWidth / window.innerHeight, 0.1, 240);
+  camera.position.set(1.2, CAMERA.menu_height, CAMERA.menu_distance);
   camera.lookAt(0, 1.35, -7);
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
