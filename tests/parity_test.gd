@@ -63,6 +63,35 @@ func _run() -> void:
 		assert(player.animation_name == "MenuIdle" and player.menu_presentation)
 		assert(is_equal_approx(player.menu_yaw, PI))
 		assert(player.visual.get_child_count() == 2, "Swaps leave one imported model and one hidden fallback")
+		# The authored textures must survive the GLB import on every
+		# character: textured surfaces carry decodable albedo images, the
+		# largest albedo is real artwork (not a flat white fallback), and
+		# the textures stay embedded in the GLB import instead of being
+		# extracted to standalone image files — extraction is the step
+		# that lost them, leaving plain white models on device.
+		var textured := 0
+		var largest_albedo: Texture2D = null
+		for mesh_instance in player.model_meshes:
+			for surface in mesh_instance.mesh.get_surface_count():
+				var material := mesh_instance.get_active_material(surface) as StandardMaterial3D
+				if material == null or material.albedo_texture == null:
+					continue
+				textured += 1
+				assert("::" in material.albedo_texture.resource_path,
+					"Albedo embedded in the GLB import: " + entry.id)
+				var image := material.albedo_texture.get_image()
+				assert(image != null and not image.is_empty(), "Albedo decodes: " + entry.id)
+				if largest_albedo == null or material.albedo_texture.get_width() > largest_albedo.get_width():
+					largest_albedo = material.albedo_texture
+		assert(textured >= 2, "Character is textured: " + entry.id)
+		var sample := largest_albedo.get_image().duplicate() as Image
+		sample.resize(4, 4, Image.INTERPOLATE_BILINEAR)
+		var luminance := 0.0
+		for y in 4:
+			for x in 4:
+				var pixel := sample.get_pixel(x, y)
+				luminance += 0.2126 * pixel.r + 0.7152 * pixel.g + 0.0722 * pixel.b
+		assert(luminance / 16.0 < 0.9, "Largest albedo is artwork, not a white fallback: " + entry.id)
 		var bounds: AABB = player._imported_bounds(true)
 		assert(absf(bounds.size.y - player.RUNNER_HEIGHT) < 0.001, "Menu height: " + entry.id + str(bounds))
 		assert(absf(bounds.position.y) < 0.001, "Menu feet grounded: " + entry.id + str(bounds))

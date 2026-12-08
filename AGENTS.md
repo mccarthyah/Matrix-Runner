@@ -6,6 +6,11 @@ a feature as complete. Explicit platform-specific requests can remain scoped.
 
 Use `assets/game_config.json` for the shared roster, unlock policy, camera and
 input settings. Preserve the original model assets and animation bake tests.
+Model GLBs embed their textures (`gltf/embedded_image_handling=3` in their
+`.import` files); never switch them back to texture extraction — the extracted
+texture files were the step that lost the models' textures in Godot builds,
+leaving plain white characters. The parity test asserts every roster
+character's albedos stay embedded, decodable, and real artwork.
 Godot loads animation-only menu tracks onto each character's named skeleton.
 Do not reintroduce mesh readbacks inside per-vertex skin sampling.
 
