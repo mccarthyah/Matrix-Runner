@@ -146,6 +146,7 @@ func _ready() -> void:
 	# visible frame is already in the correct orientation.
 	_detect_layout()
 	get_tree().root.size_changed.connect(_on_root_size_changed)
+	call_deferred("_recheck_layout_after_boot")
 	_load_save()
 	_build_input_map()
 	course_root = Node3D.new()
@@ -200,6 +201,22 @@ func _on_root_size_changed() -> void:
 	# camera/HUD never churn on ordinary resizes.
 	var size := get_viewport().get_visible_rect().size
 	if is_portrait_size(size) != portrait_layout:
+		_apply_layout(is_portrait_size(size))
+
+func _recheck_layout_after_boot() -> void:
+	# A rotation that lands while the boot splash is still up can be
+	# missed entirely: the window may be created before the turn, so no
+	# size_changed is ever delivered for it, or the first one reports
+	# the pre-rotation size. Once the first frames are through, the
+	# viewport reflects the window as it truly is even if the signal
+	# was lost, so re-derive from it and settle before the player
+	# sees a frame in the wrong layout.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var size := get_viewport().get_visible_rect().size
+	if size.x <= 0.0 or size.y <= 0.0:
+		size = Vector2(DisplayServer.screen_get_size())
+	if size.x > 0.0 and size.y > 0.0 and is_portrait_size(size) != portrait_layout:
 		_apply_layout(is_portrait_size(size))
 
 func _apply_layout(portrait: bool) -> void:
@@ -1203,6 +1220,11 @@ func _save() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and state == State.RUNNING and not test_mode:
 		pause_run()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		# The device may have been rotated while the app was in the
+		# background (or still on the boot splash); re-read the screen
+		# orientation so the layout is right on the very next frame.
+		_detect_layout()
 
 func _assert_shard_placement() -> void:
 	for solid in entities:
@@ -1629,6 +1651,10 @@ func _run_smoke_test() -> void:
 	# tonemapping, so the project must stay on the Mobile renderer.
 	assert(ProjectSettings.get_setting("rendering/renderer/rendering_method") == "mobile")
 	assert(ProjectSettings.get_setting("rendering/renderer/rendering_method.mobile") == "mobile")
+	# The native Metal RenderingDevice driver leaves some A-series
+	# chips stuck on the boot splash with the Mobile renderer
+	# (godot #99682/#124881); iOS must go through MoltenVK Vulkan.
+	assert(ProjectSettings.get_setting("rendering/rendering_device/driver.ios") == "vulkan")
 	assert(world.atmosphere.glow_enabled)
 	assert(is_equal_approx(world.atmosphere.glow_intensity, 0.85))
 	assert(is_equal_approx(world.atmosphere.glow_hdr_threshold, 0.3))
