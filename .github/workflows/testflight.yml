@@ -44,13 +44,15 @@ env:
 jobs:
   testflight:
     name: Export, sign and upload to TestFlight
-    # macos-26 rather than macos-latest: the macOS 15 arm64 pool behind
-    # macos-latest repeatedly failed to acquire a runner at all ("job
-    # was not acquired by Runner of type hosted"), while the Tahoe
-    # arm64 pool has separate capacity. Godot export, signing and
-    # altool all work there. (macos-14 arm64 is not a supported
-    # configuration for this repository's runner routing.)
-    runs-on: macos-26
+    # macos-15-intel rather than an arm64 pool: every arm64 pool tried
+    # (macos-latest / macOS 15, macos-26) repeatedly failed to acquire
+    # a runner at all ("job was not acquired by Runner of type
+    # hosted", arm64 capacity constraints), and macos-14 arm64 is not
+    # a supported configuration for this repository's runner routing.
+    # The Intel pool is separate; the Godot editor/templates are
+    # universal binaries and the iOS archive is a cross-compile, so
+    # an Intel host builds the same arm64 app.
+    runs-on: macos-15-intel
     steps:
       - name: Check out the project
         uses: actions/checkout@v4
