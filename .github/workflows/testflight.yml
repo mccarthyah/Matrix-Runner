@@ -44,10 +44,25 @@ env:
 jobs:
   testflight:
     name: Export, sign and upload to TestFlight
-    runs-on: macos-latest
+    # macos-14 rather than macos-latest: the macOS 15 arm64 pool behind
+    # macos-latest repeatedly failed to acquire a runner at all ("job
+    # was not acquired by Runner of type hosted"), while the Sonoma
+    # arm64 pool has separate capacity. Godot export, signing and
+    # altool all work there.
+    runs-on: macos-14
     steps:
       - name: Check out the project
         uses: actions/checkout@v4
+
+      - name: Select the newest available Xcode
+        run: |
+          set -euo pipefail
+          NEWEST="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -n "$NEWEST" ]; then
+            echo "Selecting $NEWEST"
+            sudo xcode-select -s "$NEWEST"
+          fi
+          xcodebuild -version
 
       - name: Fail fast if signing secrets are missing
         env:
