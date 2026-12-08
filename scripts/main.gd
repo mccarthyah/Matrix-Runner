@@ -99,7 +99,7 @@ var camera: Camera3D
 # sensor (display/window/handheld/orientation = Sensor), so the layout is
 # derived live from the window aspect and swapped whenever it flips.
 var portrait_layout := false
-var camera_base_fov := 62.0
+var camera_base_fov := 52.0
 var camera_base_height := 5.1
 var camera_back_distance := 8.5
 var menu_camera_height := 4.8
