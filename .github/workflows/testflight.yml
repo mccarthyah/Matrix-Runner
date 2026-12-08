@@ -44,12 +44,13 @@ env:
 jobs:
   testflight:
     name: Export, sign and upload to TestFlight
-    # macos-14 rather than macos-latest: the macOS 15 arm64 pool behind
+    # macos-26 rather than macos-latest: the macOS 15 arm64 pool behind
     # macos-latest repeatedly failed to acquire a runner at all ("job
-    # was not acquired by Runner of type hosted"), while the Sonoma
+    # was not acquired by Runner of type hosted"), while the Tahoe
     # arm64 pool has separate capacity. Godot export, signing and
-    # altool all work there.
-    runs-on: macos-14
+    # altool all work there. (macos-14 arm64 is not a supported
+    # configuration for this repository's runner routing.)
+    runs-on: macos-26
     steps:
       - name: Check out the project
         uses: actions/checkout@v4
