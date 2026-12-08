@@ -24,6 +24,10 @@ mono_crash.*.json
 *.x86_64
 *.zip
 /builds/
+# Godot export staging (iOS build/ios, Android build/android) and the
+# generated Android Gradle build template (--install-android-build-template)
+/build/
+/android/
 /google_drive/
 # Uncomment if your project does not version PCK files as runtime dependencies.
 # *.pck

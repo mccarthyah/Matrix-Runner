@@ -86,6 +86,7 @@ var new_best_label: Label
 var sound_button: Button
 var motion_button: Button
 var countdown_label: Label
+var countdown_panel: Panel
 var countdown_time := 0.0
 var instability_remaining := 0.0
 var instability_pulse_time := 0.0
@@ -109,14 +110,17 @@ func _ready() -> void:
 	_build_touch_controls()
 	# Info popups (sector transitions, turn and hit warnings) must read
 	# at a glance on a phone: large type on a dark backing card, not the
-	# 18pt line that used to sit bare over the course.
+	# 18pt line that used to sit bare over the course. The card sits
+	# BELOW the top-left stack (score/shards/magnet/boost end at
+	# y≈240): at its old y=146 slot it covered the magnet/boost
+	# progress bars whenever a message popped mid-powerup.
 	toast_panel = _panel(root, Color(0.008, 0.02, 0.06, 0.85), BLUE)
-	_place(toast_panel, Control.PRESET_CENTER_TOP, Vector2(-350, 146), Vector2(700, 64))
+	_place(toast_panel, Control.PRESET_CENTER_TOP, Vector2(-350, 252), Vector2(700, 64))
 	toast_panel.modulate.a = 0.0
 	toast = _label(root, "", 30, BLUE, true)
 	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	toast.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_place(toast, Control.PRESET_CENTER_TOP, Vector2(-350, 146), Vector2(700, 64))
+	_place(toast, Control.PRESET_CENTER_TOP, Vector2(-350, 252), Vector2(700, 64))
 	show_menu(0)
 
 func _panel(parent: Control, color: Color, border: Color = Color.TRANSPARENT) -> Panel:
@@ -460,10 +464,19 @@ func _build_game_hud() -> void:
 	hud_footer = _label(game_hud, "STAY IN THE STREAM  //  COLLECT DATA  //  AVOID FIREWALLS", 11, MUTED)
 	_place(hud_footer, Control.PRESET_CENTER_BOTTOM, Vector2(-330, -38), Vector2(660, 24))
 	hud_footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	countdown_label = _label(game_hud, "", 44, BLUE, true)
+	# Game-start announcements ("JACK IN / FOLLOW THE SIGNAL / RUN.")
+	# float over the bright blue course, so blue type on it was
+	# unreadable: near-white type with a dark outline on a dark
+	# backing card keeps them legible over any sector palette.
+	countdown_panel = _panel(game_hud, Color(0.008, 0.02, 0.06, 0.85), BLUE)
+	_place(countdown_panel, Control.PRESET_CENTER, Vector2(-350, -145), Vector2(700, 110))
+	countdown_panel.visible = false
+	countdown_label = _label(game_hud, "", 44, PALE, true)
 	_place(countdown_label, Control.PRESET_CENTER, Vector2(-350, -145), Vector2(700, 110))
 	countdown_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	countdown_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	countdown_label.add_theme_color_override("font_outline_color", Color(0.0, 0.02, 0.07, 1.0))
+	countdown_label.add_theme_constant_override("outline_size", 12)
 
 func _build_pause() -> void:
 	pause_screen = _fullscreen()
@@ -667,6 +680,7 @@ func _process(delta: float) -> void:
 			countdown_label.text = "RUN."
 		else:
 			countdown_label.text = ""
+	countdown_panel.visible = countdown_label.text != ""
 	flash.color.a = lerpf(flash.color.a, 0.0, 1.0 - exp(-delta * 8.0))
 	if instability_remaining > 0.0:
 		instability_pulse_time += delta

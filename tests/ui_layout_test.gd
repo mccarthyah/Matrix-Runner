@@ -34,6 +34,13 @@ func _run() -> void:
 	scene.hud.show_toast("SECTOR 08 // TEST POPUP", 1.5)
 	assert(scene.hud.toast.get_theme_font_size("font_size") >= 28, "Info popups are phone-legible")
 	_assert_rect(scene.hud.toast.get_global_rect(), root.get_visible_rect(), "toast popup")
+	assert(not scene.hud.toast_panel.get_global_rect().intersects(scene.hud.magnet_bar.get_global_rect()), "Info popups never cover the Magnet progress bar")
+	assert(not scene.hud.toast_panel.get_global_rect().intersects(scene.hud.boost_bar.get_global_rect()), "Info popups never cover the Boost progress bar")
+	scene.hud.begin_countdown()
+	await process_frame
+	assert(scene.hud.countdown_label.text == "JACK IN" and scene.hud.countdown_panel.visible, "Game-start announcements show on their backing card")
+	assert(scene.hud.countdown_label.get_theme_color("font_color").is_equal_approx(Color("d5eaff")), "Game-start announcements are near-white, not blue-on-blue")
+	_assert_rect(scene.hud.countdown_panel.get_global_rect(), root.get_visible_rect(), "countdown backing card")
 	scene.hud.show_pause()
 	await process_frame
 	var pause_box := _dialog_panel(scene.hud.pause_screen)

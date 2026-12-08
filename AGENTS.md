@@ -50,3 +50,23 @@ changing presentation.
 
 GitHub Pages deploys separately from TestFlight. Compare releases built from
 the same Git commit, and report device validation separately from desktop tests.
+
+Android: the `Android` preset in `export_presets.cfg` (Gradle build,
+arm64-v8a, package `top.velocedigital.neonfinity`) is consumed by
+`.github/workflows/android.yml` on `ubuntu-24.04`, which always produces a
+debug-signed APK artifact and — only when the `ANDROID_KEYSTORE_BASE64` /
+`ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` (optional
+`ANDROID_KEY_PASSWORD`) repository secrets exist — a signed release AAB
+for Google Play. Godot 4.7.2's template pins OpenJDK 17, SDK platform 36,
+build-tools 36.1.0 and NDK 29.0.14206865 (`platform/android/java/app/
+config.gradle`); the exporter reads SDK paths from
+`~/.config/godot/editor_settings-4.7.tres` (`export/android/java_sdk_path`,
+`export/android/android_sdk_path`), which the workflow stamps after the
+import step generates that file. Upgrading Godot means re-checking those
+pins. The generated Gradle template directory (`android/`) and export
+staging (`build/`) are gitignored.
+
+HUD popups: the toast card sits below the top-left HUD stack (y=252) so it
+never covers the magnet/boost progress bars, and the game-start countdown
+renders near-white on a dark backing card — blue type over the blue course
+is unreadable. The layout test asserts both.
