@@ -1,0 +1,229 @@
+name: Android
+
+# Builds the Godot NEONFINITY project for Android on a Linux runner
+# (no macOS required, unlike the TestFlight lane) and publishes the
+# packages as workflow artifacts for device testing / store upload:
+#
+#   * neonfinity-debug.apk  - always built, debug-signed, installs on
+#     any device with "install via USB / unknown apps" allowed.
+#   * neonfinity-release.aab - only when the signing secrets below are
+#     set; this is the bundle uploaded to Google Play (Console >
+#     Testing > Internal testing, or Production). Play requires the
+#     AAB to be signed with a non-debug keystore.
+#
+# Optional repository secrets (release signing):
+#   ANDROID_KEYSTORE_BASE64     base64 of the release .keystore/.jks
+#   ANDROID_KEYSTORE_PASSWORD   keystore (store) password
+#   ANDROID_KEY_ALIAS           key alias inside the keystore
+#   ANDROID_KEY_PASSWORD        key password (defaults to the keystore
+#                               password when empty)
+#
+# Generate a keystore once (keep it forever; Play will not let you
+# change it later):
+#   keytool -v -genkey -keystore neonfinity.keystore -alias neonfinity \
+#     -keyalg RSA -validity 10000
+#   base64 -w 0 neonfinity.keystore
+#
+# Trigger manually (Actions > Android > Run workflow) or by pushing a
+# version tag such as v1.0.0. versionCode is the workflow run number,
+# so every dispatch produces a unique, increasing build.
+
+on:
+  workflow_dispatch:
+    inputs:
+      marketing_version:
+        description: 'versionName (e.g. 1.0.0)'
+        required: true
+        default: '1.0.0'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: '4.7.2'
+  EXPORT_PRESET: Android
+  EXPORT_DIR: build/android
+  ANDROID_PLATFORM: '36'
+  ANDROID_BUILD_TOOLS: '36.1.0'
+  ANDROID_NDK: '29.0.14206865'
+
+jobs:
+  android:
+    name: Export APK (and AAB when signed)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@v4
+
+      - name: Set up OpenJDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install the SDK packages Godot 4.7.2's template needs
+        run: |
+          set -euo pipefail
+          sdkmanager --install \
+            "platforms;android-${ANDROID_PLATFORM}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}" \
+            "platform-tools" \
+            "ndk;${ANDROID_NDK}" \
+            "cmake;3.10.2.4988404"
+          echo "ANDROID_HOME=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" >> "$GITHUB_ENV"
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
+
+      - name: Install Godot ${{ env.GODOT_VERSION }} and the export templates
+        run: |
+          set -euo pipefail
+          TAG="${GODOT_VERSION}-stable"
+          BASE="https://github.com/godotengine/godot/releases/download/${TAG}"
+          curl -fLO "${BASE}/Godot_v${TAG}_linux.x86_64.zip"
+          curl -fLO "${BASE}/Godot_v${TAG}_export_templates.tpz"
+          unzip -q "Godot_v${TAG}_linux.x86_64.zip" -d /tmp/godot
+          chmod +x "/tmp/godot/Godot_v${TAG}_linux.x86_64"
+          echo "GODOT_BIN=/tmp/godot/Godot_v${TAG}_linux.x86_64" >> "$GITHUB_ENV"
+          "$GODOT_BIN" --version
+          unzip -q "Godot_v${TAG}_export_templates.tpz" -d /tmp/templates
+          TEMPLATE_VERSION="$(cat /tmp/templates/templates/version.txt)"
+          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/${TEMPLATE_VERSION}"
+          mkdir -p "$TEMPLATE_DIR"
+          cp -R /tmp/templates/templates/. "$TEMPLATE_DIR/"
+          ls "$TEMPLATE_DIR" | grep -i android | while IFS= read -r entry; do
+            echo "::notice::android export template installed: $entry"
+          done
+
+      # The editor import generates the settings file on first run;
+      # the Android exporter then needs the Java/Android SDK paths
+      # from it (there are no CLI flags for them).
+      - name: Import project assets and point Godot at the SDKs
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --import --path .
+          SETTINGS="$HOME/.config/godot/editor_settings-4.7.tres"
+          test -f "$SETTINGS"
+          python3 - "$SETTINGS" "$JAVA_HOME" "${ANDROID_HOME:-$ANDROID_SDK_ROOT}" <<'PYEOF'
+          import pathlib, sys
+          path, java_home, sdk = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+          text = path.read_text()
+          for key, value in [("export/android/java_sdk_path", java_home),
+                             ("export/android/android_sdk_path", sdk)]:
+              line = f'{key} = "{value}"'
+              if f"{key} =" in text:
+                  text = "\n".join(line if l.startswith(f"{key} =") else l
+                                   for l in text.splitlines()) + "\n"
+              else:
+                  text += line + "\n"
+          path.write_text(text)
+          print(f"java_sdk_path -> {java_home}\nandroid_sdk_path -> {sdk}")
+          PYEOF
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate gameplay and web feature parity before exporting
+        run: python3 tools/run_godot_checks.py --godot "$GODOT_BIN" --skip-import
+
+      - name: Stamp version and install the Android build template
+        env:
+          MARKETING_VERSION: ${{ inputs.marketing_version || '1.0.0' }}
+        run: |
+          set -euo pipefail
+          perl -i -pe "s/^version\/code=.*/version\/code=${{ github.run_number }}/" export_presets.cfg
+          perl -i -pe "s/^version\/name=.*/version\/name=\"${MARKETING_VERSION}\"/" export_presets.cfg
+          grep -E '^version/(code|name)=' export_presets.cfg \
+            | while IFS= read -r line; do echo "::notice::preset: $line"; done
+          mkdir -p "$EXPORT_DIR"
+
+      - name: Export debug APK
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path . --install-android-build-template \
+            --export-debug "$EXPORT_PRESET" "$EXPORT_DIR/neonfinity-debug.apk"
+          test -s "$EXPORT_DIR/neonfinity-debug.apk"
+          ls -lh "$EXPORT_DIR/neonfinity-debug.apk"
+
+      - name: Verify the debug APK
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(echo "$ANDROID_HOME/build-tools/"*/apksigner | tr ' ' '\n' | sort -V | tail -1)"
+          "$APKSIGNER" verify --print-certs "$EXPORT_DIR/neonfinity-debug.apk" | head -3
+          AAPT="$(echo "$ANDROID_HOME/build-tools/"*/aapt | tr ' ' '\n' | sort -V | tail -1)"
+          "$AAPT" dump badging "$EXPORT_DIR/neonfinity-debug.apk" \
+            | grep -E "^package|^application-label:" \
+            | while IFS= read -r line; do echo "::notice::apk: $line"; done
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: neonfinity-android-debug-apk
+          path: build/android/neonfinity-debug.apk
+          retention-days: 30
+
+      - name: Check release signing secrets
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Release signing secrets are not set; skipping the signed Play AAB. The debug APK above still installs for device testing."
+          fi
+
+      - name: Export release AAB (signed, for Google Play)
+        if: steps.signing.outputs.has_keystore == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/neonfinity-release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          export KEYSTORE_PATH
+          export KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          python3 - <<'PYEOF'
+          import os, pathlib
+          path = pathlib.Path("export_presets.cfg")
+          text = path.read_text()
+          repl = {
+              "gradle_build/export_format": "gradle_build/export_format=1",
+              "keystore/release=": f'keystore/release="{os.environ["KEYSTORE_PATH"]}"',
+              "keystore/release_user": f'keystore/release_user="{os.environ["ANDROID_KEY_ALIAS"]}"',
+              "keystore/release_password": f'keystore/release_password="{os.environ["KEY_PASSWORD"]}"',
+          }
+          out = []
+          for line in text.splitlines():
+              for prefix, new in repl.items():
+                  if line.startswith(prefix):
+                      line = new
+                      break
+              out.append(line)
+          path.write_text("\n".join(out) + "\n")
+          print("release signing stamped into the ephemeral checkout")
+          PYEOF
+          "$GODOT_BIN" --headless --path . \
+            --export-release "$EXPORT_PRESET" "$EXPORT_DIR/neonfinity-release.aab"
+          test -s "$EXPORT_DIR/neonfinity-release.aab"
+          ls -lh "$EXPORT_DIR/neonfinity-release.aab"
+
+      - name: Upload release AAB
+        if: steps.signing.outputs.has_keystore == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: neonfinity-android-release-aab
+          path: build/android/neonfinity-release.aab
+          retention-days: 30
