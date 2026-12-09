@@ -298,7 +298,7 @@ func _build_runner() -> void:
 	ring_mat.albedo_color = Color(1.0, 0.23, 0.08, HALO_OPACITY)
 	ring_mat.emission_enabled = true
 	ring_mat.emission = Color("ff6a32")
-	ring_mat.emission_energy_multiplier = 1.6
+	ring_mat.emission_energy_multiplier = 2.4
 	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	ring.material_override = ring_mat
@@ -315,7 +315,7 @@ func _build_runner() -> void:
 	powerup_ring_mat.albedo_color = Color(0.35, 0.87, 1.0, HALO_OPACITY)
 	powerup_ring_mat.emission_enabled = true
 	powerup_ring_mat.emission = Color("59ddff")
-	powerup_ring_mat.emission_energy_multiplier = 1.35
+	powerup_ring_mat.emission_energy_multiplier = 2.2
 	powerup_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	powerup_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	powerup_ring.material_override = powerup_ring_mat

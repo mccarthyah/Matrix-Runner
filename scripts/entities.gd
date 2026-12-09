@@ -55,12 +55,14 @@ func _ready() -> void:
 	terrain_glow_mat = _material(Color("478dca"), Color("245a9b"), 0.65)
 	danger_mat = _material(Color("b48cff"), Color("b48cff"), 1.8)
 	dark_mat = _material(Color("030814"), Color("001538"), 0.4)
-	# Shaded ice-blue facets and a bounded white ring preserve pickup clarity.
+	# Shaded ice-blue facets and a bright white halo ring preserve
+	# pickup clarity; halo-class rings carry extra emission energy
+	# so they bloom as halos, not flat circles.
 	shard_mat = _material(Color("9cc9e8"), Color("347ebd"), 0.6)
-	shard_ring_mat = _material(Color(0.957, 0.973, 1.0, SHARD_HALO_OPACITY), Color("f4f8ff"), 1.0)
+	shard_ring_mat = _material(Color(0.957, 0.973, 1.0, SHARD_HALO_OPACITY), Color("f4f8ff"), 2.0)
 	shard_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	magnet_mat = _material(Color("78e7ff"), Color("32cfff"), 2.8)
-	boost_mat = _material(Color("ffd166"), Color("ff9f38"), 2.8)
+	magnet_mat = _material(Color("78e7ff"), Color("32cfff"), 3.4)
+	boost_mat = _material(Color("ffd166"), Color("ff9f38"), 3.4)
 	jump_mat = _material(Color("8fffc1"), Color("67ffac"), 1.35)
 	platform_mat = _material(Color("070d1c"), Color("001338"), 0.35)
 	platform_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -212,10 +214,23 @@ func _build_ramp() -> void:
 	label.position = Vector3(0, section_start_height + 0.22, section_length * 0.5 - 0.35)
 	visual.add_child(label)
 
+func _side_detail(top: float, length: float) -> void:
+	# Lit stripes and ribs on the flanks, so a tall section's side
+	# reads as detailed structure rather than a bare black wall.
+	for side_x in [-1.19, 1.19]:
+		var levels: Array = [0.5] if top < 1.5 else [0.35, 0.68]
+		for fraction in levels:
+			_box(Vector3(side_x, top * float(fraction), 0), Vector3(0.045, 0.06, length * 0.96), terrain_glow_mat)
+		var d := -length * 0.5 + 1.5
+		while d < length * 0.5 - 0.5:
+			_box(Vector3(side_x, top * 0.5, d), Vector3(0.045, top * 0.78, 0.09), terrain_glow_mat)
+			d += 3.0
+
 func _build_platform() -> void:
 	var height := section_height
 	# Solid raised causeway connected by ramps; never a floating island.
 	_box(Vector3(0, (height - 0.08) * 0.5, 0), Vector3(2.35, height + 0.08, section_length), platform_mat)
+	_side_detail(height, section_length)
 	_box(Vector3(0, height + 0.012, 0), Vector3(0.035, 0.022, section_length), terrain_glow_mat)
 	for x in [-1.15, 1.15]:
 		_box(Vector3(x, height + 0.015, 0), Vector3(0.045, 0.035, section_length), terrain_glow_mat)
@@ -246,6 +261,7 @@ func _build_jump_pad() -> void:
 func _build_runway() -> void:
 	# A tall firewall whose broad illuminated top is a real running surface.
 	_box(Vector3(0, (section_height - 0.08) * 0.5, 0), Vector3(2.35, section_height + 0.08, section_length), dark_mat)
+	_side_detail(section_height, section_length)
 	var near := section_length * 0.5 + 0.015
 	for x in [-1.08, -0.54, 0.0, 0.54, 1.08]:
 		_box(Vector3(x, section_height * 0.5, near), Vector3(0.035, section_height, 0.04), danger_mat)
@@ -409,7 +425,10 @@ func advance(distance: float, delta: float) -> void:
 		visual.rotation.y = spin * 1.4
 		visual.rotation.z = sin(spin * 2.0) * 0.12
 		visual.position.y = sin(spin * 3.0) * 0.12
-	if position.z > 13.0:
+	# Despawn only once the TRAILING edge has passed the camera.
+	# Using the centre made long sections (a 30-unit runway) vanish
+	# while the player was still running on their front half.
+	if position.z - section_length * 0.5 > 13.0:
 		deactivate()
 
 func deactivate() -> void:

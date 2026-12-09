@@ -1738,6 +1738,15 @@ func _run_smoke_test() -> void:
 	# the camera (full glow is kept throughout the approach).
 	glowing_barrier.advance(40.0, 0.016)
 	assert(glowing_barrier.danger_mat.emission_energy_multiplier < 1.1 and glowing_barrier.danger_mat.emission_energy_multiplier > 0.3, "Passed obstacles fade near the camera")
+	# A long runway must not pop away while the player is still on
+	# it: despawn waits for the trailing edge to pass the camera,
+	# and its flanks carry lit trim rather than bare black.
+	var long_runway := _spawn_entity(EntityScript.Kind.RUNWAY, 0, 20.0, 2.2, 30.0)
+	long_runway.advance(0.0, 0.016)
+	assert(long_runway.active, "Long platform stays until its trailing edge passes the camera")
+	assert(long_runway.visual.get_children().any(func(child): return child is MeshInstance3D and absf(child.position.x) > 1.1 and child.mesh is BoxMesh and (child.mesh as BoxMesh).size.z > 20.0), "Runway sides carry long lit trim")
+	long_runway.advance(30.0, 0.016)
+	assert(not long_runway.active, "Long platform despawns once fully behind the camera")
 	_clear_entities()
 	# A same-lane shard must be collected exactly once.
 	player.lane = 1
@@ -1746,8 +1755,8 @@ func _run_smoke_test() -> void:
 	var readable_shard := _spawn_entity(EntityScript.Kind.SHARD, 1, PLAYER_Z)
 	assert(readable_shard.shard_mat.emission_energy_multiplier >= 0.55)
 	assert(readable_shard.shard_mat.emission_energy_multiplier <= 0.65)
-	assert(readable_shard.shard_ring_mat.emission_energy_multiplier >= 0.9)
-	assert(readable_shard.shard_ring_mat.emission_energy_multiplier <= 1.0)
+	assert(readable_shard.shard_ring_mat.emission_energy_multiplier >= 1.9)
+	assert(readable_shard.shard_ring_mat.emission_energy_multiplier <= 2.1)
 	assert(is_equal_approx(readable_shard.shard_ring_mat.albedo_color.a, 0.75))
 	assert(minf(readable_shard.shard_ring_mat.albedo_color.r, minf(readable_shard.shard_ring_mat.albedo_color.g, readable_shard.shard_ring_mat.albedo_color.b)) > 0.8)
 	await get_tree().physics_frame
