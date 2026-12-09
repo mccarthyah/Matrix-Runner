@@ -1727,6 +1727,8 @@ func _run_smoke_test() -> void:
 	var trail_quad := player.trail.draw_pass_1 as QuadMesh
 	assert(trail_quad.size.x <= 0.08, "Trail particles are small")
 	assert((player.trail.process_material as ParticleProcessMaterial).scale_max < 0.051, "Trail particle scale stays small")
+	var trail_material := trail_quad.material as StandardMaterial3D
+	assert(trail_material.albedo_texture != null and trail_material.emission_texture != null, "Trail particles are glyph motes, not squares")
 	var glowing_rain: StandardMaterial3D = world.rain_maps[0].materials[2]
 	assert(glowing_rain.emission_enabled and glowing_rain.emission_texture != null)
 	assert(is_equal_approx(glowing_rain.emission_energy_multiplier, 2.2))
