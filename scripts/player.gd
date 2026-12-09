@@ -72,6 +72,7 @@ var powerup_ring: MeshInstance3D
 var powerup_ring_mat: StandardMaterial3D
 var powerup_time := 0.0
 var trail: GPUParticles3D
+var trail_mat: StandardMaterial3D
 var recovery_glyphs: Array[Dictionary] = []
 var recovery_time := 0.0
 var shatter_root: Node3D
@@ -914,16 +915,39 @@ func _build_trail() -> void:
 	trail.process_material = particle_mat
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.07, 0.07)
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color("63b7ff")
-	m.emission_enabled = true
-	m.emission = Color("2387ff")
-	m.emission_energy_multiplier = 2.5
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	quad.material = m
+	# Glyph motes, not squares: the SIGNAL glyph sheet (same artwork
+	# as the web edition's glyph language) on a billboarded quad.
+	# The sheet is recoloured to white line art so the state tints
+	# (blue/cyan/amber) multiply true, and the UV is cropped to the
+	# central glyph, dropping the corner frame brackets.
+	var glyph := _tintable_glyph_texture(0)
+	trail_mat = StandardMaterial3D.new()
+	trail_mat.albedo_texture = glyph
+	trail_mat.albedo_color = Color("63b7ff")
+	trail_mat.emission_enabled = true
+	trail_mat.emission_texture = glyph
+	trail_mat.emission = Color("2387ff")
+	trail_mat.emission_energy_multiplier = 2.5
+	trail_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	trail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	trail_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	trail_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	trail_mat.uv1_scale = Vector3(0.62, 0.62, 1.0)
+	trail_mat.uv1_offset = Vector3(0.19, 0.19, 0.0)
+	quad.material = trail_mat
 	trail.draw_pass_1 = quad
 	add_child(trail)
+
+func _tintable_glyph_texture(index: int) -> Texture2D:
+	var source := load("res://assets/glyphs/signal_%02d.png" % index) as Texture2D
+	var image := source.get_image()
+	image.convert(Image.FORMAT_RGBA8)
+	for y in image.get_height():
+		for x in image.get_width():
+			var pixel := image.get_pixel(x, y)
+			if pixel.a > 0.0:
+				image.set_pixel(x, y, Color(1.0, 1.0, 1.0, pixel.a))
+	return ImageTexture.create_from_image(image)
 
 func _build_recovery_glyphs() -> void:
 	# Use the same original SIGNAL//18 artwork as the rain, never a fallback font.
@@ -965,6 +989,10 @@ func update_powerup_effects(delta: float, magnet_active: bool, boost_active: boo
 	powerup_ring.visible = magnet_active or boost_active
 	var particle_material := trail.process_material as ParticleProcessMaterial
 	particle_material.color = Color("ffbd59") if boost_active else (Color("59ddff") if magnet_active else Color("338fff"))
+	if trail_mat != null:
+		var tint := Color("ffbd59") if boost_active else (Color("59ddff") if magnet_active else Color("338fff"))
+		trail_mat.albedo_color = tint.lightened(0.3)
+		trail_mat.emission = tint
 	trail.amount = 64 if boost_active else 32
 	if not powerup_ring.visible:
 		powerup_time = 0.0
