@@ -46,6 +46,7 @@ var boost_mat: StandardMaterial3D
 var jump_mat: StandardMaterial3D
 var platform_mat: StandardMaterial3D
 var glow_materials: Array[StandardMaterial3D] = []
+var last_glow_scale := 1.0
 
 func _ready() -> void:
 	visible = false
@@ -413,8 +414,12 @@ func advance(distance: float, delta: float) -> void:
 		return
 	position.z += distance
 	var glow_scale := lerpf(NEAR_GLOW_FLOOR, 1.0, clampf((NEAR_GLOW_CAMERA_Z - position.z) / (NEAR_GLOW_CAMERA_Z - NEAR_GLOW_START_Z), 0.0, 1.0))
-	for mat in glow_materials:
-		mat.emission_energy_multiplier = float(mat.get_meta("base_energy")) * glow_scale
+	# Approaching entities keep full emission. Only update the renderer when
+	# the scale changes, including restoration after an entity is reused.
+	if glow_scale != last_glow_scale:
+		last_glow_scale = glow_scale
+		for mat in glow_materials:
+			mat.emission_energy_multiplier = float(mat.get_meta("base_energy")) * glow_scale
 	spin += delta
 	if kind == Kind.SHARD:
 		visual.rotation.y = spin * 2.4

@@ -362,6 +362,27 @@ try {
   await page.goto(baseURL, { waitUntil: 'networkidle0', timeout: 60_000 });
   await page.waitForFunction(() => Boolean(window.__MATRIX_RUNNER__), { timeout: 60_000 });
   await waitForState('menu');
+  // Render and remove real signs, terrain and Boost chevrons repeatedly. GPU
+  // geometry must return to its warmed baseline after every cleanup.
+  const resourceCycles = await page.evaluate(async () => {
+    const game = window.__MATRIX_RUNNER__;
+    const rendered = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const samples = [];
+    for (let cycle = 0; cycle < 6; cycle += 1) {
+      for (const kind of ['barrier', 'beam', 'wall', 'ramp', 'platform', 'jumpPad', 'runway', 'boost', 'magnet']) {
+        game.spawn(kind, 1, -12, 1.15, 6);
+      }
+      game.spawnTurn('both', -18);
+      await rendered();
+      game.clearEntities();
+      await rendered();
+      samples.push(game.getRenderMemory());
+    }
+    return samples;
+  });
+  for (const sample of resourceCycles.slice(1)) {
+    assert.deepEqual(sample, resourceCycles[0], 'entity cleanup keeps GPU geometry and texture counts bounded');
+  }
   console.log('BROWSER_STAGE: menu-and-character');
   assert.equal(await page.title(), 'NEONFINITY');
   assert.equal(await page.$eval('#game-title', (node) => node.textContent), 'NEONFINITY');

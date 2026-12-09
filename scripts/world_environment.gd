@@ -62,6 +62,7 @@ var mat_window: StandardMaterial3D
 # emission energy) so each chunk can fade its glow near the camera
 # without affecting chunks still far down the course.
 var chunk_materials: Array[Dictionary] = []
+var chunk_glow_scales: Array[float] = []
 
 func _ready() -> void:
 	rng.seed = 0x4d415452
@@ -79,6 +80,7 @@ func _ready() -> void:
 		for mat in mats.values():
 			mat.set_meta("base_energy", mat.emission_energy_multiplier)
 		chunk_materials.append(mats)
+		chunk_glow_scales.append(1.0)
 		var chunk := _make_chunk(i, mats)
 		chunk.position.z = 12.0 - float(i) * CHUNK_LENGTH
 		add_child(chunk)
@@ -178,6 +180,11 @@ func _sync_chunk_materials() -> void:
 func _apply_chunk_glow() -> void:
 	for i in chunks.size():
 		var scale := near_glow_scale(chunks[i].position.z)
+		# Most chunks are beyond the fade range. Their materials already have
+		# the right energy; recycling a faded chunk restores it on this path.
+		if scale == chunk_glow_scales[i]:
+			continue
+		chunk_glow_scales[i] = scale
 		for mat in chunk_materials[i].values():
 			mat.emission_energy_multiplier = float(mat.get_meta("base_energy")) * scale
 

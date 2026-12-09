@@ -321,11 +321,8 @@ export class DigitalWorld {
 
   clearAreaTransition() {
     for (const gate of this.transitionGates) {
-      gate.parent?.remove(gate);
-      gate.traverse((object) => {
-        if (object.geometry && object.geometry.type === 'PlaneGeometry') object.geometry.dispose();
-        if (object.material && object.material !== this.transitionGateMaterial) object.material.dispose();
-      });
+      disposeEntity(gate);
+      gate.userData.transitionMaterial.dispose();
     }
     this.transitionGates = [];
     this.transitionGateMaterial?.dispose();
@@ -1344,10 +1341,12 @@ function labelTexture(text, color = '#8bcaff') {
 }
 
 function label(parent, text, position, size, color) {
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(...size), new THREE.MeshBasicMaterial({
+  const mesh = new THREE.Mesh(RAIN_PLANE, new THREE.MeshBasicMaterial({
     map: labelTexture(text, color), color: new THREE.Color(0xffffff).multiplyScalar(SIGN_HDR_GAIN),
     transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending,
   }));
+  mesh.userData.ownedLabelMaterial = true;
+  mesh.scale.set(size[0], size[1], 1);
   mesh.position.set(...position);
   parent.add(mesh);
   return mesh;
@@ -1359,11 +1358,23 @@ function billboardLabel(parent, text, position, size, color) {
     transparent: true, opacity: 0.9, depthWrite: false, depthTest: false, fog: false,
     blending: THREE.AdditiveBlending,
   }));
+  sprite.userData.ownedLabelMaterial = true;
   sprite.position.set(...position);
   sprite.scale.set(size[0], size[1], 1);
   sprite.renderOrder = 4;
   parent.add(sprite);
   return sprite;
+}
+
+// Removing a mesh from the scene does not release its GPU resources. Signs
+// own their materials; their plane/sprite geometry and cached textures are
+// shared. Terrain wedges are the only geometry owned by an individual entity.
+export function disposeEntity(entity) {
+  entity.parent?.remove(entity);
+  entity.userData.ownedGeometry?.dispose();
+  entity.traverse((node) => {
+    if (node.userData.ownedLabelMaterial) node.material.dispose();
+  });
 }
 
 const recoveryTextureCache = new Map();
@@ -1456,6 +1467,7 @@ export class EntityFactory {
     this.ringGeometry = new THREE.TorusGeometry(0.38, 0.025, 8, 32);
     this.powerupRingGeometry = new THREE.TorusGeometry(0.52, 0.035, 8, 40);
     this.powerupCoreGeometry = new THREE.OctahedronGeometry(0.32, 0);
+    this.boostChevronGeometry = new THREE.ConeGeometry(0.22, 0.38, 3);
     this.magnetGlow = neon(0x59ddff, 2.1);
     this.boostGlow = neon(0xffbd59, 2.1);
     this.jumpPadGlow = neon(0x67ffac, 1.35);
@@ -1646,7 +1658,7 @@ export class EntityFactory {
       core.scale.set(0.75, 1.35, 0.75);
       visual.add(core);
       for (const y of [-0.38, 0.38]) {
-        const chevron = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.38, 3), glow);
+        const chevron = new THREE.Mesh(this.boostChevronGeometry, glow);
         chevron.position.set(0, y, 0.08);
         visual.add(chevron);
       }

@@ -16,6 +16,7 @@ import {
 import {
   AREA_PROFILES, DigitalWorld, Runner, RecoveryGlyphs, EntityFactory, ParticlePool, createRenderer,
   loadRunnerModel, loadCharacterModel, loadMenuIdleClip,
+  disposeEntity,
 } from './scene.js';
 import { SynthAudio } from './audio.js';
 import { loadProgress, saveProgress } from './storage.js';
@@ -229,8 +230,7 @@ function updateTurn(delta, travel) {
     cameraHeading = turn.cameraTarget;
     // The junction is behind the runner once the reveal completes. Remove it
     // now rather than relying on a later travel frame to clean it up.
-    turn.entity.parent?.remove(turn.entity);
-    turn.entity.userData.ownedGeometry?.dispose();
+    disposeEntity(turn.entity);
     activeTurn = null;
     player.turnYaw = 0;
   }
@@ -543,13 +543,11 @@ function scheduleNextRow() {
 
 function clearEntities() {
   if (activeTurn) {
-    activeTurn.entity.parent?.remove(activeTurn.entity);
-    activeTurn.entity.userData.ownedGeometry?.dispose();
+    disposeEntity(activeTurn.entity);
     activeTurn = null;
   }
   for (const entity of entities) {
-    entity.parent?.remove(entity);
-    entity.userData.ownedGeometry?.dispose();
+    disposeEntity(entity);
     // Shared geometry and materials remain owned by the factory.
   }
   entities = [];
@@ -558,8 +556,7 @@ function clearEntities() {
 }
 
 function removeEntity(entity) {
-  entity.parent?.remove(entity);
-  entity.userData.ownedGeometry?.dispose();
+  disposeEntity(entity);
   const index = entities.indexOf(entity);
   if (index >= 0) entities.splice(index, 1);
 }
@@ -1024,6 +1021,7 @@ function resize() {
 function installTestHooks() {
   if (!testMode) return;
   window.__MATRIX_RUNNER__ = {
+    getRenderMemory: () => ({ ...renderer.info.memory }),
     // Test-only measurements of the actual runtime skeleton and deformed mesh.
     // Clip names and action clocks alone cannot detect rest-pose animation data.
     sampleSkeletalPose: () => {

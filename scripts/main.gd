@@ -1720,6 +1720,13 @@ func _run_smoke_test() -> void:
 	var far_chunk_edge := world.chunk_materials[farthest_chunk]["edge"] as StandardMaterial3D
 	assert(near_chunk_edge.emission_energy_multiplier < 1.0, "Chunk at the camera has faded neon")
 	assert(is_equal_approx(far_chunk_edge.emission_energy_multiplier, 2.8), "Distant chunk keeps full neon")
+	var near_chunk_z: float = world.chunks[nearest_chunk].position.z
+	world.chunks[nearest_chunk].position.z -= 100.0
+	world.advance(0.0, 0.0)
+	assert(is_equal_approx(near_chunk_edge.emission_energy_multiplier, 2.8), "Recycled chunks restore full emission")
+	world.chunks[nearest_chunk].position.z = near_chunk_z
+	world.advance(0.0, 0.0)
+	assert(near_chunk_edge.emission_energy_multiplier < 1.0, "Restored chunks can fade again")
 	assert(is_equal_approx(player.ring.material_override.albedo_color.a, 0.75))
 	assert(is_equal_approx(player.powerup_ring_mat.albedo_color.a, 0.75))
 	# The foot trail kicks up from ground level in small particles.
@@ -1738,6 +1745,9 @@ func _run_smoke_test() -> void:
 	# the camera (full glow is kept throughout the approach).
 	glowing_barrier.advance(40.0, 0.016)
 	assert(glowing_barrier.danger_mat.emission_energy_multiplier < 1.1 and glowing_barrier.danger_mat.emission_energy_multiplier > 0.3, "Passed obstacles fade near the camera")
+	glowing_barrier.configure(EntityScript.Kind.BARRIER, 0, -30.0)
+	glowing_barrier.advance(0.0, 0.016)
+	assert(is_equal_approx(glowing_barrier.danger_mat.emission_energy_multiplier, 1.8), "Reused entities restore full emission")
 	# A long runway must not pop away while the player is still on
 	# it: despawn waits for the trailing edge to pass the camera,
 	# and its flanks carry lit trim rather than bare black.
