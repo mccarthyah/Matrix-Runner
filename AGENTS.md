@@ -71,6 +71,14 @@ never covers the magnet/boost progress bars, and the game-start countdown
 renders near-white on a dark backing card — blue type over the blue course
 is unreadable. The layout test asserts both.
 
+Entity lifetime: entities despawn on their TRAILING edge
+(`position.z - section_length * 0.5 > 13`), never their centre — a
+30-unit runway otherwise vanishes while the player is still running
+on it. Tall sections (PLATFORM, RUNWAY) get lit side stripes/ribs via
+`_side_detail` so their flanks are not bare black walls. Halo-class
+rings (shard ring, magnet/boost rings, the player's rings) carry
+deliberately high emission energy so they read as blooming halos.
+
 Near-camera bloom: Godot's glow is screen-space with no distance term,
 so `world_environment.gd` fades emission by course-space distance to the
 camera plane instead (`near_glow_scale`: full 30 units ahead of the
