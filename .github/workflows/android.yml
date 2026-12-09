@@ -159,9 +159,25 @@ jobs:
       - name: Export debug APK
         run: |
           set -euo pipefail
+          set +e
           "$GODOT_BIN" --headless --path . --install-android-build-template \
-            --export-debug "$EXPORT_PRESET" "$EXPORT_DIR/neonfinity-debug.apk"
-          test -s "$EXPORT_DIR/neonfinity-debug.apk"
+            --export-debug "$EXPORT_PRESET" "$EXPORT_DIR/neonfinity-debug.apk" 2>&1 | tee /tmp/godot-android-export.log
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ] || [ ! -s "$EXPORT_DIR/neonfinity-debug.apk" ]; then
+            # Job logs are not readable from our environment, so emit
+            # the failure tail as ONE annotation.
+            python3 - <<'PYEOF'
+          import re
+          text = open('/tmp/godot-android-export.log', errors='replace').read()
+          text = re.sub(r'\x1b\[[0-9;]*m', '', text)
+          lines = text.splitlines()
+          block = [l for l in lines if 'ERROR' in l or 'error' in l.lower() or 'FAILURE' in l][:25] or lines[-25:]
+          msg = '\n'.join(block) or '(export log empty)'
+          print('::error::Android export failed:%0A' + msg.replace('%', '%25').replace('\n', '%0A').replace('\r', '%0D'))
+          PYEOF
+            exit 1
+          fi
           ls -lh "$EXPORT_DIR/neonfinity-debug.apk"
 
       - name: Verify the debug APK
