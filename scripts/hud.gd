@@ -307,9 +307,32 @@ func _build_menu() -> void:
 ## score/distance, the speed block drops below the pause corner), the
 ## sector line moves down above the touch controls, and the footer
 ## motto is hidden on touch devices.
+## Left/right display safe-area insets in viewport units. In landscape a
+## Dynamic Island (or notch) intrudes from whichever edge it sits on; the
+## menu panel hugs the left edge, so without this the island covers the
+## menu's left column when it is on that side. Zero on displays without
+## intrusions (and in headless test runs), leaving layouts untouched.
+func _safe_insets() -> Vector2:
+	var safe := DisplayServer.get_display_safe_area()
+	var window_size := DisplayServer.window_get_size()
+	if safe.size.x <= 0 or safe.size.y <= 0 or window_size.x <= 0:
+		return Vector2.ZERO
+	var viewport_size := get_viewport().get_visible_rect().size
+	var to_viewport := viewport_size.x / float(window_size.x)
+	var left := float(safe.position.x) * to_viewport
+	var right := float(window_size.x - safe.position.x - safe.size.x) * to_viewport
+	return Vector2(maxf(left, 0.0), maxf(right, 0.0))
+
 func apply_layout(portrait: bool) -> void:
 	if menu == null:
 		return
+	# Shift the whole menu inside the safe area: every menu child is
+	# positioned relative to the menu rect, so insetting the rect moves
+	# the left panel clear of a left-side island and pulls the right-hand
+	# annotations in from a right-side one.
+	var insets := _safe_insets()
+	menu.offset_left = insets.x
+	menu.offset_right = -insets.y
 	var vp := get_viewport().get_visible_rect().size
 	if portrait:
 		menu_shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
