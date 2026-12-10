@@ -137,6 +137,31 @@ func _run() -> void:
 			- player.skeleton.get_bone_global_pose(arm_bone).origin).normalized()
 		assert(arm_direction.angle_to(Vector3.DOWN) < deg_to_rad(65.0),
 			"Menu idle lowers the arms (no T-pose): " + entry.id + " at " + str(rad_to_deg(arm_direction.angle_to(Vector3.DOWN))))
+		# Nor may it roll the torso bones around their own axis: a
+		# bake that measured source deltas from the bind T-pose left
+		# the operative's spine/hips twisted ~40 degrees (its rest is
+		# already a stance) while joint positions still looked right.
+		var hips_bone := -1
+		var spine_bone := -1
+		for index in player.skeleton.get_bone_count():
+			var normalized_name: String = player._normalized_bone_name(player.skeleton.get_bone_name(index))
+			if hips_bone < 0 and ("hips" in normalized_name or "pelvis" in normalized_name):
+				hips_bone = index
+			if spine_bone < 0 and "spine" in normalized_name:
+				spine_bone = index
+		assert(hips_bone >= 0 and spine_bone >= 0, "Torso bones found: " + entry.id)
+		for check_bone in [hips_bone, spine_bone]:
+			var children: PackedInt32Array = player.skeleton.get_bone_children(check_bone)
+			assert(not children.is_empty(), "Torso bone has a child: " + entry.id)
+			var axis: Vector3 = (player.skeleton.get_bone_global_pose(children[0]).origin
+				- player.skeleton.get_bone_global_pose(check_bone).origin).normalized()
+			var pose_quat: Quaternion = player.skeleton.get_bone_global_pose(check_bone).basis.orthonormalized().get_rotation_quaternion()
+			var rest_quat: Quaternion = player.skeleton.get_bone_global_rest(check_bone).basis.orthonormalized().get_rotation_quaternion()
+			var delta: Quaternion = (pose_quat * rest_quat.inverse()).normalized()
+			if delta.w < 0.0:
+				delta = Quaternion(-delta.x, -delta.y, -delta.z, -delta.w)
+			var twist := absf(rad_to_deg(2.0 * atan2(Vector3(delta.x, delta.y, delta.z).dot(axis), delta.w)))
+			assert(twist < 20.0, "Menu idle does not twist the torso: " + entry.id + " bone " + str(check_bone) + " at " + str(twist))
 		scene.start_run()
 		assert(not player.menu_presentation and player.menu_yaw > 1.0, "Run turns away smoothly")
 		for frame in 120:
