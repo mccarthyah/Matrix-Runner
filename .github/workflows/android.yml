@@ -11,6 +11,13 @@ name: Android
 #     Testing > Internal testing, or Production). Play requires the
 #     AAB to be signed with a non-debug keystore.
 #
+# Optional direct-to-Play upload: with PLAY_SERVICE_ACCOUNT_JSON set
+# (a Google Cloud service-account key; the account needs release
+# rights on this app under Play Console > Users and permissions, and
+# the Google Play Android Developer API enabled in that Cloud
+# project), the signed AAB is uploaded to the internal track
+# automatically. Without it the AAB stays a downloadable artifact.
+#
 # Optional repository secrets (release signing):
 #   ANDROID_KEYSTORE_BASE64     base64 of the release .keystore/.jks
 #   ANDROID_KEYSTORE_PASSWORD   keystore (store) password
@@ -256,3 +263,31 @@ jobs:
           name: neonfinity-android-release-aab
           path: build/android/neonfinity-release.aab
           retention-days: 30
+
+      # Optional: push the AAB straight to Google Play via the Play
+      # Developer API, skipping the artifact download/manual upload.
+      # Requires one repository secret (see the header comment):
+      #   PLAY_SERVICE_ACCOUNT_JSON - a Google Cloud service-account key
+      #   whose account has been granted release rights on this app in
+      #   Play Console > Users and permissions.
+      - name: Check Play upload credentials
+        id: publisher
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -n "$PLAY_SERVICE_ACCOUNT_JSON" ]; then
+            echo "has_credentials=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_credentials=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::PLAY_SERVICE_ACCOUNT_JSON is not set; skipping direct Play upload (AAB is in the artifacts above)."
+          fi
+
+      - name: Upload AAB to Google Play (internal track)
+        if: steps.signing.outputs.has_keystore == 'true' && steps.publisher.outputs.has_credentials == 'true'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: top.velocedigital.neonfinity
+          releaseFiles: build/android/neonfinity-release.aab
+          track: internal
+          status: completed
