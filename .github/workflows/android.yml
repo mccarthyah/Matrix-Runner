@@ -252,17 +252,31 @@ jobs:
         run: |
           set -euo pipefail
           echo "has_symbols=false" >> "$GITHUB_OUTPUT"
-          LIBS="android/build/build/intermediates/merged_native_libs/release/out/lib"
-          if [ ! -d "$LIBS" ]; then
-            echo "::warning::No merged native libs at $LIBS; releasing without debug symbols."
+          # AGP's own symbols zip, if the template's Gradle config made one.
+          READY_ZIP="$(find android -name 'native-debug-symbols.zip' 2>/dev/null | head -1 || true)"
+          if [ -n "$READY_ZIP" ]; then
+            echo "::notice::Using AGP-generated symbols zip: $READY_ZIP"
+            echo "has_symbols=true" >> "$GITHUB_OUTPUT"
+            echo "symbols_path=$READY_ZIP" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          SO="$(find "$LIBS" -name 'libgodot_android.so' | head -1 || true)"
-          if [ -z "$SO" ] || ! readelf -S "$SO" 2>/dev/null | grep -q symtab; then
-            echo "::warning::Native libs carry no symbol table; releasing without debug symbols."
+          # Otherwise zip the unstripped merged libs ourselves. Their
+          # intermediates path varies with AGP version, so locate the
+          # library instead of assuming a layout.
+          SO="$(find android -path '*merged_native_libs*' -name 'libgodot_android.so' 2>/dev/null | head -1 || true)"
+          if [ -z "$SO" ]; then
+            echo "::warning::No merged native libs found under android/; releasing without debug symbols."
+            find android -name '*.so' 2>/dev/null | head -5 | while IFS= read -r f; do echo "::notice::candidate: $f"; done
             exit 0
           fi
-          (cd "$(dirname "$LIBS")" && zip -qr "$GITHUB_WORKSPACE/$EXPORT_DIR/native-debug-symbols.zip" lib)
+          if ! readelf -S "$SO" 2>/dev/null | grep -q symtab; then
+            echo "::warning::Native libs carry no symbol table ($SO); releasing without debug symbols."
+            exit 0
+          fi
+          LIB_DIR="$(dirname "$(dirname "$SO")")"   # .../out/lib
+          OUT_DIR="$(dirname "$LIB_DIR")"           # .../out
+          echo "::notice::Packaging debug symbols from $LIB_DIR"
+          (cd "$OUT_DIR" && zip -qr "$GITHUB_WORKSPACE/$EXPORT_DIR/native-debug-symbols.zip" lib)
           ls -lh "$EXPORT_DIR/native-debug-symbols.zip"
           echo "has_symbols=true" >> "$GITHUB_OUTPUT"
           echo "symbols_path=$EXPORT_DIR/native-debug-symbols.zip" >> "$GITHUB_OUTPUT"
