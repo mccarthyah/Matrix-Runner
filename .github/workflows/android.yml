@@ -263,14 +263,22 @@ jobs:
           # Otherwise zip the unstripped merged libs ourselves. Their
           # intermediates path varies with AGP version, so locate the
           # library instead of assuming a layout.
-          SO="$(find android -path '*merged_native_libs*' -name 'libgodot_android.so' 2>/dev/null | head -1 || true)"
+          SO=""
+          while IFS= read -r candidate; do
+            if readelf --wide -S "$candidate" 2>/dev/null | grep -qE '\.symtab|\.debug_'; then
+              SO="$candidate"
+              break
+            fi
+          done <<EOF
+          $(find android -path '*merged_native_libs*' -name 'libgodot_android.so' 2>/dev/null)
+          EOF
           if [ -z "$SO" ]; then
-            echo "::warning::No merged native libs found under android/; releasing without debug symbols."
-            find android -name '*.so' 2>/dev/null | head -5 | while IFS= read -r f; do echo "::notice::candidate: $f"; done
-            exit 0
-          fi
-          if ! readelf -S "$SO" 2>/dev/null | grep -q symtab; then
-            echo "::warning::Native libs carry no symbol table ($SO); releasing without debug symbols."
+            echo "::warning::No merged native libs with a symbol table; releasing without debug symbols."
+            FIRST="$(find android -path '*merged_native_libs*' -name 'libgodot_android.so' 2>/dev/null | head -1 || true)"
+            if [ -n "$FIRST" ]; then
+              echo "::notice::sections in $FIRST:"
+              readelf --wide -S "$FIRST" 2>/dev/null | grep -oE '\.[a-z_]+' | sort -u | tr '\n' ' ' | sed 's/^/::notice::  /'
+            fi
             exit 0
           fi
           LIB_DIR="$(dirname "$(dirname "$SO")")"   # .../out/lib
