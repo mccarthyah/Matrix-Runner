@@ -273,7 +273,12 @@ jobs:
           $(find android -path '*merged_native_libs*' -name 'libgodot_android.so' 2>/dev/null)
           EOF
           if [ -z "$SO" ]; then
-            echo "::warning::No merged native libs with a symbol table; releasing without debug symbols."
+            # Expected with Godot's official export templates: their
+            # libgodot_android.so ships stripped (.dynsym only, no
+            # .symtab/.debug sections), so there are no symbols to
+            # upload. Notice, not warning - nothing is wrong. If a
+            # future template ships symbols this step picks them up.
+            echo "::notice::Template native libs are stripped (no symbol table); releasing without debug symbols."
             FIRST="$(find android -path '*merged_native_libs*' -name 'libgodot_android.so' 2>/dev/null | head -1 || true)"
             if [ -n "$FIRST" ]; then
               echo "::notice::sections in $FIRST:"
