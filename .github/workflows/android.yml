@@ -241,6 +241,32 @@ jobs:
           test -s "$EXPORT_DIR/neonfinity-release.aab"
           ls -lh "$EXPORT_DIR/neonfinity-release.aab"
 
+      # Play Console asks for native debug symbols so crash/ANR stack
+      # traces resolve to function names. The Gradle build leaves the
+      # unstripped libraries in its intermediates; zip them in the
+      # lib/<abi>/*.so layout Play expects. Never fail the release over
+      # symbols: if they are missing we upload without them, warned.
+      - name: Package native debug symbols
+        id: symbols
+        if: steps.signing.outputs.has_keystore == 'true'
+        run: |
+          set -euo pipefail
+          echo "has_symbols=false" >> "$GITHUB_OUTPUT"
+          LIBS="android/build/build/intermediates/merged_native_libs/release/out/lib"
+          if [ ! -d "$LIBS" ]; then
+            echo "::warning::No merged native libs at $LIBS; releasing without debug symbols."
+            exit 0
+          fi
+          SO="$(find "$LIBS" -name 'libgodot_android.so' | head -1 || true)"
+          if [ -z "$SO" ] || ! readelf -S "$SO" 2>/dev/null | grep -q symtab; then
+            echo "::warning::Native libs carry no symbol table; releasing without debug symbols."
+            exit 0
+          fi
+          (cd "$(dirname "$LIBS")" && zip -qr "$GITHUB_WORKSPACE/$EXPORT_DIR/native-debug-symbols.zip" lib)
+          ls -lh "$EXPORT_DIR/native-debug-symbols.zip"
+          echo "has_symbols=true" >> "$GITHUB_OUTPUT"
+          echo "symbols_path=$EXPORT_DIR/native-debug-symbols.zip" >> "$GITHUB_OUTPUT"
+
       # Push the AAB straight to Google Play via the Play
       # Developer API, skipping the artifact download/manual upload.
       # Requires one repository secret (see the header comment):
@@ -271,7 +297,7 @@ jobs:
           echo "::notice::Play upload credentials found; will upload to the internal track."
 
       - name: Upload AAB to Google Play (internal track)
-        if: steps.signing.outputs.has_keystore == 'true' && steps.publisher.outputs.has_credentials == 'true'
+        if: steps.signing.outputs.has_keystore == 'true' && steps.publisher.outputs.has_credentials == 'true' && steps.symbols.outputs.has_symbols != 'true'
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJson: ${{ steps.publisher.outputs.json_path }}
@@ -279,3 +305,14 @@ jobs:
           releaseFiles: build/android/neonfinity-release.aab
           tracks: internal
           status: completed
+
+      - name: Upload AAB + native debug symbols to Google Play (internal track)
+        if: steps.signing.outputs.has_keystore == 'true' && steps.publisher.outputs.has_credentials == 'true' && steps.symbols.outputs.has_symbols == 'true'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJson: ${{ steps.publisher.outputs.json_path }}
+          packageName: top.velocedigital.neonfinity
+          releaseFiles: build/android/neonfinity-release.aab
+          tracks: internal
+          status: completed
+          debugSymbols: ${{ steps.symbols.outputs.symbols_path }}
