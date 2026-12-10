@@ -122,6 +122,27 @@ func _run() -> void:
 		# horizontal while MenuIdle plays. (Node-local clip rotations
 		# pasted onto bones verbatim left both human rigs T-posed; the
 		# world-space retarget in _attach_menu_idle is what lowers them.)
+		var hips_bone := -1
+		var spine_bone := -1
+		for index in player.skeleton.get_bone_count():
+			var torso_name: String = player._normalized_bone_name(player.skeleton.get_bone_name(index))
+			if hips_bone < 0 and ("hips" in torso_name or "pelvis" in torso_name):
+				hips_bone = index
+			if spine_bone < 0 and "spine" in torso_name:
+				spine_bone = index
+		assert(hips_bone >= 0 and spine_bone >= 0, "Torso bones found: " + entry.id)
+		# Skeleton space is not world space (its up axis is not +Y, and
+		# the first spine bone's offset can zigzag off the torso axis),
+		# so hang is measured in world space against the character's
+		# own hips-to-chest up: the highest spine bone minus the hips.
+		var chest_bone := spine_bone
+		for index in player.skeleton.get_bone_count():
+			var chest_name: String = player._normalized_bone_name(player.skeleton.get_bone_name(index))
+			if "spine" in chest_name or "chest" in chest_name:
+				chest_bone = index
+		var world_origin := func(bone: int) -> Vector3:
+			return player.skeleton.to_global(player.skeleton.get_bone_global_pose(bone).origin)
+		var torso_up: Vector3 = (world_origin.call(chest_bone) - world_origin.call(hips_bone)).normalized()
 		var arm_bone := -1
 		var forearm_bone := -1
 		for index in player.skeleton.get_bone_count():
@@ -133,23 +154,13 @@ func _run() -> void:
 			elif "arm" in normalized and not "hand" in normalized:
 				arm_bone = index
 		assert(arm_bone >= 0 and forearm_bone >= 0, "Arm bones found: " + entry.id)
-		var arm_direction: Vector3 = (player.skeleton.get_bone_global_pose(forearm_bone).origin
-			- player.skeleton.get_bone_global_pose(arm_bone).origin).normalized()
-		assert(arm_direction.angle_to(Vector3.DOWN) < deg_to_rad(65.0),
-			"Menu idle lowers the arms (no T-pose): " + entry.id + " at " + str(rad_to_deg(arm_direction.angle_to(Vector3.DOWN))))
+		var arm_direction: Vector3 = (world_origin.call(forearm_bone) - world_origin.call(arm_bone)).normalized()
+		assert(arm_direction.angle_to(-torso_up) < deg_to_rad(65.0),
+			"Menu idle lowers the arms (no T-pose): " + entry.id + " at " + str(rad_to_deg(arm_direction.angle_to(-torso_up))))
 		# Nor may it roll the torso bones around their own axis: a
 		# bake that measured source deltas from the bind T-pose left
 		# the operative's spine/hips twisted ~40 degrees (its rest is
 		# already a stance) while joint positions still looked right.
-		var hips_bone := -1
-		var spine_bone := -1
-		for index in player.skeleton.get_bone_count():
-			var normalized_name: String = player._normalized_bone_name(player.skeleton.get_bone_name(index))
-			if hips_bone < 0 and ("hips" in normalized_name or "pelvis" in normalized_name):
-				hips_bone = index
-			if spine_bone < 0 and "spine" in normalized_name:
-				spine_bone = index
-		assert(hips_bone >= 0 and spine_bone >= 0, "Torso bones found: " + entry.id)
 		for check_bone in [hips_bone, spine_bone]:
 			var children: PackedInt32Array = player.skeleton.get_bone_children(check_bone)
 			assert(not children.is_empty(), "Torso bone has a child: " + entry.id)
@@ -162,6 +173,42 @@ func _run() -> void:
 				delta = Quaternion(-delta.x, -delta.y, -delta.z, -delta.w)
 			var twist := absf(rad_to_deg(2.0 * atan2(Vector3(delta.x, delta.y, delta.z).dot(axis), delta.w)))
 			assert(twist < 20.0, "Menu idle does not twist the torso: " + entry.id + " bone " + str(check_bone) + " at " + str(twist))
+		# Nor may the feet point away from the pelvis: matching limb
+		# directions in raw world space across rigs that face opposite
+		# ways in their scenes left every foot yawed ~130 degrees (toes
+		# backwards under a frontal pelvis) while the downward limbs
+		# hid the error. The bake aligns limbs in the target's body
+		# frame; both feet must land within a stride's splay of the
+		# hips' facing.
+		var world_pos := func(bone: int) -> Vector3:
+			return player.skeleton.global_transform * player.skeleton.get_bone_global_pose(bone).origin
+		var leg_bones := {}
+		for index in player.skeleton.get_bone_count():
+			var n: String = player._normalized_bone_name(player.skeleton.get_bone_name(index))
+			var side := ""
+			if "left" in n or n.begins_with("l"):
+				side = "left"
+			elif "right" in n or n.begins_with("r"):
+				side = "right"
+			if side == "":
+				continue
+			if "upleg" in n or "thigh" in n or n.begins_with("lleg") or n.begins_with("rleg"):
+				leg_bones[side + "_thigh"] = index
+			elif "toe" in n:
+				leg_bones[side + "_toe"] = index
+			elif "foot" in n:
+				leg_bones[side + "_foot"] = index
+		assert(leg_bones.size() == 6, "Leg bones found: " + entry.id + " got " + str(leg_bones.keys()))
+		var hips_up: Vector3 = (world_pos.call(chest_bone) - world_pos.call(hips_bone)).normalized()
+		var hips_right: Vector3 = (world_pos.call(leg_bones["left_thigh"]) - world_pos.call(leg_bones["right_thigh"])).normalized()
+		var hips_fwd: Vector3 = hips_right.cross(hips_up).normalized()
+		var hips_yaw := rad_to_deg(atan2(hips_fwd.x, hips_fwd.z))
+		for side in ["left", "right"]:
+			var foot_dir: Vector3 = world_pos.call(leg_bones[side + "_toe"]) - world_pos.call(leg_bones[side + "_foot"])
+			foot_dir.y = 0.0
+			assert(foot_dir.length() > 0.001, "Foot direction measurable: " + entry.id + " " + side)
+			var rel_yaw: float = absf(wrapf(rad_to_deg(atan2(foot_dir.x, foot_dir.z)) - hips_yaw, -180.0, 180.0))
+			assert(rel_yaw < 35.0, "Menu idle feet face with the pelvis: " + entry.id + " " + side + " at " + str(rel_yaw))
 		scene.start_run()
 		assert(not player.menu_presentation and player.menu_yaw > 1.0, "Run turns away smoothly")
 		for frame in 120:

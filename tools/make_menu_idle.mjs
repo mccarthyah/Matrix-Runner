@@ -165,10 +165,10 @@ function successorKey(key) {
  * only the robot (same rig family as the source, arms already down
  * at rest) looked right.
  */
-function restAlignment(sourceNext, targetNext, sourceBone, targetBone, sourceRest, targetRest) {
+function restAlignment(sourceNext, targetNext, sourceBone, targetBone, sourceRest, targetRest, frameQuat) {
   if (!sourceNext || !targetNext) return new THREE.Quaternion();
   const sourceDir = sourceRest.get(sourceNext).position.clone()
-    .sub(sourceRest.get(sourceBone).position);
+    .sub(sourceRest.get(sourceBone).position).applyQuaternion(frameQuat);
   const targetDir = targetRest.get(targetNext).position.clone()
     .sub(targetRest.get(targetBone).position);
   if (sourceDir.lengthSq() < 1e-10 || targetDir.lengthSq() < 1e-10) return new THREE.Quaternion();
@@ -204,6 +204,31 @@ function bakeMenuIdle({ sourceObject, sourceClip, target }) {
     const key = boneKey(bone.name);
     if (!targetByKey.has(key)) targetByKey.set(key, bone);
   }
+  // Limb directions must be matched in the TARGET's body frame, not in
+  // raw world space: the source FBX faces +Z with its pelvis already
+  // turned ~43 degrees in its stance, while the target rigs face -Z.
+  // Matching world directions verbatim therefore rotated every
+  // forward-pointing limb - the feet above all - by the facing
+  // difference (~130 degrees: toes ended up pointing backwards under a
+  // frontal pelvis). Downward-pointing limbs (arms, thighs) hid the
+  // error, which is why only the stance read as twisted. Rotate the
+  // source directions by the facing difference so a limb that points
+  // forward-down from the source's pelvis points forward-down from the
+  // target's.
+  const facingYaw = (rest, byKey) => {
+    const hips = byKey.get('hips');
+    const chest = byKey.get('spine2');
+    const left = byKey.get('leftupleg');
+    const right = byKey.get('rightupleg');
+    if (!hips || !chest || !left || !right) return 0;
+    const up = rest.get(chest).position.clone().sub(rest.get(hips).position).normalize();
+    const rightVec = rest.get(left).position.clone().sub(rest.get(right).position).normalize();
+    const fwd = new THREE.Vector3().crossVectors(rightVec, up).normalize();
+    return Math.atan2(fwd.x, fwd.z);
+  };
+  const frameQuat = new THREE.Quaternion().setFromAxisAngle(
+    new THREE.Vector3(0, 1, 0),
+    facingYaw(targetRest, targetByKey) - facingYaw(sourceRest, sourceByKey));
   const mapping = new Map(); // target bone -> { source, alignment }
   for (const bone of targetBones) {
     const key = boneKey(bone.name);
@@ -217,7 +242,7 @@ function bakeMenuIdle({ sourceObject, sourceClip, target }) {
         ? restAlignment(
           next ? sourceByKey.get(next) : null,
           next ? targetByKey.get(next) : null,
-          source, bone, sourceRest, targetRest)
+          source, bone, sourceRest, targetRest, frameQuat)
         : new THREE.Quaternion(),
     });
   }
@@ -272,7 +297,8 @@ function bakeMenuIdle({ sourceObject, sourceClip, target }) {
       const [hipsBone] = targetHipsEntry;
       const hipsWorldPosition = sourceHips.getWorldPosition(new THREE.Vector3());
       if (!firstHipsPosition) firstHipsPosition = hipsWorldPosition.clone();
-      const travel = hipsWorldPosition.sub(firstHipsPosition).multiplyScalar(heightScale);
+      const travel = hipsWorldPosition.sub(firstHipsPosition).multiplyScalar(heightScale)
+        .applyQuaternion(frameQuat);
       const parentWorld = solved.get(hipsBone.parent) || identity;
       const localTravel = travel.applyQuaternion(parentWorld.clone().invert());
       // The track needs the bone's local rest translation, which is simply
