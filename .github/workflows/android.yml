@@ -274,19 +274,30 @@ jobs:
         id: publisher
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          ANDROID_PUBLISHER_SERVICE_ACCOUNT_BASE64: ${{ secrets.ANDROID_PUBLISHER_SERVICE_ACCOUNT_BASE64 }}
         run: |
+          set -euo pipefail
+          JSON_PATH="$RUNNER_TEMP/play-service-account.json"
           if [ -n "$PLAY_SERVICE_ACCOUNT_JSON" ]; then
-            echo "has_credentials=true" >> "$GITHUB_OUTPUT"
+            printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > "$JSON_PATH"
+          elif [ -n "$ANDROID_PUBLISHER_SERVICE_ACCOUNT_BASE64" ]; then
+            printf '%s' "$ANDROID_PUBLISHER_SERVICE_ACCOUNT_BASE64" | base64 -d > "$JSON_PATH"
           else
             echo "has_credentials=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::PLAY_SERVICE_ACCOUNT_JSON is not set; skipping direct Play upload (AAB is in the artifacts above)."
+            echo "::notice::No Play service-account secret set; skipping direct Play upload (AAB is in the artifacts above)."
+            exit 0
           fi
+          python3 -m json.tool "$JSON_PATH" > /dev/null \
+            || { echo "::error::Play service-account secret is not valid JSON (check for truncated paste / wrong encoding)."; exit 1; }
+          echo "has_credentials=true" >> "$GITHUB_OUTPUT"
+          echo "json_path=$JSON_PATH" >> "$GITHUB_OUTPUT"
+          echo "::notice::Play upload credentials found; will upload to the internal track."
 
       - name: Upload AAB to Google Play (internal track)
         if: steps.signing.outputs.has_keystore == 'true' && steps.publisher.outputs.has_credentials == 'true'
         uses: r0adkll/upload-google-play@v1
         with:
-          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          serviceAccountJson: ${{ steps.publisher.outputs.json_path }}
           packageName: top.velocedigital.neonfinity
           releaseFiles: build/android/neonfinity-release.aab
           track: internal
