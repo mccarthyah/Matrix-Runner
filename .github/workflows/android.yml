@@ -1,22 +1,14 @@
 name: Android
 
 # Builds the Godot NEONFINITY project for Android on a Linux runner
-# (no macOS required, unlike the TestFlight lane) and publishes the
-# packages as workflow artifacts for device testing / store upload:
+# (no macOS required, unlike the TestFlight lane):
 #
-#   * neonfinity-debug.apk  - always built, debug-signed, installs on
-#     any device with "install via USB / unknown apps" allowed.
+#   * neonfinity-debug.apk  - always built and verified (debug-signed).
 #   * neonfinity-release.aab - only when the signing secrets below are
-#     set; this is the bundle uploaded to Google Play (Console >
-#     Testing > Internal testing, or Production). Play requires the
-#     AAB to be signed with a non-debug keystore.
-#
-# Optional direct-to-Play upload: with PLAY_SERVICE_ACCOUNT_JSON set
-# (a Google Cloud service-account key; the account needs release
-# rights on this app under Play Console > Users and permissions, and
-# the Google Play Android Developer API enabled in that Cloud
-# project), the signed AAB is uploaded to the internal track
-# automatically. Without it the AAB stays a downloadable artifact.
+#     set; signed with the release keystore and uploaded straight to
+#     Google Play (internal track) when the publisher secret below is
+#     also set. Play requires the AAB to be signed with a non-debug
+#     keystore. Nothing is kept as a workflow artifact.
 #
 # Optional repository secrets (release signing):
 #   ANDROID_KEYSTORE_BASE64     base64 of the release .keystore/.jks
@@ -197,13 +189,6 @@ jobs:
             | grep -E "^package|^application-label:" \
             | while IFS= read -r line; do echo "::notice::apk: $line"; done
 
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: neonfinity-android-debug-apk
-          path: build/android/neonfinity-debug.apk
-          retention-days: 30
-
       - name: Check release signing secrets
         id: signing
         env:
@@ -256,15 +241,7 @@ jobs:
           test -s "$EXPORT_DIR/neonfinity-release.aab"
           ls -lh "$EXPORT_DIR/neonfinity-release.aab"
 
-      - name: Upload release AAB
-        if: steps.signing.outputs.has_keystore == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: neonfinity-android-release-aab
-          path: build/android/neonfinity-release.aab
-          retention-days: 30
-
-      # Optional: push the AAB straight to Google Play via the Play
+      # Push the AAB straight to Google Play via the Play
       # Developer API, skipping the artifact download/manual upload.
       # Requires one repository secret (see the header comment):
       #   PLAY_SERVICE_ACCOUNT_JSON - a Google Cloud service-account key
@@ -284,7 +261,7 @@ jobs:
             printf '%s' "$ANDROID_PUBLISHER_SERVICE_ACCOUNT_BASE64" | base64 -d > "$JSON_PATH"
           else
             echo "has_credentials=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No Play service-account secret set; skipping direct Play upload (AAB is in the artifacts above)."
+            echo "::notice::No Play service-account secret set; skipping direct Play upload."
             exit 0
           fi
           python3 -m json.tool "$JSON_PATH" > /dev/null \
