@@ -300,5 +300,5 @@ jobs:
           serviceAccountJson: ${{ steps.publisher.outputs.json_path }}
           packageName: top.velocedigital.neonfinity
           releaseFiles: build/android/neonfinity-release.aab
-          track: internal
+          tracks: internal
           status: completed
