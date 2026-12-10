@@ -177,6 +177,18 @@ function restAlignment(sourceNext, targetNext, sourceBone, targetBone, sourceRes
 
 function bakeMenuIdle({ sourceObject, sourceClip, target }) {
   const scene = target.scene;
+  // The source "rest" the deltas are measured from must be the
+  // clip's own first frame (its stance), captured explicitly.
+  // Reading the FBX's current pose instead is order-dependent: the
+  // first target baked saw the bind T-pose, so it received the
+  // whole T-pose-to-stance swing (a 38-degree spine yaw) on top of
+  // its already stance-like rest and came out twisted, while later
+  // targets inherited the stance the previous mixer had left
+  // behind and baked clean.
+  const mixer = new THREE.AnimationMixer(sourceObject);
+  const action = mixer.clipAction(sourceClip);
+  action.play();
+  mixer.setTime(0);
   const sourceRest = restPose(sourceObject);
   const targetRest = restPose(scene);
   const sourceBones = collectBones(sourceObject);
@@ -222,10 +234,6 @@ function bakeMenuIdle({ sourceObject, sourceClip, target }) {
   const values = new Map(); // target bone -> Float32Array(frameCount * 4)
   for (const bone of mapping.keys()) values.set(bone, new Float32Array(frameCount * 4));
   const hipsValues = targetHipsEntry ? new Float32Array(frameCount * 3) : null;
-
-  const mixer = new THREE.AnimationMixer(sourceObject);
-  const action = mixer.clipAction(sourceClip);
-  action.play();
 
   // Nodes in traversal order, so every parent is solved before its children.
   const ordered = [];
