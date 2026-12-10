@@ -307,9 +307,31 @@ func _build_turn() -> void:
 					_box(Vector3(side * d, 0.25, z), Vector3(0.12, 0.5, 0.12), glow_mat)
 		else:
 			_box(Vector3(side * 5.2, 0.7, 0), Vector3(0.3, 1.4, 9.6), dark_mat)
-		var text: String = ("←  LEFT PATH" if side < 0 else "RIGHT PATH  →") if open else "NO PATH"
-		_turn_label(text, Vector3(side * 2.65, 1.25, -4.38), Color("ffd166") if open else Color("526780"), turn_barrier)
-	_turn_label("TURN LEFT OR RIGHT" if turn_direction == "both" else "TURN %s  //  90°" % turn_direction.to_upper(), Vector3(0, 2.75, -4.4), Color("ffd166"), turn_barrier)
+		# No words on the barrier: an open side gets one big arrow in the
+		# barrier's own amber glow, pointing down its corridor. A closed
+		# side stays blank - the dark panel and missing corridor say it.
+		if open:
+			_turn_arrow(side)
+
+## One chunky arrow (shaft + chevron head) built from the same amber
+## glow boxes as the barrier frame, centred on its half of the panel
+## and pointing toward the open corridor.
+func _turn_arrow(side: int) -> void:
+	var arrow := Node3D.new()
+	arrow.position = Vector3(side * 2.65, 1.18, -4.40)
+	if side < 0:
+		arrow.rotation.y = PI
+	turn_barrier.add_child(arrow)
+	_turn_box(arrow, Vector3(-0.25, 0, 0), Vector3(1.9, 0.3, 0.09), boost_mat)
+	for head_sign in [-1.0, 1.0]:
+		var head := MeshInstance3D.new()
+		var head_mesh := BoxMesh.new()
+		head_mesh.size = Vector3(1.05, 0.3, 0.09)
+		head.mesh = head_mesh
+		head.material_override = boost_mat
+		head.position = Vector3(0.75, head_sign * 0.32, 0)
+		head.rotation.z = -head_sign * deg_to_rad(40.0)
+		arrow.add_child(head)
 
 func _turn_box(parent: Node3D, pos: Vector3, size: Vector3, material: Material) -> void:
 	var mesh := BoxMesh.new()
