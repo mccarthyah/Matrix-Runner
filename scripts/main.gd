@@ -324,9 +324,11 @@ func _update_area_director() -> void:
 	if distance >= float(area_transition.start_at):
 		if not area_transition.started:
 			area_transition.started = true
+			Diagnostics.note("area_link_begin target=%s distance=%d" % [world.AREA_PROFILES[int(area_transition.target_index)].name, int(distance)])
 			hud.show_toast("%s // LINKING" % world.AREA_PROFILES[int(area_transition.target_index)].name, 1.2)
 		world.set_area_transition(int(area_transition.target_index), float(area_transition.progress))
 	if float(area_transition.progress) >= 1.0:
+		Diagnostics.note("area_link_end area=%s distance=%d" % [world.AREA_PROFILES[int(area_transition.target_index)].name, int(distance)])
 		var target_index := int(area_transition.target_index)
 		area_transition = {}
 		world.set_area(target_index)
@@ -359,6 +361,7 @@ func _force_course_turn(direction: int) -> float:
 	return course_heading
 
 func _begin_turn(direction: int, junction: Node3D, automatic: bool = false) -> void:
+	Diagnostics.note("turn_begin dir=%d auto=%s distance=%d" % [direction, str(automatic), int(distance)])
 	entities.erase(junction)
 	# Never carry pre-spawned rows onto the new heading. The complete exit is
 	# built before the camera swings, with its hazards exactly 75 metres away.
@@ -406,6 +409,7 @@ func _update_turn(delta: float, travel: float) -> void:
 	junction.global_position += Vector3(0, 0, travel).rotated(Vector3.UP, course_heading)
 	player.turn_yaw = -float(active_turn.direction) * sin(progress * PI) * 0.24
 	if linear_progress >= 1.0:
+		Diagnostics.note("turn_end distance=%d" % int(distance))
 		camera_heading = active_turn.camera_target
 		# The completed junction is already behind the runner at settling.
 		junction.queue_free()
@@ -536,6 +540,7 @@ func _finish_run() -> void:
 	hud.show_results(score, int(distance), shards, best_score, score > death_old_best and score > 0)
 
 func _handle_obstacle_hit() -> void:
+	Diagnostics.note("stumble distance=%d" % int(distance))
 	if stumble_time > 0.0:
 		end_run()
 		return
@@ -556,8 +561,14 @@ func _physics_process(delta: float) -> void:
 		State.RUNNING:
 			elapsed += delta
 			stumble_time = maxf(0.0, stumble_time - delta)
-			magnet_time = maxf(0.0, magnet_time - delta)
-			boost_time = maxf(0.0, boost_time - delta)
+			if magnet_time > 0.0:
+				magnet_time = maxf(0.0, magnet_time - delta)
+				if magnet_time <= 0.0:
+					Diagnostics.note("magnet_off distance=%d" % int(distance))
+			if boost_time > 0.0:
+				boost_time = maxf(0.0, boost_time - delta)
+				if boost_time <= 0.0:
+					Diagnostics.note("boost_off distance=%d" % int(distance))
 			var base_speed := minf(MAX_SPEED, BASE_SPEED + distance * 0.0075)
 			speed = base_speed * (BOOST_MULTIPLIER if boost_time > 0.0 else 1.0)
 			# Keep the prebuilt exit moving gently throughout the camera reveal.
@@ -1055,6 +1066,7 @@ func _collect_shard(entity: Node3D) -> void:
 func _collect_powerup(entity: Node3D) -> void:
 	var burst_position := entity.position
 	var is_magnet: bool = entity.kind == EntityScript.Kind.MAGNET
+	Diagnostics.note(("magnet_on" if is_magnet else "boost_on") + " distance=%d" % int(distance))
 	if is_magnet:
 		magnet_time = MAGNET_DURATION
 	else:
