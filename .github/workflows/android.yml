@@ -141,6 +141,21 @@ jobs:
         with:
           node-version: 22
 
+      # Maven Central rate-limits the shared runner IPs (HTTP 429)
+      # when Gradle resolves its plugin graph from scratch. Cache the
+      # resolved modules across runs; the dependencies are pinned by
+      # the Godot export template, so a static key is safe (bump the
+      # suffix when the Godot/template version changes).
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: gradle-android-godot-4.7.2-v1
+          restore-keys: |
+            gradle-android-godot-4.7.2-
+
       - name: Validate gameplay and web feature parity before exporting
         run: python3 tools/run_godot_checks.py --godot "$GODOT_BIN" --skip-import
 
@@ -158,11 +173,24 @@ jobs:
       - name: Export debug APK
         run: |
           set -euo pipefail
-          set +e
-          "$GODOT_BIN" --headless --path . --install-android-build-template \
-            --export-debug "$EXPORT_PRESET" "$EXPORT_DIR/neonfinity-debug.apk" 2>&1 | tee /tmp/godot-android-export.log
-          status=${PIPESTATUS[0]}
-          set -e
+          # Retry the whole export: Gradle caches each successfully
+          # fetched module, so a Maven-429-aborted attempt leaves the
+          # next one strictly less work to redo.
+          status=1
+          for attempt in 1 2 3; do
+            set +e
+            "$GODOT_BIN" --headless --path . --install-android-build-template \
+              --export-debug "$EXPORT_PRESET" "$EXPORT_DIR/neonfinity-debug.apk" 2>&1 | tee /tmp/godot-android-export.log
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ] && [ -s "$EXPORT_DIR/neonfinity-debug.apk" ]; then
+              break
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "::warning::Android export attempt $attempt failed (status $status); retrying in $((attempt * 30))s."
+              sleep $((attempt * 30))
+            fi
+          done
           if [ "$status" -ne 0 ] || [ ! -s "$EXPORT_DIR/neonfinity-debug.apk" ]; then
             # Job logs are not readable from our environment, so emit
             # the failure tail as ONE annotation.
@@ -236,9 +264,20 @@ jobs:
           path.write_text("\n".join(out) + "\n")
           print("release signing stamped into the ephemeral checkout")
           PYEOF
-          "$GODOT_BIN" --headless --path . \
-            --export-release "$EXPORT_PRESET" "$EXPORT_DIR/neonfinity-release.aab"
-          test -s "$EXPORT_DIR/neonfinity-release.aab"
+          status=1
+          for attempt in 1 2 3; do
+            if "$GODOT_BIN" --headless --path . \
+              --export-release "$EXPORT_PRESET" "$EXPORT_DIR/neonfinity-release.aab" \
+              && [ -s "$EXPORT_DIR/neonfinity-release.aab" ]; then
+              status=0
+              break
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "::warning::Release export attempt $attempt failed; retrying in $((attempt * 30))s."
+              sleep $((attempt * 30))
+            fi
+          done
+          test "$status" -eq 0
           ls -lh "$EXPORT_DIR/neonfinity-release.aab"
 
       # Play Console asks for native debug symbols so crash/ANR stack
