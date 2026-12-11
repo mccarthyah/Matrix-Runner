@@ -21,6 +21,14 @@ masked the same wash). A build-29 diagnostic proved it — operative
 with the override disabled textured correctly. Emission now stays
 exactly as authored in the GLBs, as in the web edition; the parity
 test asserts no material's emission texture is its albedo.
+Character lighting: keep imported character materials at `CULL_BACK`.
+The renderer already handles negative-scale winding. `CULL_DISABLED`
+changes the visible normals in the left-lane reflection and makes Yiqi
+and Police Bot catch blue rim light instead of their normal key light.
+Do not replace back-face culling with double-sided shading as a mirror
+fix. The optional rendered regression is
+`godot --path . --script res://tests/lane_lighting_render_test.gd`;
+it requires the Mobile/Forward+ renderer, without `--headless`.
 Menu idle: `tools/make_menu_idle.mjs` bakes the Mixamo idle onto each
 rig; its rest-alignment must measure limb directions from the
 successor bone by role key (arm->forearm, upleg->leg, ...). Picking

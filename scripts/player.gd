@@ -429,14 +429,13 @@ func _build_imported_runner() -> bool:
 				var material := node.get_active_material(surface) as StandardMaterial3D
 				if material != null:
 					_sanitize_material_textures(material)
-					# The left-lane slide mirror renders the model at
-					# scale.x = -1, which flips face winding; with
-					# back-face culling the mobile renderer then shades
-					# the wrong faces and the character goes flat with
-					# wrong colours until it mirrors back. Double-sided
-					# materials shade the outward surface correctly in
-					# both mirror states.
-					material.cull_mode = BaseMaterial3D.CULL_DISABLED
+					# The renderer already corrects winding for a reflected
+					# instance. Double-sided shading additionally flips the
+					# visible normals in the left-lane reflection, making
+					# Yiqi and the bot catch blue rim light instead of their
+					# normal key light. Back-face culling keeps their outward
+					# normals correct in both lanes; keep the authored assets.
+					material.cull_mode = BaseMaterial3D.CULL_BACK
 					material.roughness = maxf(0.9, material.roughness)
 					material.metallic = minf(0.45, material.metallic)
 					# Emission stays exactly as authored in the GLB.

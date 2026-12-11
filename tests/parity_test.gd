@@ -76,6 +76,8 @@ func _run() -> void:
 				var material := mesh_instance.get_active_material(surface) as StandardMaterial3D
 				if material == null or material.albedo_texture == null:
 					continue
+				assert(material.cull_mode == BaseMaterial3D.CULL_BACK,
+					"Reflected characters retain outward lighting normals: " + entry.id)
 				textured += 1
 				# Emission must stay as authored in the GLB. Forcing
 				# white emission sampled from the albedo rendered the
