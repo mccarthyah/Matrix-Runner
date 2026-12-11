@@ -71,6 +71,7 @@ var ring: MeshInstance3D
 var powerup_ring: MeshInstance3D
 var powerup_ring_mat: StandardMaterial3D
 var character_rim_light: OmniLight3D
+var character_lights: Array[Light3D] = []
 var powerup_time := 0.0
 var trail: GPUParticles3D
 var trail_mat: StandardMaterial3D
@@ -111,6 +112,8 @@ var _sanitized_textures := {}
 func _ready() -> void:
 	_build_materials()
 	_build_runner()
+	for mesh in visual.find_children("*", "MeshInstance3D", true, false):
+		mesh.layers = int(GameConfig.data().character_lighting.layer_mask)
 	_build_imported_runner()
 	shatter_root = Node3D.new()
 	shatter_root.name = "ShatteredMatrixOperative"
@@ -121,6 +124,48 @@ func _ready() -> void:
 	shatter_mesh = BoxMesh.new()
 	shatter_mesh.size = Vector3.ONE
 	position = Vector3(0, 0, 4.0)
+
+func _build_character_lights() -> void:
+	var config: Dictionary = GameConfig.data().character_lighting
+	for role in ["warm", "rim", "key", "fill"]:
+		var profile: Dictionary = config[role]
+		var light: Light3D
+		var rest := Transform3D.IDENTITY
+		if role in ["warm", "rim"]:
+			var omni := OmniLight3D.new()
+			omni.omni_range = float(profile.range)
+			light = omni
+			var pos: Array = profile.position
+			rest.origin = Vector3(pos[0], pos[1], pos[2])
+			if role == "rim":
+				character_rim_light = omni
+		else:
+			light = DirectionalLight3D.new()
+			var angles: Array = profile.rotation_degrees
+			rest.basis = Basis.from_euler(Vector3(angles[0], angles[1], angles[2]) * PI / 180.0)
+		light.name = "Character" + role.capitalize()
+		light.light_color = Color(profile.color)
+		light.light_energy = float(profile.energy)
+		light.light_cull_mask = int(config.layer_mask)
+		light.set_meta("rest_transform", rest)
+		add_child(light)
+		character_lights.append(light)
+	_update_character_lighting()
+
+func _update_character_lighting() -> void:
+	# Reflect every light with the presentation, including the directional neon
+	# fill. The world's unreflected lights only affect layer 1. Keep the lights'
+	# own bases right-handed; a reflected light node is not a valid light rig.
+	# Menu facing is a turn toward the camera, not a lane reflection: keep
+	# the original front fill during that turn instead of lighting the back.
+	var lighting_frame := Transform3D(Basis(Vector3.UP, -menu_yaw) * visual.basis, visual.position)
+	for light in character_lights:
+		var rest: Transform3D = light.get_meta("rest_transform")
+		light.position = lighting_frame * rest.origin
+		if light is DirectionalLight3D:
+			var direction := (lighting_frame.basis * rest.basis * Vector3.FORWARD).normalized()
+			var up := (lighting_frame.basis * Vector3.UP).normalized()
+			light.basis = Basis.looking_at(direction, up)
 
 func _make_material(hex: String, roughness: float, metallic: float = 0.0, glow: float = 0.05) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
@@ -261,19 +306,7 @@ func _build_runner() -> void:
 	right_leg = right_leg_parts.pivot
 	right_knee = right_leg_parts.lower
 
-	var warm_light := OmniLight3D.new()
-	warm_light.light_color = Color("e8f4ff")
-	warm_light.light_energy = 2.2
-	warm_light.omni_range = 8.0
-	warm_light.position = Vector3(0, 2.6, 1.6)
-	add_child(warm_light)
-	var character_rim := OmniLight3D.new()
-	character_rim.light_color = Color("7db8ff")
-	character_rim.light_energy = 1.1
-	character_rim.omni_range = 7.0
-	character_rim.position = Vector3(-1.6, 1.8, -1.4)
-	add_child(character_rim)
-	character_rim_light = character_rim
+	_build_character_lights()
 
 	var disc := CylinderMesh.new()
 	disc.top_radius = 0.64
@@ -418,6 +451,7 @@ func _build_imported_runner() -> bool:
 	model_meshes.clear()
 	for node in model.find_children("*", "MeshInstance3D", true, false):
 		if node is MeshInstance3D:
+			node.layers = int(GameConfig.data().character_lighting.layer_mask)
 			model_meshes.append(node)
 			mesh_arrays[node.get_instance_id()] = node.mesh.surface_get_arrays(0)
 			var arrays: Array = mesh_arrays[node.get_instance_id()]
@@ -843,6 +877,14 @@ static func step_vertical(y: float, velocity: float, is_grounded: bool, delta: f
 			velocity = 0.0
 			is_grounded = true
 			did_land = true
+	# The causeway is solid at y=0. A body already slightly below it (for
+	# example at a terrain/turn handoff) must not miss the crossing test above
+	# forever. Missing support still permits the explicit no-floor test case.
+	if has_support and y < 0.0:
+		y = 0.0
+		velocity = maxf(0.0, velocity)
+		is_grounded = velocity == 0.0
+		did_land = is_grounded
 	return {"y": y, "velocity": velocity, "grounded": is_grounded, "landed": did_land}
 
 func _body_y(value: float) -> float:
@@ -1103,6 +1145,7 @@ func shatter(reduced_motion: bool = false, floor_y: float = 0.0) -> void:
 			world_point = source.to_global(local_point)
 		var piece := MeshInstance3D.new()
 		piece.mesh = shatter_mesh
+		piece.layers = int(GameConfig.data().character_lighting.layer_mask)
 		piece.material_override = source.get_active_material(0) if imported else source.material_override if source.material_override != null else mat_fabric
 		var size := randf_range(0.04, 0.1)
 		piece.scale = Vector3(size * randf_range(0.65, 1.65), size * randf_range(0.8, 1.8), size * randf_range(0.65, 1.65))
@@ -1161,6 +1204,7 @@ func reset() -> void:
 	visual.rotation = Vector3(0.0, menu_yaw if menu_presentation else 0.0, 0.0)
 	visual.position = Vector3.ZERO
 	visual.scale = Vector3.ONE
+	_update_character_lighting()
 	slide_mirror = 1.0
 	mirror_side = 1
 	restart_slide_clip = false
@@ -1307,16 +1351,12 @@ func tick(delta: float, speed: float, support_height: float = 0.0) -> void:
 		if absf(slide_mirror - mirror_target) < 0.04:
 			slide_mirror = mirror_target
 	visual.scale.x = slide_mirror
-	# The mirrored model must keep the lighting it had unmirrored: the
-	# personal rim light echoes the reflection across the same plane
-	# (the warm key omni sits on the mirror axis and needs none).
-	if character_rim_light != null:
-		character_rim_light.position.x = -1.6 * slide_mirror
 	if not enabled:
 		visual.position.y = sin(run_time * 0.35) * 0.025
 	var lane_lean: float = (LANE_X[lane] - position.x) * -0.07
 	var target_roll: float = lane_lean + turn_yaw * 0.18 + (sin(run_time) * 0.018 if running else 0.0)
 	visual.rotation.z = lerpf(visual.rotation.z, target_roll, 1.0 - exp(-delta * 10.0))
+	_update_character_lighting()
 	var has_floor := support_height > -1000.0
 	shadow.visible = has_floor
 	ring.visible = has_floor

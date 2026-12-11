@@ -20,7 +20,7 @@ func _run() -> void:
 		if constants[key] is float or constants[key] is int or constants[key] is Array:
 			numeric[key] = constants[key]
 	var samples: Array = []
-	for y in [0.0, 0.85, 2.0]:
+	for y in [-0.3, -0.03, 0.0, 0.85, 2.0]:
 		for velocity in [-15.0, 0.0, 11.5, 20.0]:
 			for support in [0.0, 0.85, -10000.0]:
 				var result := Player.step_vertical(y, velocity, false, 1.0 / 60.0, support)
@@ -73,6 +73,7 @@ func _run() -> void:
 		var largest_albedo: Texture2D = null
 		for mesh_instance in player.model_meshes:
 			for surface in mesh_instance.mesh.get_surface_count():
+				assert(mesh_instance.layers == int(Config.data().character_lighting.layer_mask), "Character uses its own lighting layer")
 				var material := mesh_instance.get_active_material(surface) as StandardMaterial3D
 				if material == null or material.albedo_texture == null:
 					continue
@@ -215,6 +216,17 @@ func _run() -> void:
 		assert(not player.menu_presentation and player.menu_yaw > 1.0, "Run turns away smoothly")
 		for frame in 120:
 			player.tick(1.0 / 60.0, 18.0)
+		for lane in [2, 0, 1, 2]:
+			player.lane = lane
+			for frame in 45:
+				player.tick(1.0 / 60.0, 18.0)
+			assert(player.mirror_side == (-1 if lane == 0 or lane == 1 else 1))
+			for light in player.character_lights:
+				assert(light.light_cull_mask == int(Config.data().character_lighting.layer_mask))
+				var rest: Transform3D = light.get_meta("rest_transform")
+				if light is DirectionalLight3D:
+					var expected: Vector3 = (player.visual.basis * rest.basis * Vector3.FORWARD).normalized()
+					assert(expected.dot(light.basis * Vector3.FORWARD) > 0.9999, "Directional neon follows the reflected pose")
 		assert(player.animation_name == "Run" and absf(player.menu_yaw) < 0.01)
 		for direction in [-1, 1]:
 			player.lane = 0 if direction < 0 else 2
@@ -248,6 +260,36 @@ func _run() -> void:
 	scene._handle_swipe(Vector2(60, 0))
 	assert(scene.player.lane == 2)
 	scene.return_to_menu()
+	# Exercise real corner handoffs for every rig: flat, raised, airborne,
+	# boosted and a small penetration that used to miss the floor forever.
+	for character in Config.characters():
+		assert(scene._select_character(character.id))
+		for direction in [-1, 1]:
+			for fixture in [[0.0, 0.0, true], [0.85, 0.0, true], [2.0, -12.0, false], [-0.04, -2.0, false]]:
+				scene.start_run()
+				scene._clear_entities()
+				scene.boost_time = 6.0
+				scene.player.invulnerable = true
+				scene.player.lane = 0
+				scene.player.position.x = -2.8
+				scene.player.mirror_side = -1
+				scene.player.slide_mirror = -1.0
+				scene.player.visual.scale.x = -1.0
+				scene.player.position.y = fixture[0]
+				scene.player.vertical_velocity = fixture[1]
+				scene.player.grounded = fixture[2]
+				var junction = scene._spawn_turn("both", -3.0)
+				scene._begin_turn(direction, junction)
+				scene.next_row_at = INF
+				for frame in 100:
+					scene._physics_process(1.0 / 60.0)
+					assert(scene.player.position.y >= 0.0, "Corner cannot cross the solid base floor: " + character.id)
+					assert(scene.player.visual.global_basis.y.normalized().dot(Vector3.UP) > 0.9,
+						"Mirrored corner keeps the visual upright: " + character.id)
+					assert(scene.player.head_world_position().y > 0.5, "Mirrored corner keeps the model above the floor")
+				assert(scene.player.grounded and is_zero_approx(scene.player.position.y), "Corner rejoins the base floor: " + character.id)
+				scene.return_to_menu()
+				await process_frame
 	for size in [Vector2i(1280, 720), Vector2i(720, 1280), Vector2i(844, 390)]:
 		root.size = size
 		await process_frame
@@ -270,7 +312,7 @@ func _run() -> void:
 	DirAccess.remove_absolute(writer.save_path)
 	reader.free()
 	writer.free()
-	var report := {"constants": numeric, "camera": Config.data().camera, "input": Config.data().input, "roster": roster, "unlock_all": Config.data().unlock_all, "vertical": samples, "turns": turns, "death": death, "patterns": patterns}
+	var report := {"constants": numeric, "camera": Config.data().camera, "lighting": Config.data().character_lighting, "input": Config.data().input, "roster": roster, "unlock_all": Config.data().unlock_all, "vertical": samples, "turns": turns, "death": death, "patterns": patterns}
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--contract-path="):
 			var file := FileAccess.open(argument.trim_prefix("--contract-path="), FileAccess.WRITE)

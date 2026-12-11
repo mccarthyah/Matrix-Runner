@@ -1,6 +1,14 @@
 {
   "schema_version": 1,
   "unlock_all": true,
+  "character_lighting": {
+    "layer_mask": 2,
+    "warm": { "color": "e8f4ff", "energy": 2.2, "web_intensity": 20, "range": 8, "position": [0, 2.6, 1.6] },
+    "rim": { "color": "7db8ff", "energy": 1.1, "web_intensity": 12, "range": 7, "position": [-1.6, 1.8, -1.4] },
+    "key": { "color": "9acaff", "energy": 0.65, "web_intensity": 1.25, "rotation_degrees": [-52, -28, 0], "web_position": [-8, 18, 10] },
+    "fill": { "color": "267dff", "energy": 0.45, "web_intensity": 0.7, "rotation_degrees": [-25, 145, 0], "web_position": [10, 7, -20] },
+    "ambient": { "sky": "9acaff", "ground": "01030a", "web_intensity": 1.05 }
+  },
   "camera": {
     "fov": 52.0,
     "height": 5.1,

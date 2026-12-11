@@ -8,7 +8,7 @@ import {
   EntityKind, RAMP_LENGTH, JUMP_VELOCITY, LANES, PLAYER_Z, PLATFORM_HEIGHT, PLATFORM_LENGTH, SPAWN_Z,
   TURN_CENTER_OFFSET, isPowerupKind, isTerrainKind, stepVertical,
 } from './gameLogic.js';
-import { CAMERA } from './characters.js';
+import { CAMERA, CHARACTER_LIGHTING } from './characters.js';
 import { SIGNAL_GLYPHS, drawSignalGlyph } from './signalGlyphs.js';
 
 const BLUE = 0x43a5ff;
@@ -46,6 +46,30 @@ const JUMP_STRIDE_ANGLE = 0.72;
 const JUMP_LEAD_KNEE_BEND = -0.12;
 const JUMP_TRAIL_KNEE_BEND = -0.68;
 const bodyY = (value) => value * BODY_SCALE;
+
+// Three.js filters lights by camera layers, not by a mesh's lighting mask.
+// Draw the two layers into the same depth/colour target before bloom so the
+// character receives its reflected rig while scenery keeps its own lighting.
+export class CharacterLightingPass extends RenderPass {
+  render(renderer, writeBuffer, readBuffer, delta, maskActive) {
+    const mask = this.camera.layers.mask;
+    const background = this.scene.background;
+    const autoClear = renderer.autoClear;
+    try {
+      this.camera.layers.set(0);
+      super.render(renderer, writeBuffer, readBuffer, delta, maskActive);
+      this.camera.layers.set(1);
+      this.scene.background = null;
+      renderer.autoClear = false;
+      renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
+      renderer.render(this.scene, this.camera);
+    } finally {
+      this.camera.layers.mask = mask;
+      this.scene.background = background;
+      renderer.autoClear = autoClear;
+    }
+  }
+}
 
 /**
  * Load an alternate character baked by tools/prepare_alternate_character.mjs.
@@ -576,7 +600,39 @@ export class Runner {
     this.animationName = 'procedural';
     this.animationClips = [];
     this.build();
+    this.visual.traverse((node) => { if (node.isMesh) node.layers.set(1); });
     if (runnerAsset) this.buildImported(runnerAsset);
+  }
+
+  buildCharacterLights() {
+    this.characterLights = [];
+    this.characterLightMatrix = new THREE.Matrix4();
+    for (const role of ['warm', 'rim', 'key', 'fill']) {
+      const profile = CHARACTER_LIGHTING[role];
+      const light = role === 'warm' || role === 'rim'
+        ? new THREE.PointLight(`#${profile.color}`, profile.web_intensity, profile.range, 2)
+        : new THREE.DirectionalLight(`#${profile.color}`, profile.web_intensity);
+      light.name = `Character ${role}`;
+      light.layers.set(1);
+      const rest = new THREE.Vector3(...(profile.web_position ?? profile.position));
+      if (light.isDirectionalLight) this.group.add(light.target);
+      this.group.add(light);
+      this.characterLights.push({ light, rest });
+    }
+    const ambient = CHARACTER_LIGHTING.ambient;
+    const fill = new THREE.HemisphereLight(`#${ambient.sky}`, `#${ambient.ground}`, ambient.web_intensity);
+    fill.layers.set(1);
+    this.group.add(fill);
+    this.updateCharacterLighting();
+  }
+
+  updateCharacterLighting() {
+    this.visual.updateMatrix();
+    this.characterLightMatrix.makeRotationY(-this.menuYaw).multiply(this.visual.matrix);
+    for (const { light, rest } of this.characterLights) {
+      light.position.copy(rest).applyMatrix4(this.characterLightMatrix);
+      if (light.isDirectionalLight) light.target.position.copy(this.visual.position);
+    }
   }
 
   // Fallback bone lookup by semantic role, used by baked alternate characters.
@@ -639,6 +695,7 @@ export class Runner {
     this.model.traverse((node) => {
       if (!node.isMesh) return;
       this.modelMeshes.push(node);
+      node.layers.set(1);
       if (node.isSkinnedMesh) {
         this.skinnedMeshCount += 1;
         this.skeletonBoneCount = Math.max(this.skeletonBoneCount, node.skeleton.bones.length);
@@ -872,12 +929,7 @@ export class Runner {
     this.leftLeg = this.limb([-0.105, bodyY(0.96), 0], true);
     this.rightLeg = this.limb([0.105, bodyY(0.96), 0], true);
 
-    const warmLight = new THREE.PointLight(0xe8f4ff, 20, 8, 2);
-    warmLight.position.set(0, 2.6, 1.6);
-    this.group.add(warmLight);
-    const characterRim = new THREE.PointLight(0x7db8ff, 12, 7, 2);
-    characterRim.position.set(-1.6, 1.8, -1.4);
-    this.group.add(characterRim);
+    this.buildCharacterLights();
     const shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.58, depthWrite: false });
     this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.64, 32), shadowMat);
     this.shadow.rotation.x = -Math.PI / 2;
@@ -1015,6 +1067,7 @@ export class Runner {
       const position = source.localToWorld(local);
       const sourceMaterial = Array.isArray(source.material) ? source.material[0] : source.material;
       const mesh = new THREE.Mesh(SHATTER_GEOMETRY, sourceMaterial);
+      mesh.layers.set(1);
       const size = 0.04 + Math.random() * 0.06;
       mesh.position.copy(position);
       mesh.scale.set(size * (0.65 + Math.random()), size * (0.8 + Math.random()), size * (0.65 + Math.random()));
@@ -1084,6 +1137,7 @@ export class Runner {
     if (this.menuPresentation) this.visual.rotation.y = this.menuYaw;
     this.visual.position.set(0, 0, 0);
     this.visual.scale.x = 1;
+    this.updateCharacterLighting();
     this.restartSlideClip = false;
     this.headPivot.rotation.set(0, 0, 0);
     this.powerupTime = 0;
@@ -1305,6 +1359,7 @@ export class Runner {
     const laneLean = (LANES[this.lane] - this.group.position.x) * -0.07;
     const targetRoll = laneLean + this.turnYaw * 0.18 + (running ? Math.sin(this.runTime) * 0.018 : 0);
     this.visual.rotation.z = THREE.MathUtils.lerp(this.visual.rotation.z, targetRoll, 1 - Math.exp(-delta * 10));
+    this.updateCharacterLighting();
     const hasFloor = Number.isFinite(supportHeight);
     this.shadow.visible = hasFloor;
     this.ring.visible = hasFloor;
@@ -1758,10 +1813,11 @@ export function createRenderer(canvas) {
   renderer.toneMappingExposure = 1.05;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(CAMERA.fov, window.innerWidth / window.innerHeight, 0.1, 240);
+  camera.layers.enable(1); // Character lighting is isolated from the world.
   camera.position.set(1.2, CAMERA.menu_height, CAMERA.menu_distance);
   camera.lookAt(0, 1.35, -7);
   const composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(new CharacterLightingPass(scene, camera));
   const bloom = new UnrealBloomPass(
     new THREE.Vector2(window.innerWidth, window.innerHeight),
     GLOW_STRENGTH, GLOW_RADIUS, GLOW_THRESHOLD,

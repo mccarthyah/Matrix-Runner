@@ -10,7 +10,7 @@ import {
   AREA_TRANSITION_LEAD, AREA_TRANSITION_LENGTH, FIRST_AREA_TRANSITION_AT,
   areaTransitionProgress, createPattern, createPostTurnConnectorRows, createPostTurnDetailRows, createPostTurnExitRow, deathTimeScale, isObstacleKind, isPowerupKind, powerupDuration, powerupForRow,
   resolveObstacleHit, resolveTurn, scoreFor, speedForDistance, collidesWith, laneForX,
-  hitsRaisedPlatformSide, supportHeightAt, terrainDepth, turnEase, nextAreaDistance, nextTurnDistance, wouldLeaveCauseway,
+  hitsRaisedPlatformSide, supportHeightAt, hasPassedCamera, terrainDepth, turnEase, nextAreaDistance, nextTurnDistance, wouldLeaveCauseway,
   baseRowSpacing, jumpPadTerrainExtra,
 } from './gameLogic.js';
 import {
@@ -641,7 +641,7 @@ function updateEntities(travel, delta) {
         entity.position.add(offset.multiplyScalar(pull));
       }
     }
-    if (entity.position.z > 13) {
+    if (hasPassedCamera(entity)) {
       removeEntity(entity);
       continue;
     }

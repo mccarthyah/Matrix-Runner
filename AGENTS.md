@@ -26,7 +26,13 @@ The renderer already handles negative-scale winding. `CULL_DISABLED`
 changes the visible normals in the left-lane reflection and makes Yiqi
 and Police Bot catch blue rim light instead of their normal key light.
 Do not replace back-face culling with double-sided shading as a mirror
-fix. The optional rendered regression is
+fix. Culling alone does not preserve neon highlights: all four personal
+lights must follow the reflected presentation, including the centre lane
+after visiting the left lane. `assets/game_config.json` owns their profile.
+Character meshes/lights use render layer 2; world lighting stays on layer 1.
+The web compositor draws these layers with shared depth before bloom because
+Three.js filters lights by camera layers. Preserve the menu's front fill.
+The optional rendered regression is
 `godot --path . --script res://tests/lane_lighting_render_test.gd`;
 it requires the Mobile/Forward+ renderer, without `--headless`.
 Menu idle: `tools/make_menu_idle.mjs` bakes the Mixamo idle onto each
@@ -86,6 +92,10 @@ on it. Tall sections (PLATFORM, RUNWAY) get lit side stripes/ribs via
 `_side_detail` so their flanks are not bare black walls. Halo-class
 rings (shard ring, magnet/boost rings, the player's rings) carry
 deliberately high emission energy so they read as blooming halos.
+Both vertical controllers enforce the solid y=0 causeway even when a body
+starts slightly below it. Keep explicit missing-support falls working. Corner
+regressions cover grounded, elevated, airborne and penetrating start states
+for every character; character selection must not change floor physics.
 
 Near-camera bloom: Godot's glow is screen-space with no distance term,
 so `world_environment.gd` fades emission by course-space distance to the

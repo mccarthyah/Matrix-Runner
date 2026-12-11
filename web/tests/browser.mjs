@@ -384,6 +384,31 @@ try {
     assert.deepEqual(sample, resourceCycles[0], 'entity cleanup keeps GPU geometry and texture counts bounded');
   }
   console.log('BROWSER_STAGE: menu-and-character');
+  // Long terrain must not disappear while it still supports the runner.
+  await page.evaluate(() => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start(); game.clearEntities(); game.setNextRowAt(1e9);
+    game.spawn('runway',1,15,2.2,30);
+    game.setPlayer({lane:1,x:0,y:2.2,grounded:true,verticalVelocity:0,invulnerable:true});
+  });
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.ok((await snapshot()).player.y >= 2.19, 'runway support survives after its centre passes the camera');
+  const cornerSupport = await page.evaluate(() => new Promise((resolve) => {
+    const game = window.__MATRIX_RUNNER__;
+    game.start(); game.clearEntities();
+    game.setPlayer({lane:0,x:-2.8,y:0.85,grounded:true,verticalVelocity:0,invulnerable:true});
+    game.forceTurn(-1); game.setNextRowAt(1e9);
+    let frames = 0, minimum = Infinity;
+    function sample() {
+      const snap = game.getSnapshot(); minimum = Math.min(minimum,snap.player.y);
+      if (++frames === 120) resolve({minimum,player:snap.player});
+      else requestAnimationFrame(sample);
+    }
+    requestAnimationFrame(sample);
+  }));
+  assert.ok(cornerSupport.minimum >= 0, 'raised-to-flat corner handoffs never cross the base floor');
+  assert.equal(cornerSupport.player.grounded,true);
+  await page.evaluate(() => window.__MATRIX_RUNNER__.menu());
   assert.equal(await page.title(), 'NEONFINITY');
   assert.equal(await page.$eval('#game-title', (node) => node.textContent), 'NEONFINITY');
   assert.equal(await page.$eval('#app', (node) => node.getAttribute('aria-label')), 'Neonfinity game');
@@ -476,7 +501,7 @@ try {
     { timeout: 15_000 });
   const turnedPose = (await snapshot()).player;
   assert.equal(turnedPose.menuPresentation, false, 'starting leaves the menu presentation');
-  // bodyYaw also carries the run cycle's ±0.055 sway, so the bound only has
+  // bodyYaw also carries the run cycle's Â±0.055 sway, so the bound only has
   // to prove the PI turn completed, not that the yaw is exactly zero.
   assert.ok(Math.abs(turnedPose.bodyYaw) < 0.15,
     `the runner has turned to face down-course, got bodyYaw ${turnedPose.bodyYaw}`);
@@ -1287,7 +1312,7 @@ try {
   assert.equal(leftTurn.snapshot.area.name, 'NEON CAUSEWAY');
   assert.equal(leftTurn.snapshot.area.hud, 'SECTOR 07 // NEON CAUSEWAY');
   assert.ok(leftTurn.probe.nextSegmentLength >= 640 && leftTurn.probe.nextSegmentLength <= 960,
-    `successful turn schedules a fresh 640–960 m segment, got ${leftTurn.probe.nextSegmentLength}`);
+    `successful turn schedules a fresh 640â€“960 m segment, got ${leftTurn.probe.nextSegmentLength}`);
   assert.equal(leftTurn.snapshot.player.lane, 1);
   assert.ok(Math.abs(leftTurn.snapshot.player.x) < 0.001, 'the runner is centred after turning from an outer lane');
   assert.ok(leftTurn.probe.decisionError >= -0.001 && leftTurn.probe.decisionError < 1,
@@ -1502,7 +1527,7 @@ try {
     'structural lighting blends during the straightaway');
   assert.notDeepEqual(transitionMidpoint.visual.areaVisual.fogChannels, transitionApproach.visual.areaVisual.fogChannels,
     'fog blends during the straightaway');
-  assert.ok(transitionMidpoint.area.hud.includes('→') && transitionMidpoint.area.hud.includes('%'));
+  assert.ok(transitionMidpoint.area.hud.includes('â†’') && transitionMidpoint.area.hud.includes('%'));
   await page.screenshot({ path: `${output}area-transition-midpoint.png` });
   await page.waitForFunction(() => {
     const area = window.__MATRIX_RUNNER__.getSnapshot().area;

@@ -32,11 +32,10 @@ func _run() -> void:
 	camera.size = 3.3
 	camera.position = Vector3(0, 1.8, 10)
 	camera.look_at(Vector3(0, 1.05, 4))
-	# Retain the actual gameplay light rig, but remove background geometry and
-	# post effects so a changed material cannot hide behind bloom or scenery.
+	# Keep gameplay bloom enabled: matching average colour without bloom did
+	# not catch the loss of neon highlights after a real lane transition.
 	for geometry in world.find_children("*", "GeometryInstance3D", true, false):
 		geometry.visible = false
-	world.atmosphere.glow_enabled = false
 	world.atmosphere.fog_enabled = false
 	world.atmosphere.background_color = Color(0.02, 0.02, 0.02)
 	DirAccess.make_dir_recursive_absolute("res://test-results")
@@ -50,45 +49,65 @@ func _run() -> void:
 		player.powerup_ring.hide()
 		player.trail.hide()
 		for pose in ["Run", "SlideRight"]:
+			player.reset()
+			player.start()
+			player.ring.hide()
+			player.shadow.hide()
+			player.powerup_ring.hide()
+			player.trail.hide()
 			var frames: Array[Image] = []
-			for side in [-1, 1]:
-				# Use tick's real mirror/light update, then freeze the same authored
-				# pose at the same position. Lane travel and sway must not confound
-				# the comparison. The opposite poses are exact geometric mirrors.
-				player.lane = 0 if side < 0 else 2
-				player.mirror_side = side
-				player.slide_mirror = float(side)
+			for lane in [2, 0, 1, 2]:
+				# Actually move left, return to centre, then move right again. Do
+				# not force scale/rotation: that bypassed the reported transition.
+				player.lane = lane
 				player.slide_time = 0.0
-				player.tick(0.0, 18.0)
-				player.position = Vector3(0, 0, 4)
-				player.visual.rotation = Vector3.ZERO
-				player.visual.position = Vector3.ZERO
+				for frame in 90:
+					player.tick(1.0 / 60.0, 18.0)
+				# tick restores floor effects. Exclude their unmirrored orange
+				# bloom when measuring the character's blue highlights.
+				player.ring.hide()
+				player.shadow.hide()
+				player.trail.hide()
+				player.powerup_ring.hide()
+				camera.position = player.position + Vector3(0, 1.8, 6)
+				camera.look_at(player.position + Vector3(0, 1.05, 0))
 				player.animation_player.play(pose)
 				player.animation_player.seek(0.2, true)
 				for frame in 3:
 					await process_frame
 				await RenderingServer.frame_post_draw
 				var image := root.get_texture().get_image()
-				image.save_png("res://test-results/lighting-%s-%s-%s.png" % [id, pose, "left" if side < 0 else "right"])
+				image.save_png("res://test-results/lighting-%s-%s-%d-lane%d.png" % [id, pose, frames.size(), lane])
 				frames.append(image)
-			var error := _mean_color_error(frames[0], frames[1])
-			print("LIGHTING_COLOR_ERROR %s %s %.4f" % [id, pose, error])
-			if error > MAX_MEAN_COLOR_ERROR:
-				printerr("Reflected lighting differs: ", id, " ", pose)
-				failures += 1
+			var reference_neon := _blue_energy(frames[0])
+			for index in range(1, frames.size()):
+				var error := _mean_color_error(frames[index], frames[0], index < 3)
+				var neon := _blue_energy(frames[index]) / maxf(reference_neon, 0.001)
+				print("LIGHTING_STATE %s %s state=%d colour_error=%.4f neon_retained=%.3f" % [id, pose, index, error, neon])
+				if error > MAX_MEAN_COLOR_ERROR or reference_neon < 1.0 or neon < 0.7:
+					printerr("Neon lighting differs after lane transition: ", id, " ", pose)
+					failures += 1
 	scene.queue_free()
 	await process_frame
 	if failures == 0:
 		print("LIGHTING_RENDER_TEST_PASS: all characters retain their colours in reflected run and slide poses")
 	quit(1 if failures else 0)
 
-func _mean_color_error(left: Image, right: Image) -> float:
+func _blue_energy(image: Image) -> float:
+	var total := 0.0
+	for y in range(0, SIZE, 2):
+		for x in range(0, SIZE, 2):
+			var pixel := image.get_pixel(x, y)
+			total += maxf(0.0, pixel.b - pixel.r)
+	return total
+
+func _mean_color_error(left: Image, right: Image, mirrored: bool) -> float:
 	var left_total := Vector3.ZERO
 	var right_total := Vector3.ZERO
 	var pixels := 0
 	for y in range(0, SIZE, 2):
 		for x in range(0, SIZE, 2):
-			var l := left.get_pixel(SIZE - x - 1, y)
+			var l := left.get_pixel(SIZE - x - 1 if mirrored else x, y)
 			var r := right.get_pixel(x, y)
 			if maxf(maxf(l.r, l.g), l.b) < 0.06 and maxf(maxf(r.r, r.g), r.b) < 0.06:
 				continue

@@ -577,3 +577,19 @@ restores the face-to-camera idle. Reproduce the bakes with:
 ```sh
 node tools/make_menu_idle.mjs google_drive/Idle-for-main.fbx
 ```
+
+## Neon lighting across lanes
+
+The character's warm, rim, key and blue fill lights follow its reflected
+presentation. Mirroring only the model or only its point rim leaves other
+light directions inconsistent, including the centre lane after a left-lane
+visit. These lights have a shared profile in `assets/game_config.json` and
+illuminate character render layer 2; world lights stay on layer 1. The web
+compositor draws both layers into the same depth target before bloom.
+The menu's half-turn is excluded from the light transform so its front fill
+continues to face the camera. Authored model assets remain unchanged.
+
+The rendered `tests/lane_lighting_render_test.gd` exercises real right → left
+→ centre → right transitions with bloom enabled and checks blue highlight
+energy as well as average colour. It also covers the sliding pose. This is
+a desktop Mobile-renderer regression; it does not replace device validation.
