@@ -70,6 +70,7 @@ var shadow: MeshInstance3D
 var ring: MeshInstance3D
 var powerup_ring: MeshInstance3D
 var powerup_ring_mat: StandardMaterial3D
+var character_rim_light: OmniLight3D
 var powerup_time := 0.0
 var trail: GPUParticles3D
 var trail_mat: StandardMaterial3D
@@ -272,6 +273,7 @@ func _build_runner() -> void:
 	character_rim.omni_range = 7.0
 	character_rim.position = Vector3(-1.6, 1.8, -1.4)
 	add_child(character_rim)
+	character_rim_light = character_rim
 
 	var disc := CylinderMesh.new()
 	disc.top_radius = 0.64
@@ -427,6 +429,14 @@ func _build_imported_runner() -> bool:
 				var material := node.get_active_material(surface) as StandardMaterial3D
 				if material != null:
 					_sanitize_material_textures(material)
+					# The left-lane slide mirror renders the model at
+					# scale.x = -1, which flips face winding; with
+					# back-face culling the mobile renderer then shades
+					# the wrong faces and the character goes flat with
+					# wrong colours until it mirrors back. Double-sided
+					# materials shade the outward surface correctly in
+					# both mirror states.
+					material.cull_mode = BaseMaterial3D.CULL_DISABLED
 					material.roughness = maxf(0.9, material.roughness)
 					material.metallic = minf(0.45, material.metallic)
 					# Emission stays exactly as authored in the GLB.
@@ -1298,6 +1308,11 @@ func tick(delta: float, speed: float, support_height: float = 0.0) -> void:
 		if absf(slide_mirror - mirror_target) < 0.04:
 			slide_mirror = mirror_target
 	visual.scale.x = slide_mirror
+	# The mirrored model must keep the lighting it had unmirrored: the
+	# personal rim light echoes the reflection across the same plane
+	# (the warm key omni sits on the mirror axis and needs none).
+	if character_rim_light != null:
+		character_rim_light.position.x = -1.6 * slide_mirror
 	if not enabled:
 		visual.position.y = sin(run_time * 0.35) * 0.025
 	var lane_lean: float = (LANE_X[lane] - position.x) * -0.07
