@@ -142,6 +142,7 @@ var swipe_active := false
 var test_mode := false
 
 func _ready() -> void:
+	Diagnostics.install()
 	test_mode = test_mode or "--smoke-test" in OS.get_cmdline_user_args()
 	rng.randomize()
 	# Detect the orientation the device is already held in and pick the
@@ -429,6 +430,7 @@ func _update_junction_visibility() -> void:
 	world.set_forward_limit(null)
 
 func start_run() -> void:
+	Diagnostics.note("run_start character=" + str(player.character_id if player != null else "?"))
 	_clear_entities()
 	_reset_course()
 	distance = 0.0
@@ -496,6 +498,7 @@ func return_to_menu() -> void:
 func end_run() -> void:
 	if state != State.RUNNING:
 		return
+	Diagnostics.note("run_end distance=%d score=%d" % [int(distance), score])
 	state = State.DYING
 	death_time = 0.0
 	death_scale = 1.0
