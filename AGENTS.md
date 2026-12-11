@@ -30,11 +30,18 @@ fix. Culling alone does not preserve neon highlights: all four personal
 lights must follow the reflected presentation, including the centre lane
 after visiting the left lane. `assets/game_config.json` owns their profile.
 Character meshes/lights use render layer 2; world lighting stays on layer 1.
+Set world lights' cull masks explicitly from `world_layer_mask`: Godot's
+default is every layer, which adds unreflected directional light back onto
+the mirrored character. Native personal key/fill energy includes that former
+world contribution so isolating the layers preserves the right-lane look.
 The web compositor draws these layers with shared depth before bloom because
 Three.js filters lights by camera layers. Preserve the menu's front fill.
 The optional rendered regression is
 `godot --path . --script res://tests/lane_lighting_render_test.gd`;
 it requires the Mobile/Forward+ renderer, without `--headless`.
+It compares matching authored poses pixel by pixel (presentation sway frozen)
+and asserts world-light isolation. Web equivalent: start Vite, set `CHROME_BIN`
+to a Chromium browser, then run `npm run test:lighting` in `web/`.
 Menu idle: `tools/make_menu_idle.mjs` bakes the Mixamo idle onto each
 rig; its rest-alignment must measure limb directions from the
 successor bone by role key (arm->forearm, upleg->leg, ...). Picking

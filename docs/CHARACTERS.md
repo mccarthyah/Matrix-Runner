@@ -595,10 +595,17 @@ light directions inconsistent, including the centre lane after a left-lane
 visit. These lights have a shared profile in `assets/game_config.json` and
 illuminate character render layer 2; world lights stay on layer 1. The web
 compositor draws both layers into the same depth target before bloom.
+Both light masks are explicit in the shared profile. Godot's default world
+light mask includes every layer, so leaving it at the default reintroduces
+fixed light directions on mirrored characters. The native personal key/fill
+energy includes the former world contribution to preserve the right-lane look.
 The menu's half-turn is excluded from the light transform so its front fill
 continues to face the camera. Authored model assets remain unchanged.
 
 The rendered `tests/lane_lighting_render_test.gd` exercises real right → left
 → centre → right transitions with bloom enabled and checks blue highlight
-energy as well as average colour. It also covers the sliding pose. This is
+energy as well as corresponding pixel colours in matching authored poses,
+with presentation sway frozen. It asserts world-light isolation and covers
+the sliding pose. `web/tests/laneLighting.browser.mjs` runs the equivalent
+test using the real web compositor, textures and bloom. This is
 a desktop Mobile-renderer regression; it does not replace device validation.

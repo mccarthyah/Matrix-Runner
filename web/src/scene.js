@@ -57,9 +57,9 @@ export class CharacterLightingPass extends RenderPass {
     const background = this.scene.background;
     const autoClear = renderer.autoClear;
     try {
-      this.camera.layers.set(0);
+      this.camera.layers.mask = CHARACTER_LIGHTING.world_layer_mask;
       super.render(renderer, writeBuffer, readBuffer, delta, maskActive);
-      this.camera.layers.set(1);
+      this.camera.layers.mask = CHARACTER_LIGHTING.layer_mask;
       this.scene.background = null;
       renderer.autoClear = false;
       renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
@@ -358,11 +358,14 @@ export class DigitalWorld {
     this.scene.background = new THREE.Color(0x01040d);
     this.scene.fog = new THREE.FogExp2(0x050d22, 0.013);
     const ambient = new THREE.HemisphereLight(0x9acaff, 0x01030a, 1.05);
+    ambient.layers.mask = CHARACTER_LIGHTING.world_layer_mask;
     this.scene.add(ambient);
     const key = new THREE.DirectionalLight(0xb0d7ff, 1.25);
+    key.layers.mask = CHARACTER_LIGHTING.world_layer_mask;
     key.position.set(-8, 18, 10);
     this.scene.add(key);
     const rim = new THREE.DirectionalLight(0x267dff, 0.7);
+    rim.layers.mask = CHARACTER_LIGHTING.world_layer_mask;
     rim.position.set(10, 7, -20);
     this.scene.add(rim);
   }

@@ -13,6 +13,10 @@ func _run() -> void:
 	scene.test_mode = true
 	root.add_child(scene)
 	scene.set_physics_process(false)
+	var lighting: Dictionary = Config.data().character_lighting
+	assert((int(lighting.world_layer_mask) & int(lighting.layer_mask)) == 0)
+	for world_light in scene.world.find_children("*", "Light3D", true, false):
+		assert(world_light.light_cull_mask == int(lighting.world_layer_mask), "World lighting excludes mirrored characters")
 	var constants: Dictionary = scene.get_script().get_script_constant_map()
 	constants.merge(scene.player.get_script().get_script_constant_map())
 	var numeric: Dictionary = {}

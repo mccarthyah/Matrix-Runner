@@ -1,9 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { CharacterLightingPass, Runner } from '../src/scene.js';
+import { CharacterLightingPass, DigitalWorld, Runner } from '../src/scene.js';
 import { CHARACTER_LIGHTING } from '../src/characters.js';
 import { EntityKind, hasPassedCamera, stepVertical, supportHeightAt } from '../src/gameLogic.js';
+
+test('world lights exclude the character layer and personal lights exclude the world', () => {
+  assert.equal(CHARACTER_LIGHTING.world_layer_mask & CHARACTER_LIGHTING.layer_mask, 0);
+  const scene = new THREE.Scene();
+  DigitalWorld.prototype.setupLighting.call({ scene });
+  const worldLights = scene.children.filter(node => node.isLight);
+  assert.equal(worldLights.length, 3);
+  for (const light of worldLights) assert.equal(light.layers.mask, CHARACTER_LIGHTING.world_layer_mask);
+  const runner = new Runner(scene);
+  for (const light of runner.group.children.filter(node => node.isLight)) {
+    assert.equal(light.layers.mask, CHARACTER_LIGHTING.layer_mask);
+  }
+});
 
 test('the complete neon rig follows left, centre-after-left and right presentation', () => {
   const runner = new Runner(new THREE.Group());

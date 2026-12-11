@@ -1,6 +1,8 @@
 extends Node3D
 ## Procedural cyberpunk world: a recycled neon causeway inside cascading code.
 
+const GameConfig = preload("res://scripts/game_config.gd")
+
 const CHUNK_LENGTH := 24.0
 const CHUNK_COUNT := 9
 const TRACK_WIDTH := 9.6
@@ -248,6 +250,9 @@ func _build_environment() -> void:
 	add_child(environment)
 
 	var key := DirectionalLight3D.new()
+	# Light3D defaults to every layer. Keep the fixed world lights off the
+	# reflected characters, whose complete rig is owned by player.gd.
+	key.light_cull_mask = int(GameConfig.data().character_lighting.world_layer_mask)
 	key.rotation_degrees = Vector3(-52, -28, 0)
 	key.light_color = Color("9acaff")
 	key.light_energy = 0.65
@@ -256,6 +261,7 @@ func _build_environment() -> void:
 	add_child(key)
 
 	var rim := DirectionalLight3D.new()
+	rim.light_cull_mask = int(GameConfig.data().character_lighting.world_layer_mask)
 	rim.rotation_degrees = Vector3(-25, 145, 0)
 	rim.light_color = Color("267dff")
 	rim.light_energy = 0.45

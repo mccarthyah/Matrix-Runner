@@ -6,7 +6,7 @@ extends SceneTree
 const World = preload("res://scripts/world_environment.gd")
 const Player = preload("res://scripts/player.gd")
 const SIZE := 640
-const MAX_MEAN_COLOR_ERROR := 0.12
+const MAX_MEAN_COLOR_ERROR := 0.08
 
 var failures := 0
 
@@ -23,6 +23,10 @@ func _run() -> void:
 	root.add_child(scene)
 	var world := World.new()
 	scene.add_child(world)
+	for light in world.find_children("*", "Light3D", true, false):
+		if light.light_cull_mask & 2:
+			printerr("World light leaks into the reflected character layer: ", light.name)
+			failures += 1
 	var player := Player.new()
 	scene.add_child(player)
 	var camera := Camera3D.new()
@@ -51,6 +55,7 @@ func _run() -> void:
 		for pose in ["Run", "SlideRight"]:
 			player.reset()
 			player.start()
+			player.enabled = false # Freeze presentation sway while comparing the authored pose.
 			player.ring.hide()
 			player.shadow.hide()
 			player.powerup_ring.hide()
@@ -61,6 +66,7 @@ func _run() -> void:
 				# not force scale/rotation: that bypassed the reported transition.
 				player.lane = lane
 				player.slide_time = 0.0
+				player.run_time = 0.0 # Compare matching sway phases, retaining real lane transitions.
 				for frame in 90:
 					player.tick(1.0 / 60.0, 18.0)
 				# tick restores floor effects. Exclude their unmirrored orange
@@ -71,7 +77,7 @@ func _run() -> void:
 				player.powerup_ring.hide()
 				camera.position = player.position + Vector3(0, 1.8, 6)
 				camera.look_at(player.position + Vector3(0, 1.05, 0))
-				player.animation_player.play(pose)
+				player.animation_player.play(pose, 0.0)
 				player.animation_player.seek(0.2, true)
 				if pose == "SlideRight" and int(player.GameConfig.character(id).slide_pose_mirror) == -1:
 					player._reflect_slide_pose()
@@ -104,8 +110,8 @@ func _blue_energy(image: Image) -> float:
 	return total
 
 func _mean_color_error(left: Image, right: Image, mirrored: bool) -> float:
-	var left_total := Vector3.ZERO
-	var right_total := Vector3.ZERO
+	var difference := 0.0
+	var reference := 0.0
 	var pixels := 0
 	for y in range(0, SIZE, 2):
 		for x in range(0, SIZE, 2):
@@ -113,9 +119,11 @@ func _mean_color_error(left: Image, right: Image, mirrored: bool) -> float:
 			var r := right.get_pixel(x, y)
 			if maxf(maxf(l.r, l.g), l.b) < 0.06 and maxf(maxf(r.r, r.g), r.b) < 0.06:
 				continue
-			left_total += Vector3(l.r, l.g, l.b)
-			right_total += Vector3(r.r, r.g, r.b)
+			# Compare corresponding pixels; colour totals hide a missing bright rim
+			# when unrelated surfaces become brighter on the reflected model.
+			difference += Vector3(l.r - r.r, l.g - r.g, l.b - r.b).length()
+			reference += Vector3(r.r, r.g, r.b).length()
 			pixels += 1
-	if pixels < 100 or right_total.length() < 0.001:
+	if pixels < 100 or reference < 0.001:
 		return INF # Blank renders must never count as matching lighting.
-	return (left_total - right_total).length() / right_total.length()
+	return difference / reference
