@@ -108,6 +108,9 @@ var model_height := 0.0
 var model_triangles := 0
 var model_scale := 1.0
 var _sanitized_textures := {}
+var _slide_rest: Array[Transform3D] = []
+var _slide_pairs: Array[int] = []
+var _slide_source: Array[Transform3D] = []
 
 func _ready() -> void:
 	_build_materials()
@@ -397,6 +400,7 @@ func _sanitize_material_textures(material: StandardMaterial3D) -> void:
 			material.set(slot, _sanitize_texture(texture))
 
 func _build_imported_runner() -> bool:
+	_restore_slide_pose()
 	var entry := GameConfig.character(character_id)
 	var candidates := [
 		{"path": "res://" + str(entry.model), "authored": true},
@@ -485,6 +489,7 @@ func _build_imported_runner() -> bool:
 	if not skeletons.is_empty():
 		skeleton = skeletons[0]
 		skeleton_bone_count = skeleton.get_bone_count()
+	_cache_slide_rest()
 	animation_player.playback_process_mode = AnimationPlayer.ANIMATION_PROCESS_MANUAL
 	for clip in ["Idle", "Run"]:
 		animation_player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
@@ -777,11 +782,82 @@ func _play_imported_animation(clip: String, fade: float = 0.1) -> void:
 	animation_player.play(clip, fade)
 	animation_name = clip
 
+func _slide_bone_role(value: String) -> String:
+	var result := ""
+	for letter in value.to_lower():
+		if letter in "abcdefghijklmnopqrstuvwxyz":
+			result += letter
+	return result.trim_prefix("mixamorig")
+
+func _cache_slide_rest() -> void:
+	_slide_rest.clear()
+	_slide_pairs.clear()
+	_slide_source.clear()
+	if skeleton == null:
+		return
+	var names := {}
+	for bone in skeleton.get_bone_count():
+		names[_slide_bone_role(skeleton.get_bone_name(bone))] = bone
+		_slide_rest.append(skeleton.get_bone_global_rest(bone))
+	for bone in skeleton.get_bone_count():
+		var role := _slide_bone_role(skeleton.get_bone_name(bone))
+		var partner := role
+		if role.begins_with("left"):
+			partner = "right" + role.trim_prefix("left")
+		elif role.begins_with("right"):
+			partner = "left" + role.trim_prefix("right")
+		elif role.begins_with("l"):
+			partner = "r" + role.substr(1)
+		elif role.begins_with("r"):
+			partner = "l" + role.substr(1)
+		_slide_pairs.append(int(names.get(partner, bone)))
+
+func _restore_slide_pose() -> void:
+	if is_instance_valid(skeleton):
+		for bone in _slide_source.size():
+			var pose := _slide_source[bone]
+			skeleton.set_bone_pose_position(bone, pose.origin)
+			skeleton.set_bone_pose_rotation(bone, pose.basis.get_rotation_quaternion())
+			skeleton.set_bone_pose_scale(bone, pose.basis.get_scale())
+	_slide_source.clear()
+
+func _reflect_slide_pose() -> void:
+	var posed: Array[Transform3D] = []
+	for bone in skeleton.get_bone_count():
+		posed.append(skeleton.get_bone_global_pose(bone))
+		_slide_source.append(skeleton.get_bone_pose(bone))
+	# Reflect in character space, then align each partner's rest frame. The
+	# imported rigs use different joint axes, so negating local quaternions
+	# directly would twist limbs. The rendered model keeps its lane reflection.
+	var to_visual := visual.global_transform.affine_inverse() * skeleton.global_transform
+	var reflection := to_visual.affine_inverse() * Transform3D(Basis.from_scale(Vector3(-1, 1, 1)), Vector3.ZERO) * to_visual
+	var desired: Array[Transform3D] = []
+	for bone in skeleton.get_bone_count():
+		var partner := _slide_pairs[bone]
+		desired.append(reflection * posed[partner] * _slide_rest[partner].affine_inverse() * reflection * _slide_rest[bone])
+	for bone in skeleton.get_bone_count():
+		var parent := skeleton.get_bone_parent(bone)
+		# Godot bone poses are full parent-local transforms, including the rest
+		# translation; applying the inverse rest here collapses the legs.
+		var pose := desired[parent].affine_inverse() * desired[bone] if parent >= 0 else desired[bone]
+		var partner := _slide_pairs[bone]
+		var source_parent := skeleton.get_bone_parent(partner)
+		var parent_rest := _slide_rest[parent].basis if parent >= 0 else Basis.IDENTITY
+		var source_parent_rest := _slide_rest[source_parent].basis if source_parent >= 0 else Basis.IDENTITY
+		var translation := _slide_source[partner].origin - skeleton.get_bone_rest(partner).origin
+		# Keep each limb's own rest length. Mirroring absolute joint positions
+		# pulls asymmetric rigs apart at the shoulders, wrists and ankles.
+		pose.origin = skeleton.get_bone_rest(bone).origin + parent_rest.inverse() * reflection.basis * source_parent_rest * translation
+		skeleton.set_bone_pose_position(bone, pose.origin)
+		skeleton.set_bone_pose_rotation(bone, pose.basis.get_rotation_quaternion())
+		skeleton.set_bone_pose_scale(bone, pose.basis.get_scale())
+
 func _update_imported_animation(delta: float, speed: float, sliding: bool, airborne: bool, running: bool) -> void:
 	if not imported:
 		return
-	# Both slides play the accepted right-directed pose; the left lane mirrors the
-	# model instead of using a different clip.
+	_restore_slide_pose()
+	# Both lanes use the same baked clip. Correct its pose per character below;
+	# the model keeps its normal lane reflection throughout the slide.
 	var in_menu_pose := animation_player.has_animation("MenuIdle") and (menu_presentation or absf(menu_yaw) > 1.35)
 	var clip := "SlideRight" if sliding else "Jump" if airborne else "MenuIdle" if in_menu_pose else "Run" if running else "Idle"
 	if restart_slide_clip and clip == "SlideRight":
@@ -799,6 +875,8 @@ func _update_imported_animation(delta: float, speed: float, sliding: bool, airbo
 	else:
 		animation_player.speed_scale = 1.0
 	animation_player.advance(delta)
+	if sliding and int(GameConfig.character(character_id).get("slide_pose_mirror", 1)) == -1:
+		_reflect_slide_pose()
 
 func _find_bone(bone_name: String) -> int:
 	if skeleton == null:
@@ -1186,6 +1264,7 @@ func tick_shatter(delta: float) -> void:
 		data.velocity = velocity
 
 func reset() -> void:
+	_restore_slide_pose()
 	clear_shatter()
 	visual.show()
 	shadow.show()

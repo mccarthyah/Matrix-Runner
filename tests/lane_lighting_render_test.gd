@@ -73,6 +73,8 @@ func _run() -> void:
 				camera.look_at(player.position + Vector3(0, 1.05, 0))
 				player.animation_player.play(pose)
 				player.animation_player.seek(0.2, true)
+				if pose == "SlideRight" and int(player.GameConfig.character(id).slide_pose_mirror) == -1:
+					player._reflect_slide_pose()
 				for frame in 3:
 					await process_frame
 				await RenderingServer.frame_post_draw

@@ -49,6 +49,12 @@ rigs wrong because bone local frames differ from node frames. The
 parity test asserts the menu idle lowers the right arm below 65
 degrees from vertical on every character.
 Do not reintroduce mesh readbacks inside per-vertex skin sampling.
+Slide direction correction is per character in `slide_pose_mirror`:
+Operative and Police Bot use -1; Yiqi uses 1. Reflect the skeletal slide
+pose in character space with paired limbs/rest-frame alignment. Preserve each
+target limb's rest length on asymmetric rigs, then restore
+the source locals before the next animation update. Keep the lane/model
+reflection unchanged so slide exit does not flip the model or lighting.
 
 Run `npm test` and `npm run build` in `web/`, and run:
 

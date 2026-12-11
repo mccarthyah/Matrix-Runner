@@ -8,7 +8,8 @@ import {
   EntityKind, RAMP_LENGTH, JUMP_VELOCITY, LANES, PLAYER_Z, PLATFORM_HEIGHT, PLATFORM_LENGTH, SPAWN_Z,
   TURN_CENTER_OFFSET, isPowerupKind, isTerrainKind, stepVertical,
 } from './gameLogic.js';
-import { CAMERA, CHARACTER_LIGHTING } from './characters.js';
+import { CAMERA, CHARACTER_LIGHTING, CHARACTERS } from './characters.js';
+import { SlidePoseReflection } from './slidePose.js';
 import { SIGNAL_GLYPHS, drawSignalGlyph } from './signalGlyphs.js';
 
 const BLUE = 0x43a5ff;
@@ -716,6 +717,8 @@ export class Runner {
       mat.envMapIntensity = 0.7;
     }
 
+    this.slidePoseReflection = new SlidePoseReflection(this.model);
+    this.slidePoseMirror = CHARACTERS.find(entry => entry.model.endsWith('/' + asset.runnerAssetName))?.slide_pose_mirror ?? 1;
     this.mixer = new THREE.AnimationMixer(this.model);
     this.actions = {};
     for (const name of ['Idle', 'Run', 'Jump', 'SlideLeft', 'SlideRight']) {
@@ -814,8 +817,9 @@ export class Runner {
 
   updateImportedAnimation(delta, speed, sliding, airborne, running) {
     if (!this.imported) return;
-    // Both slides play the accepted right-directed pose; the left lane mirrors
-    // the model instead of using a different clip.
+    this.slidePoseReflection.restore();
+    // Both lanes use the same baked clip. Correct its pose per character below;
+    // the model keeps its normal lane reflection throughout the slide.
     // The menu idle holds while the menu is up and through the first half of
     // the turn away from the camera, so pressing start turns the character
     // first and only then breaks into the run.
@@ -850,6 +854,7 @@ export class Runner {
     }
     this.playImportedAnimation(name);
     this.mixer.update(delta);
+    if (sliding && this.slidePoseMirror === -1) this.slidePoseReflection.apply();
   }
 
   // Magnet target: the runner's chest in world space. Shards home here so they
@@ -1115,6 +1120,7 @@ export class Runner {
   }
 
   reset() {
+    this.slidePoseReflection?.restore();
     this.clearShatter();
     this.visual.visible = true;
     this.shadow.visible = true;

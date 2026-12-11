@@ -7,6 +7,7 @@ import { CAMERA, CHARACTERS, UNLOCK_ALL, characterById, isUnlocked } from '../sr
 test('the shared roster resolves every model, menu animation and attribution', () => {
   assert.equal(CHARACTERS.length, 3);
   assert.deepEqual(CHARACTERS.map(({ id }) => id), ['operative', 'yiqi', 'police-bot']);
+  assert.deepEqual(CHARACTERS.map(({ slide_pose_mirror }) => slide_pose_mirror), [-1, 1, -1]);
   for (const entry of CHARACTERS) {
     for (const path of [entry.model, entry.menu_idle, `assets/models/${entry.license}`]) {
       assert(existsSync(new URL(`../../${path}`, import.meta.url)), `${entry.id}: ${path}`);

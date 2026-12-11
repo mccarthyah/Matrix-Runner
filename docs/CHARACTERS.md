@@ -580,6 +580,15 @@ node tools/make_menu_idle.mjs google_drive/Idle-for-main.fbx
 
 ## Neon lighting across lanes
 
+Slide orientation is corrected separately from lane mirroring. The shared
+roster's `slide_pose_mirror` is -1 for Operative and Police Bot, and 1 for
+Yiqi. Runtime skeletal reflection reverses the two requested slide poses,
+preserves the source GLBs, and leaves running/jumping and the presentation
+mirror unchanged. Partner limbs are reflected in character space with their
+rest-frame alignment and each target limb's own length; source joint locals are restored before the next mixer
+update. Choosing `SlideLeft` alone cannot fix this: both named clips carry
+identical data in each shipped asset.
+
 The character's warm, rim, key and blue fill lights follow its reflected
 presentation. Mirroring only the model or only its point rim leaves other
 light directions inconsistent, including the centre lane after a left-lane

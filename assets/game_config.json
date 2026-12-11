@@ -20,6 +20,7 @@
   "characters": [
     {
       "id": "operative",
+      "slide_pose_mirror": -1,
       "name": "OPERATIVE",
       "subtitle": "4d_Bob / CC BY 4.0",
       "model": "assets/models/cyberpunk_runner_animated.glb",
@@ -31,6 +32,7 @@
     },
     {
       "id": "yiqi",
+      "slide_pose_mirror": 1,
       "name": "YIQI",
       "subtitle": "yiqi / CC BY 4.0",
       "model": "assets/models/alternates/yiqi.glb",
@@ -44,6 +46,7 @@
     },
     {
       "id": "police-bot",
+      "slide_pose_mirror": -1,
       "name": "POLICE BOT",
       "subtitle": "everlasting17th / CC BY 4.0",
       "model": "assets/models/alternates/police-bot.glb",

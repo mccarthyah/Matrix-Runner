@@ -238,7 +238,22 @@ func _run() -> void:
 			assert(player.slide_direction == direction and player.visual.scale.x * direction > 0.9)
 			var issues: Array = player.slide_contract_issues()
 			assert(issues.is_empty(), entry.id + " slide: " + str(issues))
+			var lengths: Array[float] = []
+			for slide_joint in player.skeleton.get_bone_count():
+				lengths.append(player.skeleton.get_bone_pose(slide_joint).origin.length())
+			var corrected_head: Vector3 = player.head_world_position() - player.bone_world_position("hips_00")
+			player._restore_slide_pose()
+			var source_head: Vector3 = player.head_world_position() - player.bone_world_position("hips_00")
+			if entry.slide_pose_mirror == -1:
+				assert(corrected_head.x * source_head.x < 0.0, "Requested slide lean reverses: " + entry.id)
+				for slide_joint in player.skeleton.get_bone_count():
+					if player.skeleton.get_bone_parent(slide_joint) >= 0 and slide_joint != player._find_bone("hips_00"):
+						assert(absf(lengths[slide_joint] - player.skeleton.get_bone_pose(slide_joint).origin.length()) < 0.001, "Slide preserves limb lengths")
+				player._reflect_slide_pose()
+			else:
+				assert(corrected_head.distance_to(source_head) < 0.0001, "Yiqi's slide is unchanged")
 			player.tick(1.2, 18.0)
+			assert(player.animation_name == "Run" and player._slide_source.is_empty(), "Slide correction ends before returning to run")
 			assert(player.visual.scale.x * direction > 0.9, "Slide exit keeps reflection")
 		player.jump()
 		player.tick(0.1, 18.0)
@@ -249,7 +264,7 @@ func _run() -> void:
 		scene.end_run()
 		assert(player.shatter_pieces.size() == 96, "Every rig supports death fragments")
 		scene.return_to_menu()
-		roster.append({"id": entry.id, "model": entry.model, "menu_idle": entry.menu_idle})
+		roster.append({"id": entry.id, "model": entry.model, "menu_idle": entry.menu_idle, "slide_pose_mirror": entry.slide_pose_mirror})
 	# Repeated switching back to the original must not accumulate ghost models.
 	assert(scene._select_character("operative"))
 	assert(scene.player.visual.get_child_count() == 2)
