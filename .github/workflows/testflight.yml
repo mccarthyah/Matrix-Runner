@@ -44,15 +44,19 @@ env:
 jobs:
   testflight:
     name: Export, sign and upload to TestFlight
-    # macos-15-intel rather than an arm64 pool: every arm64 pool tried
+    # Xcode 27 image (macOS 27, arm64, GA since Nov 2026): Xcode
+    # 27.0-27.2 with the iOS 27 SDK. We previously sat on
+    # macos-15-intel because every arm64 pool then available
     # (macos-latest / macOS 15, macos-26) repeatedly failed to acquire
     # a runner at all ("job was not acquired by Runner of type
-    # hosted", arm64 capacity constraints), and macos-14 arm64 is not
-    # a supported configuration for this repository's runner routing.
-    # The Intel pool is separate; the Godot editor/templates are
-    # universal binaries and the iOS archive is a cross-compile, so
-    # an Intel host builds the same arm64 app.
-    runs-on: macos-15-intel
+    # hosted"); the dedicated xcode-27 pool is GitHub's flagship
+    # macOS image and the Godot editor/templates are universal
+    # binaries, so an arm64 host builds the same app, faster. If
+    # acquisition ever regresses, the job timeout below fails the run
+    # quickly instead of hanging, and reverting this one line back to
+    # macos-15-intel restores the old lane.
+    runs-on: xcode-27
+    timeout-minutes: 45
     steps:
       - name: Check out the project
         uses: actions/checkout@v4

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as rules from '../web/src/gameLogic.js';
-import { CAMERA, INPUT, CHARACTERS, UNLOCK_ALL, isUnlocked } from '../web/src/characters.js';
+import { CAMERA, CHARACTER_LIGHTING, INPUT, CHARACTERS, UNLOCK_ALL, isUnlocked } from '../web/src/characters.js';
 
 const path = process.argv[2];
 assert(path, 'Usage: node tools/check_parity.mjs <Godot contract JSON>');
@@ -24,8 +24,9 @@ for (const [name, value] of Object.entries(actual.constants)) {
 }
 assert(checked >= 75, `Only ${checked} shared gameplay constants checked`);
 assert.deepEqual(actual.camera, CAMERA, 'Camera configuration');
+assert.deepEqual(actual.lighting, CHARACTER_LIGHTING, 'Character lighting configuration');
 assert.deepEqual(actual.input, INPUT, 'Swipe thresholds');
-assert.deepEqual(actual.roster, CHARACTERS.map(({ id, model, menu_idle }) => ({ id, model, menu_idle })));
+assert.deepEqual(actual.roster, CHARACTERS.map(({ id, model, menu_idle, slide_pose_mirror }) => ({ id, model, menu_idle, slide_pose_mirror })));
 assert.equal(actual.unlock_all, UNLOCK_ALL);
 for (const character of CHARACTERS) {
   assert(character.menuIdleUrl.endsWith(character.menu_idle), 'Menu asset URL matches shared manifest');

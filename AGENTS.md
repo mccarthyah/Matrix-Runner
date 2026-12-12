@@ -21,6 +21,27 @@ masked the same wash). A build-29 diagnostic proved it — operative
 with the override disabled textured correctly. Emission now stays
 exactly as authored in the GLBs, as in the web edition; the parity
 test asserts no material's emission texture is its albedo.
+Character lighting: keep imported character materials at `CULL_BACK`.
+The renderer already handles negative-scale winding. `CULL_DISABLED`
+changes the visible normals in the left-lane reflection and makes Yiqi
+and Police Bot catch blue rim light instead of their normal key light.
+Do not replace back-face culling with double-sided shading as a mirror
+fix. Culling alone does not preserve neon highlights: all four personal
+lights must follow the reflected presentation, including the centre lane
+after visiting the left lane. `assets/game_config.json` owns their profile.
+Character meshes/lights use render layer 2; world lighting stays on layer 1.
+Set world lights' cull masks explicitly from `world_layer_mask`: Godot's
+default is every layer, which adds unreflected directional light back onto
+the mirrored character. Native personal key/fill energy includes that former
+world contribution so isolating the layers preserves the right-lane look.
+The web compositor draws these layers with shared depth before bloom because
+Three.js filters lights by camera layers. Preserve the menu's front fill.
+The optional rendered regression is
+`godot --path . --script res://tests/lane_lighting_render_test.gd`;
+it requires the Mobile/Forward+ renderer, without `--headless`.
+It compares matching authored poses pixel by pixel (presentation sway frozen)
+and asserts world-light isolation. Web equivalent: start Vite, set `CHROME_BIN`
+to a Chromium browser, then run `npm run test:lighting` in `web/`.
 Menu idle: `tools/make_menu_idle.mjs` bakes the Mixamo idle onto each
 rig; its rest-alignment must measure limb directions from the
 successor bone by role key (arm->forearm, upleg->leg, ...). Picking
@@ -35,6 +56,12 @@ rigs wrong because bone local frames differ from node frames. The
 parity test asserts the menu idle lowers the right arm below 65
 degrees from vertical on every character.
 Do not reintroduce mesh readbacks inside per-vertex skin sampling.
+Slide direction correction is per character in `slide_pose_mirror`:
+Operative and Police Bot use -1; Yiqi uses 1. Reflect the skeletal slide
+pose in character space with paired limbs/rest-frame alignment. Preserve each
+target limb's rest length on asymmetric rigs, then restore
+the source locals before the next animation update. Keep the lane/model
+reflection unchanged so slide exit does not flip the model or lighting.
 
 Run `npm test` and `npm run build` in `web/`, and run:
 
@@ -78,6 +105,10 @@ on it. Tall sections (PLATFORM, RUNWAY) get lit side stripes/ribs via
 `_side_detail` so their flanks are not bare black walls. Halo-class
 rings (shard ring, magnet/boost rings, the player's rings) carry
 deliberately high emission energy so they read as blooming halos.
+Both vertical controllers enforce the solid y=0 causeway even when a body
+starts slightly below it. Keep explicit missing-support falls working. Corner
+regressions cover grounded, elevated, airborne and penetrating start states
+for every character; character selection must not change floor physics.
 
 Near-camera bloom: Godot's glow is screen-space with no distance term,
 so `world_environment.gd` fades emission by course-space distance to the

@@ -13,6 +13,10 @@ func _run() -> void:
 	scene.test_mode = true
 	root.add_child(scene)
 	scene.set_physics_process(false)
+	var lighting: Dictionary = Config.data().character_lighting
+	assert((int(lighting.world_layer_mask) & int(lighting.layer_mask)) == 0)
+	for world_light in scene.world.find_children("*", "Light3D", true, false):
+		assert(world_light.light_cull_mask == int(lighting.world_layer_mask), "World lighting excludes mirrored characters")
 	var constants: Dictionary = scene.get_script().get_script_constant_map()
 	constants.merge(scene.player.get_script().get_script_constant_map())
 	var numeric: Dictionary = {}
@@ -20,7 +24,7 @@ func _run() -> void:
 		if constants[key] is float or constants[key] is int or constants[key] is Array:
 			numeric[key] = constants[key]
 	var samples: Array = []
-	for y in [0.0, 0.85, 2.0]:
+	for y in [-0.3, -0.03, 0.0, 0.85, 2.0]:
 		for velocity in [-15.0, 0.0, 11.5, 20.0]:
 			for support in [0.0, 0.85, -10000.0]:
 				var result := Player.step_vertical(y, velocity, false, 1.0 / 60.0, support)
@@ -73,9 +77,12 @@ func _run() -> void:
 		var largest_albedo: Texture2D = null
 		for mesh_instance in player.model_meshes:
 			for surface in mesh_instance.mesh.get_surface_count():
+				assert(mesh_instance.layers == int(Config.data().character_lighting.layer_mask), "Character uses its own lighting layer")
 				var material := mesh_instance.get_active_material(surface) as StandardMaterial3D
 				if material == null or material.albedo_texture == null:
 					continue
+				assert(material.cull_mode == BaseMaterial3D.CULL_BACK,
+					"Reflected characters retain outward lighting normals: " + entry.id)
 				textured += 1
 				# Emission must stay as authored in the GLB. Forcing
 				# white emission sampled from the albedo rendered the
@@ -213,6 +220,17 @@ func _run() -> void:
 		assert(not player.menu_presentation and player.menu_yaw > 1.0, "Run turns away smoothly")
 		for frame in 120:
 			player.tick(1.0 / 60.0, 18.0)
+		for lane in [2, 0, 1, 2]:
+			player.lane = lane
+			for frame in 45:
+				player.tick(1.0 / 60.0, 18.0)
+			assert(player.mirror_side == (-1 if lane == 0 or lane == 1 else 1))
+			for light in player.character_lights:
+				assert(light.light_cull_mask == int(Config.data().character_lighting.layer_mask))
+				var rest: Transform3D = light.get_meta("rest_transform")
+				if light is DirectionalLight3D:
+					var expected: Vector3 = (player.visual.basis * rest.basis * Vector3.FORWARD).normalized()
+					assert(expected.dot(light.basis * Vector3.FORWARD) > 0.9999, "Directional neon follows the reflected pose")
 		assert(player.animation_name == "Run" and absf(player.menu_yaw) < 0.01)
 		for direction in [-1, 1]:
 			player.lane = 0 if direction < 0 else 2
@@ -224,7 +242,22 @@ func _run() -> void:
 			assert(player.slide_direction == direction and player.visual.scale.x * direction > 0.9)
 			var issues: Array = player.slide_contract_issues()
 			assert(issues.is_empty(), entry.id + " slide: " + str(issues))
+			var lengths: Array[float] = []
+			for slide_joint in player.skeleton.get_bone_count():
+				lengths.append(player.skeleton.get_bone_pose(slide_joint).origin.length())
+			var corrected_head: Vector3 = player.head_world_position() - player.bone_world_position("hips_00")
+			player._restore_slide_pose()
+			var source_head: Vector3 = player.head_world_position() - player.bone_world_position("hips_00")
+			if entry.slide_pose_mirror == -1:
+				assert(corrected_head.x * source_head.x < 0.0, "Requested slide lean reverses: " + entry.id)
+				for slide_joint in player.skeleton.get_bone_count():
+					if player.skeleton.get_bone_parent(slide_joint) >= 0 and slide_joint != player._find_bone("hips_00"):
+						assert(absf(lengths[slide_joint] - player.skeleton.get_bone_pose(slide_joint).origin.length()) < 0.001, "Slide preserves limb lengths")
+				player._reflect_slide_pose()
+			else:
+				assert(corrected_head.distance_to(source_head) < 0.0001, "Yiqi's slide is unchanged")
 			player.tick(1.2, 18.0)
+			assert(player.animation_name == "Run" and player._slide_source.is_empty(), "Slide correction ends before returning to run")
 			assert(player.visual.scale.x * direction > 0.9, "Slide exit keeps reflection")
 		player.jump()
 		player.tick(0.1, 18.0)
@@ -235,7 +268,7 @@ func _run() -> void:
 		scene.end_run()
 		assert(player.shatter_pieces.size() == 96, "Every rig supports death fragments")
 		scene.return_to_menu()
-		roster.append({"id": entry.id, "model": entry.model, "menu_idle": entry.menu_idle})
+		roster.append({"id": entry.id, "model": entry.model, "menu_idle": entry.menu_idle, "slide_pose_mirror": entry.slide_pose_mirror})
 	# Repeated switching back to the original must not accumulate ghost models.
 	assert(scene._select_character("operative"))
 	assert(scene.player.visual.get_child_count() == 2)
@@ -246,6 +279,36 @@ func _run() -> void:
 	scene._handle_swipe(Vector2(60, 0))
 	assert(scene.player.lane == 2)
 	scene.return_to_menu()
+	# Exercise real corner handoffs for every rig: flat, raised, airborne,
+	# boosted and a small penetration that used to miss the floor forever.
+	for character in Config.characters():
+		assert(scene._select_character(character.id))
+		for direction in [-1, 1]:
+			for fixture in [[0.0, 0.0, true], [0.85, 0.0, true], [2.0, -12.0, false], [-0.04, -2.0, false]]:
+				scene.start_run()
+				scene._clear_entities()
+				scene.boost_time = 6.0
+				scene.player.invulnerable = true
+				scene.player.lane = 0
+				scene.player.position.x = -2.8
+				scene.player.mirror_side = -1
+				scene.player.slide_mirror = -1.0
+				scene.player.visual.scale.x = -1.0
+				scene.player.position.y = fixture[0]
+				scene.player.vertical_velocity = fixture[1]
+				scene.player.grounded = fixture[2]
+				var junction = scene._spawn_turn("both", -3.0)
+				scene._begin_turn(direction, junction)
+				scene.next_row_at = INF
+				for frame in 100:
+					scene._physics_process(1.0 / 60.0)
+					assert(scene.player.position.y >= 0.0, "Corner cannot cross the solid base floor: " + character.id)
+					assert(scene.player.visual.global_basis.y.normalized().dot(Vector3.UP) > 0.9,
+						"Mirrored corner keeps the visual upright: " + character.id)
+					assert(scene.player.head_world_position().y > 0.5, "Mirrored corner keeps the model above the floor")
+				assert(scene.player.grounded and is_zero_approx(scene.player.position.y), "Corner rejoins the base floor: " + character.id)
+				scene.return_to_menu()
+				await process_frame
 	for size in [Vector2i(1280, 720), Vector2i(720, 1280), Vector2i(844, 390)]:
 		root.size = size
 		await process_frame
@@ -268,7 +331,7 @@ func _run() -> void:
 	DirAccess.remove_absolute(writer.save_path)
 	reader.free()
 	writer.free()
-	var report := {"constants": numeric, "camera": Config.data().camera, "input": Config.data().input, "roster": roster, "unlock_all": Config.data().unlock_all, "vertical": samples, "turns": turns, "death": death, "patterns": patterns}
+	var report := {"constants": numeric, "camera": Config.data().camera, "lighting": Config.data().character_lighting, "input": Config.data().input, "roster": roster, "unlock_all": Config.data().unlock_all, "vertical": samples, "turns": turns, "death": death, "patterns": patterns}
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--contract-path="):
 			var file := FileAccess.open(argument.trim_prefix("--contract-path="), FileAccess.WRITE)

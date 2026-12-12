@@ -13,6 +13,7 @@ const menuIdleUrls = {
 export const UNLOCK_ALL = config.unlock_all;
 export const CAMERA = Object.freeze(config.camera);
 export const INPUT = Object.freeze(config.input);
+export const CHARACTER_LIGHTING = Object.freeze(config.character_lighting);
 export const CHARACTERS = config.characters.map((entry) => Object.freeze({
   ...entry,
   url: entry.id === 'operative' ? null : modelUrls[entry.id],

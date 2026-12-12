@@ -299,6 +299,14 @@ export function stepVertical(body, delta, supportHeight = 0) {
       landed = true;
     }
   }
+  // A continuous causeway cannot be missed permanently if a handoff starts
+  // just below its surface. Preserve falling only when support is absent.
+  if (hasSupport && y < 0) {
+    y = 0;
+    verticalVelocity = Math.max(0, verticalVelocity);
+    grounded = verticalVelocity === 0;
+    landed = grounded;
+  }
   return { y, verticalVelocity, grounded, landed };
 }
 
@@ -317,6 +325,11 @@ function terrainZ(entity) {
 function terrainLength(entity) {
   return entity.userData?.length ?? entity.length
     ?? (terrainKind(entity) === EntityKind.RAMP ? RAMP_LENGTH : PLATFORM_LENGTH);
+}
+
+export function hasPassedCamera(entity) {
+  const length = isTerrainKind(terrainKind(entity)) ? terrainLength(entity) : 0;
+  return terrainZ(entity) - length * 0.5 > 13;
 }
 
 function terrainHeight(entity) {

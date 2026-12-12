@@ -577,3 +577,35 @@ restores the face-to-camera idle. Reproduce the bakes with:
 ```sh
 node tools/make_menu_idle.mjs google_drive/Idle-for-main.fbx
 ```
+
+## Neon lighting across lanes
+
+Slide orientation is corrected separately from lane mirroring. The shared
+roster's `slide_pose_mirror` is -1 for Operative and Police Bot, and 1 for
+Yiqi. Runtime skeletal reflection reverses the two requested slide poses,
+preserves the source GLBs, and leaves running/jumping and the presentation
+mirror unchanged. Partner limbs are reflected in character space with their
+rest-frame alignment and each target limb's own length; source joint locals are restored before the next mixer
+update. Choosing `SlideLeft` alone cannot fix this: both named clips carry
+identical data in each shipped asset.
+
+The character's warm, rim, key and blue fill lights follow its reflected
+presentation. Mirroring only the model or only its point rim leaves other
+light directions inconsistent, including the centre lane after a left-lane
+visit. These lights have a shared profile in `assets/game_config.json` and
+illuminate character render layer 2; world lights stay on layer 1. The web
+compositor draws both layers into the same depth target before bloom.
+Both light masks are explicit in the shared profile. Godot's default world
+light mask includes every layer, so leaving it at the default reintroduces
+fixed light directions on mirrored characters. The native personal key/fill
+energy includes the former world contribution to preserve the right-lane look.
+The menu's half-turn is excluded from the light transform so its front fill
+continues to face the camera. Authored model assets remain unchanged.
+
+The rendered `tests/lane_lighting_render_test.gd` exercises real right → left
+→ centre → right transitions with bloom enabled and checks blue highlight
+energy as well as corresponding pixel colours in matching authored poses,
+with presentation sway frozen. It asserts world-light isolation and covers
+the sliding pose. `web/tests/laneLighting.browser.mjs` runs the equivalent
+test using the real web compositor, textures and bloom. This is
+a desktop Mobile-renderer regression; it does not replace device validation.
