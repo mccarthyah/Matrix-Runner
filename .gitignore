@@ -43,3 +43,6 @@ mono_crash.*.json
 /web/node_modules/
 /web/dist/
 /web/.vite/
+/addons/godot_ai
+/addons/godot_mcp_toolkit
+/addons/godot_omni

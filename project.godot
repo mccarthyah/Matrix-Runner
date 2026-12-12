@@ -20,6 +20,10 @@ config/icon="res://assets/icon_1024x1024.png"
 
 default_bus_layout="res://assets/default_bus_layout.tres"
 
+[autoload]
+
+MCPRuntimeServer="*res://addons/godot_mcp_toolkit/runtime/mcp_runtime_server.gd"
+
 [display]
 
 window/size/viewport_width=1280
@@ -31,6 +35,10 @@ window/stretch/aspect="expand"
 window/handheld/orientation=6
 window/size/min_width=800
 window/size/min_height=450
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/godot_mcp_toolkit/plugin.cfg")
 
 [gui]
 
