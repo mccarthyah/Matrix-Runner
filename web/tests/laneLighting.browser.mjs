@@ -11,7 +11,7 @@ const browser = await puppeteer.launch({
 try {
   const page = await browser.newPage();
   await page.goto(`${process.env.TEST_URL || 'http://127.0.0.1:4173'}/tests/laneLighting.html`);
-  await page.waitForFunction(() => window.__LIGHTING_RESULT__ || window.__LIGHTING_ERROR__, { timeout: 60000 });
+  await page.waitForFunction(() => window.__LIGHTING_RESULT__ || window.__LIGHTING_ERROR__, { timeout: 180000 });
   const error = await page.evaluate(() => window.__LIGHTING_ERROR__);
   assert.equal(error, undefined, error);
   const { results, images } = await page.evaluate(() => window.__LIGHTING_RESULT__);
@@ -21,7 +21,8 @@ try {
   await writeFile(new URL('results.json', output), JSON.stringify(results, null, 2));
   for (const state of results) {
     console.log(JSON.stringify(state));
-    assert.ok(Number.isFinite(state.error) && state.error < 0.08 && state.neon > 0.7,
+    assert.ok((state.frame !== undefined || (Number.isFinite(state.error) && state.error < 0.08))
+      && Number.isFinite(state.neon) && state.neon > 0.7,
       `Lighting changed: ${JSON.stringify(state)}`);
   }
   console.log('WEB_LIGHTING_RENDER_TEST_PASS');

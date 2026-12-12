@@ -267,6 +267,34 @@ func _build_environment() -> void:
 	rim.light_energy = 0.45
 	add_child(rim)
 
+# Each chunk recycles independently. Its track can disappear at a turn
+# while the surrounding buildings stay visible, so batch them separately.
+func _batch_box(groups: Dictionary, pos: Vector3, size: Vector3, material: Material) -> void:
+	if not groups.has(material):
+		groups[material] = []
+	groups[material].append(Transform3D(Basis.from_scale(size), pos))
+
+func _add_batch(parent: Node3D, mesh: Mesh, material: Material, count: int, colors := false) -> MultiMesh:
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_colors = colors
+	batch.mesh = mesh
+	batch.instance_count = count
+	var instance := MultiMeshInstance3D.new()
+	instance.multimesh = batch
+	instance.material_override = material
+	parent.add_child(instance)
+	return batch
+
+func _build_boxes(parent: Node3D, groups: Dictionary) -> void:
+	var cube := BoxMesh.new()
+	cube.size = Vector3.ONE
+	for material in groups:
+		var transforms: Array = groups[material]
+		var batch := _add_batch(parent, cube, material, transforms.size())
+		for i in transforms.size():
+			batch.set_instance_transform(i, transforms[i])
+
 func _make_chunk(index: int, mats: Dictionary) -> Node3D:
 	var c_floor: StandardMaterial3D = mats["floor"]
 	var c_edge: StandardMaterial3D = mats["edge"]
@@ -278,23 +306,27 @@ func _make_chunk(index: int, mats: Dictionary) -> Node3D:
 	track.name = "StraightTrack"
 	chunk.add_child(track)
 	chunk.set_meta("track", track)
-	_box(track, Vector3(0, -0.3, 0), Vector3(TRACK_WIDTH, 0.55, CHUNK_LENGTH), c_floor)
+	var road := {}
+	var city := {}
+	_batch_box(road, Vector3(0, -0.3, 0), Vector3(TRACK_WIDTH, 0.55, CHUNK_LENGTH), c_floor)
 	# Deep illuminated seams make forward motion readable.
 	for x in [-4.75, -1.4, 1.4, 4.75]:
-		_box(track, Vector3(x, 0.005, 0), Vector3(0.035, 0.025, CHUNK_LENGTH), c_dim if absf(x) < 4.0 else c_edge)
+		_batch_box(road, Vector3(x, 0.005, 0), Vector3(0.035, 0.025, CHUNK_LENGTH), c_dim if absf(x) < 4.0 else c_edge)
 	for z in [-11.8, 0.0, 11.8]:
-		_box(track, Vector3(0, 0.008, z), Vector3(TRACK_WIDTH, 0.018, 0.035), c_dim)
+		_batch_box(road, Vector3(0, 0.008, z), Vector3(TRACK_WIDTH, 0.018, 0.035), c_dim)
 	# Broken lane dashes and chevrons.
 	for lane_x in LANES:
 		for z in [-8.0, 0.0, 8.0]:
-			_box(track, Vector3(lane_x, 0.018, z), Vector3(0.22, 0.022, 1.15), c_dim)
+			_batch_box(road, Vector3(lane_x, 0.018, z), Vector3(0.22, 0.022, 1.15), c_dim)
 	# Understructure and side rails.
 	for side in [-1.0, 1.0]:
-		_box(track, Vector3(side * 5.05, -0.8, 0), Vector3(0.35, 1.25, CHUNK_LENGTH), c_dark)
-		_box(track, Vector3(side * 5.15, 0.18, 0), Vector3(0.06, 0.08, CHUNK_LENGTH), c_edge)
+		_batch_box(road, Vector3(side * 5.05, -0.8, 0), Vector3(0.35, 1.25, CHUNK_LENGTH), c_dark)
+		_batch_box(road, Vector3(side * 5.15, 0.18, 0), Vector3(0.06, 0.08, CHUNK_LENGTH), c_edge)
 		for z in [-10.0, -5.0, 0.0, 5.0, 10.0]:
-			_box(track, Vector3(side * 5.15, 0.05, z), Vector3(0.12, 0.38, 0.12), c_dim)
-		_build_city_side(chunk, side, index, mats)
+			_batch_box(road, Vector3(side * 5.15, 0.05, z), Vector3(0.12, 0.38, 0.12), c_dim)
+		_build_city_side(city, side, index, mats)
+	_build_boxes(track, road)
+	_build_boxes(chunk, city)
 	return chunk
 
 func set_forward_limit(limit = null) -> void:
@@ -319,7 +351,7 @@ func forward_track_chunk_count() -> int:
 			count += 1
 	return count
 
-func _build_city_side(chunk: Node3D, side: float, index: int, mats: Dictionary) -> void:
+func _build_city_side(city: Dictionary, side: float, index: int, mats: Dictionary) -> void:
 	var c_building: StandardMaterial3D = mats["building"]
 	var c_window: StandardMaterial3D = mats["window"]
 	var c_dim: StandardMaterial3D = mats["dim"]
@@ -329,60 +361,68 @@ func _build_city_side(chunk: Node3D, side: float, index: int, mats: Dictionary) 
 		var depth := rng.randf_range(4.5, 7.5)
 		var x := side * rng.randf_range(10.0, 19.0)
 		var z := -8.0 + float(j) * 8.0 + rng.randf_range(-1.5, 1.5)
-		_box(chunk, Vector3(x, height * 0.5 - 2.0, z), Vector3(width, height, depth), c_building)
+		_batch_box(city, Vector3(x, height * 0.5 - 2.0, z), Vector3(width, height, depth), c_building)
 		# Architectural ribs and sparse lit windows.
 		for y in range(1, int(height), 2):
 			if rng.randf() > 0.3:
 				var face_x := x - side * (width * 0.5 + 0.015)
-				_box(chunk, Vector3(face_x, float(y) - 1.8, z), Vector3(0.025, 0.055, depth * 0.72), c_window if rng.randf() > 0.6 else c_dim)
+				_batch_box(city, Vector3(face_x, float(y) - 1.8, z), Vector3(0.025, 0.055, depth * 0.72), c_window if rng.randf() > 0.6 else c_dim)
 		for local_z in [-depth * 0.42, depth * 0.42]:
-			_box(chunk, Vector3(x - side * (width * 0.5 + 0.025), height * 0.5 - 2.0, z + local_z), Vector3(0.035, height * 0.92, 0.045), c_dim)
+			_batch_box(city, Vector3(x - side * (width * 0.5 + 0.025), height * 0.5 - 2.0, z + local_z), Vector3(0.035, height * 0.92, 0.045), c_dim)
 		# Rooftop antenna.
 		if (index + j) % 2 == 0:
-			_box(chunk, Vector3(x, height - 0.8, z), Vector3(0.045, 3.0, 0.045), c_dim)
+			_batch_box(city, Vector3(x, height - 0.8, z), Vector3(0.045, 3.0, 0.045), c_dim)
 
 func _make_code_rain() -> void:
-	# Shared glyph-strip textures match the web without thousands of Label3D nodes.
-	var materials: Array = []
-	for variant in 18:
+	# One additive batch per texture. Instance alpha carries brightness
+	# and distance fade without changing the other streams in the batch.
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE
+	const STREAM_COUNT := 192
+	const VARIANT_COUNT := 18
+	for variant in VARIANT_COUNT:
 		var texture: Texture2D = load("res://assets/rain/rain_%02d.png" % variant)
-		var variants: Array[StandardMaterial3D] = []
-		for opacity in [0.14, 0.32, 0.62]:
-			var material := StandardMaterial3D.new()
-			material.albedo_texture = texture
-			material.albedo_color = Color(1.0, 1.0, 1.0, opacity)
-			material.emission_enabled = true
-			material.emission = Color.WHITE
-			material.emission_texture = texture
-			material.emission_energy_multiplier = GLYPH_EMISSION
-			material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-			material.cull_mode = BaseMaterial3D.CULL_DISABLED
-			material.texture_repeat = true
-			material.disable_fog = true
-			variants.append(material)
-		materials.append(variants)
-		rain_maps.append({"materials": variants, "speed": rng.randf_range(0.045, 0.11)})
+		var material := StandardMaterial3D.new()
+		material.albedo_texture = texture
+		material.vertex_color_use_as_albedo = true
+		material.emission_enabled = true
+		material.emission = Color.WHITE
+		material.emission_texture = texture
+		material.emission_energy_multiplier = GLYPH_EMISSION
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		material.texture_repeat = true
+		material.disable_fog = true
+		var count := ceili(float(STREAM_COUNT - variant) / VARIANT_COUNT)
+		var batch := _add_batch(self, quad, material, count, true)
+		rain_maps.append({"material": material, "batch": batch, "speed": rng.randf_range(0.045, 0.11)})
 
-	for i in 192:
+	for i in STREAM_COUNT:
 		var deep := i >= 108
-		var variant := i % materials.size()
+		var variant := i % VARIANT_COUNT
 		var brightness := rng.randi_range(0, 1) if deep else rng.randi_range(1, 2)
 		var side := -1.0 if i % 2 == 0 else 1.0
 		var curtain_width := 18.0 if rng.randf() < 0.65 else 44.0
 		var x := rng.randf_range(-curtain_width * 0.5, curtain_width * 0.5) if deep else side * rng.randf_range(6.0, 19.0)
 		var y := rng.randf_range(3.0, 18.0)
 		var z := rng.randf_range(-142.0, -26.0) if deep else rng.randf_range(-150.0, 12.0)
-		var stream := MeshInstance3D.new()
-		var quad := QuadMesh.new()
-		quad.size = Vector2(rng.randf_range(0.65, 1.25), rng.randf_range(12.0, 24.0))
-		stream.mesh = quad
-		stream.material_override = materials[variant][brightness]
-		stream.position = Vector3(x, y, z)
-		stream.rotation.y = 0.0 if deep else side * -0.08
-		add_child(stream)
-		glyph_streams.append({"node": stream, "speed": rng.randf_range(2.2, 7.0), "reset_y": rng.randf_range(17.0, 29.0)})
+		var size := Vector3(rng.randf_range(0.65, 1.25), rng.randf_range(12.0, 24.0), 1.0)
+		var basis := Basis(Vector3.UP, 0.0 if deep else side * -0.08) * Basis.from_scale(size)
+		var stream := {
+			"batch": rain_maps[variant].batch, "index": floori(float(i) / VARIANT_COUNT),
+			"transform": Transform3D(basis, Vector3(x, y, z)), "alpha": [0.14, 0.32, 0.62][brightness],
+			"speed": rng.randf_range(2.2, 7.0), "reset_y": rng.randf_range(17.0, 29.0)
+		}
+		glyph_streams.append(stream)
+		_write_stream(stream)
+
+func _write_stream(stream: Dictionary) -> void:
+	var batch: MultiMesh = stream.batch
+	var pose: Transform3D = stream.transform
+	batch.set_instance_transform(stream.index, pose)
+	batch.set_instance_color(stream.index, Color(1, 1, 1, stream.alpha * near_glow_scale(pose.origin.z)))
 
 func advance(distance: float, delta: float) -> void:
 	elapsed += delta
@@ -404,24 +444,21 @@ func advance(distance: float, delta: float) -> void:
 			chunk.position.z -= CHUNK_LENGTH * CHUNK_COUNT
 	_apply_forward_limit()
 	_apply_chunk_glow()
-	for stream_data in glyph_streams:
-		var stream: MeshInstance3D = stream_data.node
-		stream.position.z += distance * 0.35
-		if stream.position.z > 14.0:
-			stream.position.z -= 164.0
-		# Glyph rain shares its materials across streams, so the
-		# near-camera fade rides the per-instance transparency.
-		stream.transparency = 1.0 - near_glow_scale(stream.position.z)
+	for stream in glyph_streams:
+		var pose: Transform3D = stream.transform
+		pose.origin.z += distance * 0.35
+		if pose.origin.z > 14.0:
+			pose.origin.z -= 164.0
 		if not reduced_motion:
-			stream.position.y -= float(stream_data.speed) * delta
-			if stream.position.y < -12.0:
-				stream.position.y = float(stream_data.reset_y)
+			pose.origin.y -= float(stream.speed) * delta
+			if pose.origin.y < -12.0:
+				pose.origin.y = float(stream.reset_y)
+		stream.transform = pose
+		_write_stream(stream)
 	if not reduced_motion:
 		for rain in rain_maps:
-			for material in rain.materials:
-				var offset: Vector3 = material.uv1_offset
-				offset.y -= delta * float(rain.speed)
-				material.uv1_offset = offset
+			var material: StandardMaterial3D = rain.material
+			material.uv1_offset.y -= delta * float(rain.speed)
 
 func _box(parent: Node3D, pos: Vector3, size: Vector3, material: Material) -> MeshInstance3D:
 	var mesh := BoxMesh.new()

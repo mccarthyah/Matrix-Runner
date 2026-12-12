@@ -23,6 +23,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python3 tools/prepare_godot_ci.py
       - name: Install Godot
         run: |
           curl -fL https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -o /tmp/godot.zip
@@ -36,3 +37,15 @@ jobs:
           npm run build
       - name: Validate Godot gameplay, all characters, layouts and cross-edition rules
         run: python tools/run_godot_checks.py --godot /tmp/godot/Godot_v4.7.2-stable_linux.x86_64
+      - name: Render the web menus, character swaps and lighting transitions
+        working-directory: web
+        run: CHROME_BIN="$(command -v google-chrome)" npm run test:rendered
+      - name: Render Godot lighting with software Vulkan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth mesa-vulkan-drivers
+          export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -name 'lvp*.json' -print -quit)"
+          test -f "$VK_DRIVER_FILES"
+          xvfb-run -a /tmp/godot/Godot_v4.7.2-stable_linux.x86_64 --path . --audio-driver Dummy \
+            --rendering-method mobile --script res://tests/lane_lighting_render_test.gd | tee test-results/lighting.log
+          grep -q LIGHTING_RENDER_TEST_PASS test-results/lighting.log

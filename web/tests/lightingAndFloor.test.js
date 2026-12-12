@@ -29,7 +29,10 @@ test('the complete neon rig follows left, centre-after-left and right presentati
   let reference;
   for (const [lane, mirror] of [[2, 1], [0, -1], [1, -1], [2, 1]]) {
     runner.lane = lane;
-    for (let frame = 0; frame < 90; frame += 1) runner.tick(1 / 60, 18, frame / 60, 0);
+    for (let frame = 0; frame < 90; frame += 1) {
+      runner.tick(1 / 60, 18, frame / 60, 0);
+      assert.equal(runner.visual.scale.x, mirror, 'the runner stays full width throughout the lane change');
+    }
     assert.equal(runner.slideMirror, mirror);
     const surface = point.clone().applyMatrix4(runner.visual.matrix);
     const outward = normal.clone().applyMatrix3(new THREE.Matrix3().getNormalMatrix(runner.visual.matrix)).normalize();
@@ -44,6 +47,23 @@ test('the complete neon rig follows left, centre-after-left and right presentati
     illumination.forEach((value, index) => assert.ok(Math.abs(value - reference[index]) < 1e-5,
       `${runner.characterLights[index].light.name} keeps its surface-relative direction in lane ${lane}`));
   }
+});
+
+test('each sector batches all road boxes separately from its city', () => {
+  const world = Object.create(DigitalWorld.prototype);
+  world.random = () => 0.7;
+  world.mats = Object.fromEntries(['floor', 'dark', 'building', 'edge', 'dim', 'window']
+    .map(key => [key, new THREE.MeshBasicMaterial()]));
+  const chunk = world.createChunk(0);
+  const { track } = chunk.userData;
+  assert.equal(track.children.length, 4);
+  assert.ok(track.children.every(mesh => mesh.isInstancedMesh));
+  assert.equal(track.children.reduce((sum, mesh) => sum + mesh.count, 0), 31);
+  assert.equal(chunk.children.filter(node => node.isInstancedMesh).length, 3);
+  world.chunks = [chunk];
+  world.setForwardLimit(0);
+  assert.equal(track.visible, false);
+  assert.ok(chunk.children.filter(node => node !== track).every(node => node.visible));
 });
 
 test('a body below the solid causeway recovers instead of falling forever', () => {

@@ -174,6 +174,25 @@ function box(parent, position, size, mat) {
   return mesh;
 }
 
+// Keep track visibility independent of the city when a junction hides the road.
+function batchBoxes(parent) {
+  const groups = new Map();
+  for (const mesh of parent.children) {
+    if (mesh.geometry !== UNIT_BOX) continue;
+    if (!groups.has(mesh.material)) groups.set(mesh.material, []);
+    groups.get(mesh.material).push(mesh);
+  }
+  for (const [mat, boxes] of groups) {
+    const batch = new THREE.InstancedMesh(UNIT_BOX, mat, boxes.length);
+    boxes.forEach((mesh, index) => {
+      mesh.updateMatrix();
+      batch.setMatrixAt(index, mesh.matrix);
+      mesh.removeFromParent();
+    });
+    parent.add(batch);
+  }
+}
+
 function terrainWedge(parent, width, length, startHeight, endHeight, mat) {
   const half = width * 0.5;
   const near = length * 0.5;
@@ -391,6 +410,8 @@ export class DigitalWorld {
       for (const z of [-10, -5, 0, 5, 10]) box(track, [side * 5.15, 0.05, z], [0.12, 0.38, 0.12], this.mats.dim);
       this.createCitySide(chunk, side, index);
     }
+    batchBoxes(track);
+    batchBoxes(chunk);
     return chunk;
   }
 
@@ -460,12 +481,15 @@ export class DigitalWorld {
       })));
     }
 
+    const groups = new Map();
     // Side streams frame the runner; the deeper curtain fills the skyline.
     for (let i = 0; i < 192; i += 1) {
       const deep = i >= 108;
       const variant = i % materials.length;
       const brightness = deep ? Math.floor(this.random() * 2) : 1 + Math.floor(this.random() * 2);
-      const stream = new THREE.Mesh(RAIN_PLANE, materials[variant][brightness]);
+      const material = materials[variant][brightness];
+      if (!groups.has(material)) groups.set(material, []);
+      const stream = new THREE.Object3D();
       const side = i % 2 === 0 ? -1 : 1;
       const curtainWidth = this.random() < 0.65 ? 18 : 44;
       const x = deep ? (this.random() - 0.5) * curtainWidth : side * (6 + this.random() * 13);
@@ -474,8 +498,23 @@ export class DigitalWorld {
       stream.position.set(x, y, z);
       stream.scale.set(0.65 + this.random() * 0.6, 12 + this.random() * 12, 1);
       stream.rotation.y = deep ? 0 : side * -0.08;
-      this.scene.add(stream);
-      this.streams.push({ mesh: stream, speed: 2.2 + this.random() * 4.8, resetY: 17 + this.random() * 12 });
+      const data = { pose: stream, speed: 2.2 + this.random() * 4.8, resetY: 17 + this.random() * 12 };
+      groups.get(material).push(data);
+      this.streams.push(data);
+    }
+    for (const [material, streams] of groups) {
+      const batch = new THREE.InstancedMesh(RAIN_PLANE, material, streams.length);
+      // Positions wrap across the full course, outside the initial bounding sphere.
+      batch.frustumCulled = false;
+      batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      material.forceSinglePass = true;
+      streams.forEach((stream, index) => {
+        stream.batch = batch;
+        stream.index = index;
+        stream.pose.updateMatrix();
+        batch.setMatrixAt(index, stream.pose.matrix);
+      });
+      this.scene.add(batch);
     }
   }
 
@@ -530,12 +569,16 @@ export class DigitalWorld {
     }
     this.setForwardLimit(this.forwardLimit ?? null);
     for (const stream of this.streams) {
-      stream.mesh.position.z += distance * 0.35;
-      if (stream.mesh.position.z > 14) stream.mesh.position.z -= 164;
+      const { pose, batch, index } = stream;
+      pose.position.z += distance * 0.35;
+      if (pose.position.z > 14) pose.position.z -= 164;
       if (!this.reducedMotion) {
-        stream.mesh.position.y -= stream.speed * delta;
-        if (stream.mesh.position.y < -12) stream.mesh.position.y = stream.resetY;
+        pose.position.y -= stream.speed * delta;
+        if (pose.position.y < -12) pose.position.y = stream.resetY;
       }
+      pose.updateMatrix();
+      batch.setMatrixAt(index, pose.matrix);
+      if (index === 0) batch.instanceMatrix.needsUpdate = true;
     }
     if (!this.reducedMotion) {
       for (const rain of this.rainMaps) rain.texture.offset.y -= delta * rain.speed;
@@ -1032,6 +1075,30 @@ export class Runner {
     return pivot;
   }
 
+  dispose() {
+    this.mixer?.stopAllAction();
+    this.clearShatter();
+    this.shatterRoot.removeFromParent();
+    this.group.removeFromParent();
+    const resources = new Set();
+    this.group.traverse((node) => {
+      if (node.skeleton) resources.add(node.skeleton);
+      if (node.isMesh && node.geometry !== UNIT_BOX && node.geometry !== UNIT_SPHERE) {
+        resources.add(node.geometry);
+      }
+      if (!node.material) return;
+      for (const mat of [node.material].flat()) resources.add(mat);
+    });
+    // GLB textures are owned by this load. Recovery sprites use a shared
+    // glyph cache, so only collect textures from imported materials.
+    for (const mesh of this.modelMeshes ?? []) {
+      for (const mat of [mesh.material].flat()) {
+        for (const value of Object.values(mat)) if (value?.isTexture) resources.add(value);
+      }
+    }
+    for (const resource of resources) resource.dispose();
+  }
+
   clearShatter() {
     for (const piece of this.shatterPieces) this.shatterRoot.remove(piece.mesh);
     this.shatterPieces = [];
@@ -1357,13 +1424,9 @@ export class Runner {
     // the direction slide() snapped from the same memory until it ends.
     if (this.lane === 0) this.mirrorSide = -1;
     else if (this.lane === 2) this.mirrorSide = 1;
-    if (this.authoredAnimation) {
-      if (!sliding) {
-        const mirrorTarget = this.mirrorSide;
-        this.slideMirror = THREE.MathUtils.lerp(this.slideMirror, mirrorTarget, 1 - Math.exp(-delta * 24));
-        if (Math.abs(this.slideMirror - mirrorTarget) < 0.04) this.slideMirror = mirrorTarget;
-      }
-    }
+    // Ease the lane movement and lean. Interpolating a reflection through
+    // zero squashes the runner and the lighting rig during the lane change.
+    if (this.authoredAnimation && !sliding) this.slideMirror = this.mirrorSide;
     this.visual.scale.x = this.slideMirror;
     const laneLean = (LANES[this.lane] - this.group.position.x) * -0.07;
     const targetRoll = laneLean + this.turnYaw * 0.18 + (running ? Math.sin(this.runTime) * 0.018 : 0);

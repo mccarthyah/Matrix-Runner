@@ -8,6 +8,17 @@ const Config = preload("res://scripts/game_config.gd")
 func _initialize() -> void:
 	call_deferred("_run")
 
+func _character_maps(player) -> Array[WeakRef]:
+	var maps: Array[WeakRef] = []
+	for mesh in player.model_meshes:
+		for surface in mesh.mesh.get_surface_count():
+			var mat := mesh.get_active_material(surface) as StandardMaterial3D
+			if mat != null:
+				for slot in Player.TEXTURE_SLOTS:
+					if mat.get(slot) != null:
+						maps.append(weakref(mat.get(slot)))
+	return maps
+
 func _run() -> void:
 	var scene = load("res://scenes/main.tscn").instantiate()
 	scene.test_mode = true
@@ -58,6 +69,17 @@ func _run() -> void:
 		patterns.append(shapes)
 		await process_frame
 	scene._clear_entities()
+	# Check actual texture lifetimes across swaps, even if nodes stay bounded.
+	var previous_maps: Array[WeakRef] = []
+	for cycle in 3:
+		for entry in Config.characters():
+			assert(scene._select_character(entry.id))
+			await process_frame
+			await process_frame
+			var retained := previous_maps.filter(func(ref): return ref.get_ref() != null).size()
+			assert(retained == 0, "Previous runner textures retained after switching to " + entry.id)
+			previous_maps = _character_maps(scene.player)
+			assert(not previous_maps.is_empty())
 	var roster: Array = []
 	for entry in Config.characters():
 		assert(scene._select_character(entry.id), "Character loads: " + entry.id)

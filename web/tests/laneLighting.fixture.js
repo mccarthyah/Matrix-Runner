@@ -57,7 +57,35 @@ async function run() {
         else reference = pixels;
       }
     }
-    runner.group.removeFromParent(); runner.shatterRoot.removeFromParent();
+    const baseline = new Map();
+    for (const lane of [2, 0]) {
+      runner.reset(); runner.setMenuPresentation(false); runner.enabled = true;
+      for (let frame = 0; frame < 120; frame++) runner.tick(1 / 60, 18);
+      runner.lane = lane;
+      for (let frame = 0; frame <= 130; frame++) {
+        if (frame === 18) runner.lane = 1;
+        if (frame === 36) runner.slide();
+        runner.tick(1 / 60, 18);
+        if (![2, 10, 21, 32, 40, 62, 106, 113, 130].includes(frame)) continue;
+        const pose = frame >= 36 && frame < 105 ? 'SlideRight' : 'Run';
+        if (runner.animationName !== pose || runner.mirrorSide !== lane - 1) {
+          throw new Error(`Unexpected motion state ${entry.id} ${frame}: ${runner.animationName} ${runner.mirrorSide}`);
+        }
+        for (const node of [runner.ring, runner.shadow, runner.powerupRing]) node.visible = false;
+        camera.position.copy(runner.group.position).add(new THREE.Vector3(0, 1.8, 6));
+        camera.lookAt(runner.group.position.clone().add(new THREE.Vector3(0, 1.05, 0)));
+        composer.render(1 / 60);
+        const gl = renderer.getContext();
+        const pixels = new Uint8Array(SIZE * SIZE * 4);
+        gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        let energy = 0;
+        for (let i = 0; i < pixels.length; i += 4) energy += Math.max(0, pixels[i + 2] - pixels[i]);
+        if (energy < 255) throw new Error(`Blank motion frame: ${entry.id} ${frame}`);
+        if (lane === 2) baseline.set(frame, energy);
+        else results.push({ id: entry.id, pose, frame, neon: energy / baseline.get(frame) });
+      }
+    }
+    runner.dispose();
   }
   window.__LIGHTING_RESULT__ = { results, images };
 }

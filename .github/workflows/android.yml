@@ -57,6 +57,7 @@ jobs:
     steps:
       - name: Check out the project
         uses: actions/checkout@v4
+      - run: python3 tools/prepare_godot_ci.py
 
       - name: Set up OpenJDK 17
         uses: actions/setup-java@v4

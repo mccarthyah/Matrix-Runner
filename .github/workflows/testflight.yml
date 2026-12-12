@@ -60,6 +60,7 @@ jobs:
     steps:
       - name: Check out the project
         uses: actions/checkout@v4
+      - run: python3 tools/prepare_godot_ci.py
 
       - name: Select the newest available Xcode
         run: |

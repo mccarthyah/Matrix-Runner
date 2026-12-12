@@ -36,6 +36,7 @@ var touch_controls: Control
 # portrait layouts (see apply_layout). Everything outside the menu is
 # anchor-driven and already follows the window.
 var menu_shade: Panel
+var menu_header_shade: Panel
 var menu_divider: ColorRect
 var menu_brand: Label
 var menu_version: Label
@@ -234,7 +235,9 @@ func _build_flash() -> void:
 
 func _build_menu() -> void:
 	menu = _fullscreen()
-	menu_shade = _panel(menu, Color(0.005, 0.012, 0.04, 0.94))
+	var backdrop := Color(0.005, 0.012, 0.04, 0.94)
+	menu_shade = _panel(menu, backdrop)
+	menu_header_shade = _panel(menu, backdrop)
 	menu_divider = _line(menu, Vector2.ZERO, Vector2.ONE, Color("1e5f9e"))
 	menu_brand = _label(menu, "N//F", 19, BLUE, true)
 	menu_version = _label(menu, "BUILD 4.7.2  /  NODE 01", 11, MUTED)
@@ -302,7 +305,7 @@ func _build_menu() -> void:
 ## Arrange screens for the current orientation, mirroring the web
 ## edition's responsive rules (web/src/style.css): on narrow/portrait
 ## viewports the web menu panel goes full-width with its content
-## vertically centred and the settings pinned to the bottom, the
+## split around a clear live preview in portrait. The
 ## right-hand world annotations are dropped, the HUD shrinks (smaller
 ## score/distance, the speed block drops below the pause corner), the
 ## sector line moves down above the touch controls, and the footer
@@ -334,8 +337,13 @@ func apply_layout(portrait: bool) -> void:
 	menu.offset_left = insets.x
 	menu.offset_right = -insets.y
 	var vp := get_viewport().get_visible_rect().size
+	menu_header_shade.visible = portrait
 	if portrait:
+		# Leave the middle of the stage clear for the full-height idle pose.
+		menu_header_shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		menu_header_shade.anchor_bottom = 0.29
 		menu_shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		menu_shade.anchor_top = 0.56
 		menu_divider.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
 		menu_divider.offset_left = -1
 		menu_divider.offset_right = 0
@@ -353,7 +361,7 @@ func apply_layout(portrait: bool) -> void:
 	# shrinking a 1280-wide desktop panel into a phone screen.
 	var scale_factor := 1.4 if portrait else 1.0
 	var content_width := vp.x - 108.0 if portrait else 372.0
-	var top := maxf(100.0, (vp.y - 570.0 * scale_factor) * 0.5)
+	var top := vp.y * 0.29 - 274.0 if portrait else maxf(100.0, (vp.y - 570.0) * 0.5)
 	var title_size := 84 if portrait else 58
 	menu_title_neon.add_theme_font_size_override("font_size", title_size)
 	menu_title_finity.add_theme_font_size_override("font_size", title_size)
@@ -364,6 +372,9 @@ func apply_layout(portrait: bool) -> void:
 	menu_subtitle.position = Vector2(54, top + 140 * scale_factor)
 	menu_subtitle.add_theme_font_size_override("font_size", 24 if portrait else 17)
 	menu_eyebrow.add_theme_font_size_override("font_size", 18 if portrait else 13)
+	# Anchor the controls to the lower panel even on taller phone screens.
+	if portrait:
+		top = vp.y * 0.56 + 20.0 - 220 * scale_factor
 	menu_start.position = Vector2(54, top + 220 * scale_factor)
 	menu_start.size = Vector2(content_width, 80 if portrait else 56)
 	menu_start.add_theme_font_size_override("font_size", 23 if portrait else 16)
@@ -388,7 +399,7 @@ func apply_layout(portrait: bool) -> void:
 	character_credit.position = Vector2(54, top + 530 * scale_factor)
 	character_credit.size = Vector2(content_width, 46 if portrait else 32)
 	character_credit.add_theme_font_size_override("font_size", 15 if portrait else 10)
-	menu_brand.position = Vector2(52, 38)
+	menu_brand.position = Vector2(52, vp.y * 0.29 - 325.0 if portrait else 38.0)
 	menu_version.position = Vector2(327, 43)
 	menu_version.visible = not portrait
 	menu_node_tag.visible = not portrait

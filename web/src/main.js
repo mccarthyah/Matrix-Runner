@@ -153,6 +153,11 @@ function updateAreaDirector() {
   updateAreaHUD();
 }
 
+function aimMenuCamera() {
+  if (camera.aspect < 1) camera.lookAt(0, CAMERA.portrait_menu_target_y, PLAYER_Z);
+  else camera.lookAt(0, 1.35, -7);
+}
+
 function resetCourse() {
   courseRoot.position.set(0, 0, 0);
   courseRoot.quaternion.identity();
@@ -171,7 +176,7 @@ function resetCourse() {
   updateAreaHUD();
   world.setForwardLimit(null);
   camera.position.set(1.2, CAMERA.menu_height, CAMERA.menu_distance);
-  camera.lookAt(0, 1.35, -7);
+  aimMenuCamera();
 }
 
 function beginTurn(direction, junction, automatic = false) {
@@ -265,22 +270,7 @@ let activeCharacter = null;
  */
 function teardownRunner() {
   if (!player) return;
-  player.mixer?.stopAllAction();
-  recoveryGlyphs?.reset();
-  const parent = player.group.parent;
-  if (parent) parent.remove(player.group);
-  player.group.visible = false;
-  player.group.traverse((node) => {
-    if (node.isSkinnedMesh) {
-      node.skeleton?.dispose();
-      // A shared skeleton is disposed once; the second call is a no-op in three.
-      node.skeleton = null;
-    }
-    if (node.geometry) node.geometry.dispose();
-    const material = node.material;
-    if (Array.isArray(material)) material.forEach((entry) => entry.dispose());
-    else if (material) material.dispose();
-  });
+  player.dispose();
   player = null;
 }
 
@@ -730,7 +720,7 @@ function updateCamera(delta) {
     const targetX = 1.2 + Math.sin(menuTime * 0.16) * (progress.reducedMotion ? 0 : 0.3);
     camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetX, 1 - Math.exp(-delta * 2));
     camera.position.y = THREE.MathUtils.lerp(camera.position.y, CAMERA.menu_height, 1 - Math.exp(-delta * 2));
-    camera.lookAt(0, 1.35, -7);
+    aimMenuCamera();
     return;
   }
   const laneFollow = camera.aspect < 0.8 ? 0.92 : 0.17;
@@ -1294,9 +1284,9 @@ function installTestHooks() {
             haloOpacity: player.ring.material.opacity,
             powerupHaloOpacity: player.powerupRingMaterial.opacity,
             signGain: world.horizon.material.color.r,
-            glyphGain: Math.max(...world.streams.map((stream) => stream.mesh.material.color.r)),
-            glyphOpacities: [Math.min(...world.streams.map((stream) => stream.mesh.material.opacity)),
-              Math.max(...world.streams.map((stream) => stream.mesh.material.opacity))],
+            glyphGain: Math.max(...world.streams.map((stream) => stream.batch.material.color.r)),
+            glyphOpacities: [Math.min(...world.streams.map((stream) => stream.batch.material.opacity)),
+              Math.max(...world.streams.map((stream) => stream.batch.material.opacity))],
             barricadeLuminance: factory.danger.color.r * 0.2126 + factory.danger.color.g * 0.7152 + factory.danger.color.b * 0.0722,
             terrainLuminance: factory.terrainGlow.color.r * 0.2126 + factory.terrainGlow.color.g * 0.7152 + factory.terrainGlow.color.b * 0.0722,
             dimLuminance: world.mats.dim.color.r * 0.2126 + world.mats.dim.color.g * 0.7152 + world.mats.dim.color.b * 0.0722,
@@ -1389,11 +1379,13 @@ function installTestHooks() {
     countRunnerGroups: () => {
       let groups = 0;
       let skinned = 0;
+      let shatterRoots = 0;
       courseRoot.traverse((node) => {
         if (node.userData?.runnerGroup) groups += 1;
+        if (node.name === player.shatterRoot.name) shatterRoots += 1;
         if (node.isSkinnedMesh && node.visible) skinned += 1;
       });
-      return { groups, skinned, activeAsset: player?.assetName ?? null };
+      return { groups, shatterRoots, skinned, activeAsset: player?.assetName ?? null };
     },
     getActiveCharacter: () => ({
       id: activeCharacter?.id ?? null,

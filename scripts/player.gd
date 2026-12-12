@@ -107,7 +107,6 @@ var skeleton_bone_count := 0
 var model_height := 0.0
 var model_triangles := 0
 var model_scale := 1.0
-var _sanitized_textures := {}
 var _slide_rest: Array[Transform3D] = []
 var _slide_pairs: Array[int] = []
 var _slide_source: Array[Transform3D] = []
@@ -375,12 +374,12 @@ const TEXTURE_SLOTS := ["albedo_texture", "metallic_texture", "roughness_texture
 ## each model texture as an RGBA8 ImageTexture (with the mipmaps the
 ## embedded import omits) so it uploads on every GPU. Pixel data is
 ## copied verbatim; only the container format changes.
-func _sanitize_texture(texture: Texture2D) -> Texture2D:
+func _sanitize_texture(texture: Texture2D, cache: Dictionary) -> Texture2D:
 	if texture == null:
 		return null
 	var key := texture.get_instance_id()
-	if _sanitized_textures.has(key):
-		return _sanitized_textures[key]
+	if cache.has(key):
+		return cache[key]
 	var result := texture
 	var image := texture.get_image()
 	if image != null and not image.is_empty() and (image.get_format() == Image.FORMAT_RGB8 or not image.has_mipmaps()):
@@ -390,14 +389,14 @@ func _sanitize_texture(texture: Texture2D) -> Texture2D:
 		if not converted.has_mipmaps():
 			converted.generate_mipmaps()
 		result = ImageTexture.create_from_image(converted)
-	_sanitized_textures[key] = result
+	cache[key] = result
 	return result
 
-func _sanitize_material_textures(material: StandardMaterial3D) -> void:
+func _sanitize_material_textures(material: StandardMaterial3D, cache: Dictionary) -> void:
 	for slot in TEXTURE_SLOTS:
 		var texture: Texture2D = material.get(slot)
 		if texture != null:
-			material.set(slot, _sanitize_texture(texture))
+			material.set(slot, _sanitize_texture(texture, cache))
 
 func _build_imported_runner() -> bool:
 	_restore_slide_pose()
@@ -453,6 +452,9 @@ func _build_imported_runner() -> bool:
 	model.name = "CyberpunkOperative_CC_BY_4d_Bob"
 	visual.add_child(model)
 	model_meshes.clear()
+	# Share converted maps only while binding this model. Its materials own
+	# the results, so unloading the model also releases its GPU textures.
+	var texture_cache := {}
 	for node in model.find_children("*", "MeshInstance3D", true, false):
 		if node is MeshInstance3D:
 			node.layers = int(GameConfig.data().character_lighting.layer_mask)
@@ -466,7 +468,7 @@ func _build_imported_runner() -> bool:
 			for surface in node.mesh.get_surface_count():
 				var material := node.get_active_material(surface) as StandardMaterial3D
 				if material != null:
-					_sanitize_material_textures(material)
+					_sanitize_material_textures(material, texture_cache)
 					# The renderer already corrects winding for a reflected
 					# instance. Double-sided shading additionally flips the
 					# visible normals in the left-lane reflection, making
@@ -524,8 +526,6 @@ func _build_imported_runner() -> bool:
 	for part in [torso, arm_mesh, mask, backpack]:
 		if part != null:
 			gear_panels.append(part)
-	if torso != null:
-		mat_fabric = torso.get_active_material(0) as StandardMaterial3D
 	return true
 
 func set_character(id: String) -> bool:
@@ -1425,10 +1425,9 @@ func tick(delta: float, speed: float, support_height: float = 0.0) -> void:
 	elif lane == 2:
 		mirror_side = 1
 	if authored_animation and not sliding:
-		var mirror_target := float(mirror_side)
-		slide_mirror = lerpf(slide_mirror, mirror_target, 1.0 - exp(-delta * 24.0))
-		if absf(slide_mirror - mirror_target) < 0.04:
-			slide_mirror = mirror_target
+		# Interpolating +1 to -1 flattens the mesh and its lighting frame.
+		# Ease lane position and roll only. Reflection must stay full width.
+		slide_mirror = float(mirror_side)
 	visual.scale.x = slide_mirror
 	if not enabled:
 		visual.position.y = sin(run_time * 0.35) * 0.025

@@ -240,18 +240,20 @@ func _apply_layout(portrait: bool) -> void:
 	camera_back_distance = framing.chase_distance
 	menu_camera_height = framing.menu_height
 	menu_camera_distance = framing.menu_distance
+	if camera != null and state == State.MENU:
+		_aim_menu_camera()
 	if hud != null:
 		hud.apply_layout(portrait_layout)
 
 func _build_camera() -> void:
 	camera = Camera3D.new()
 	camera.name = "ChaseCamera"
-	camera.position = Vector3(0, camera_base_height, menu_camera_distance)
+	camera.position = Vector3(1.2, menu_camera_height, menu_camera_distance)
 	camera.fov = camera_base_fov
 	camera.near = 0.1
 	camera.far = 240.0
 	add_child(camera)
-	camera.look_at(Vector3(0, 1.25, -7.0), Vector3.UP)
+	_aim_menu_camera()
 	camera.current = true
 
 func _build_input_map() -> void:
@@ -352,7 +354,7 @@ func _reset_course() -> void:
 	_update_area_hud()
 	world.set_forward_limit(null)
 	camera.position = Vector3(1.2, menu_camera_height, menu_camera_distance)
-	camera.look_at(Vector3(0, 1.35, -7), Vector3.UP)
+	_aim_menu_camera()
 
 # Test-only: rotate the course exactly as a junction does, so course-space logic
 # (the magnet pull) can be checked from a non-zero heading.
@@ -621,7 +623,13 @@ func _update_menu_camera(delta: float) -> void:
 	camera.position.x = lerpf(camera.position.x, target_x, 1.0 - exp(-delta * 2.0))
 	camera.position.y = lerpf(camera.position.y, menu_camera_height, 1.0 - exp(-delta * 2.0))
 	camera.position.z = lerpf(camera.position.z, menu_camera_distance, 1.0 - exp(-delta * 2.0))
-	camera.look_at(Vector3(0, 1.35, -7.0), Vector3.UP)
+	_aim_menu_camera()
+
+func _aim_menu_camera() -> void:
+	if portrait_layout:
+		camera.look_at(Vector3(0, GameConfig.data().camera.portrait_menu_target_y, PLAYER_Z), Vector3.UP)
+	else:
+		camera.look_at(Vector3(0, 1.35, -7.0), Vector3.UP)
 
 func _update_camera(delta: float) -> void:
 	var viewport_size := get_viewport().get_visible_rect().size
@@ -1353,7 +1361,8 @@ func _run_smoke_test() -> void:
 	assert(player.hood.visible and player.head.visible)
 	assert(player.visor.visible and player.backpack.visible)
 	assert(player.gear_panels.size() >= 4)
-	assert(player.mat_fabric.roughness >= 0.9 and player.mat_fabric.metallic <= 0.45)
+	var torso_material := player.torso.get_active_material(0) as StandardMaterial3D
+	assert(torso_material.roughness >= 0.9 and torso_material.metallic <= 0.45)
 	assert(player.model_meshes.size() == 9 and player.skinned_mesh_count == 6)
 	assert(player.skeleton_bone_count == 56 and player.model_triangles == 24500)
 	# CPU skin sampling must use the cached arrays without reading the mesh
@@ -1395,6 +1404,17 @@ func _run_smoke_test() -> void:
 	assert(player.skeleton.find_bone("l foot_049") >= 0 and player.skeleton.find_bone("r foot_053") >= 0)
 	assert(world.glyph_streams.size() == 192)
 	assert(world.rain_maps.size() == 18)
+	for chunk in world.chunks:
+		var track: Node3D = chunk.get_meta("track")
+		assert(track.get_child_count() == 4 and chunk.get_child_count() <= 4)
+		var road_boxes := 0
+		for batch in track.get_children():
+			road_boxes += batch.multimesh.instance_count
+		assert(road_boxes == 31, "All track boxes survive batching")
+	var stream_count := 0
+	for rain in world.rain_maps:
+		stream_count += rain.batch.instance_count
+	assert(stream_count == world.glyph_streams.size())
 	_assert_shard_placement() # Authored opening, including its centre barrier arc.
 	_assert_barrier_arc_collectible()
 	_move_lane(-1)
@@ -1751,7 +1771,7 @@ func _run_smoke_test() -> void:
 	assert((player.trail.process_material as ParticleProcessMaterial).scale_max < 0.051, "Trail particle scale stays small")
 	var trail_material := trail_quad.material as StandardMaterial3D
 	assert(trail_material.albedo_texture != null and trail_material.emission_texture != null, "Trail particles are glyph motes, not squares")
-	var glowing_rain: StandardMaterial3D = world.rain_maps[0].materials[2]
+	var glowing_rain: StandardMaterial3D = world.rain_maps[0].material
 	assert(glowing_rain.emission_enabled and glowing_rain.emission_texture != null)
 	assert(is_equal_approx(glowing_rain.emission_energy_multiplier, 2.2))
 	var glowing_barrier := _spawn_entity(EntityScript.Kind.BARRIER, 0, -30.0)

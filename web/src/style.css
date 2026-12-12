@@ -269,6 +269,37 @@ kbd { min-width: 20px; padding: 4px 5px; border: 1px solid #21476f; border-radiu
   .modal-screen { overflow-y: auto; align-items: start; }
   .modal { margin: auto; }
 }
+/* The portrait menu camera frames the idle pose between these two panels. */
+@media (aspect-ratio < 1) {
+  .menu-panel {
+    width: 100%; overflow-y: auto; border: 0;
+    padding: max(12px, env(safe-area-inset-top)) max(16px, (100vw - 480px) / 2) max(12px, env(safe-area-inset-bottom));
+    background: linear-gradient(to bottom, #02091bf5 29%, transparent 29% 56%, #02091bf5 56%);
+  }
+  .menu-header, .menu-content, .menu-footer { flex: none; }
+  .menu-header { height: 24px; }
+  .menu-content { margin: 0; }
+  .menu-annotation, .live-tag, .build-label { display: none; }
+  .source-link { top: max(16px, env(safe-area-inset-top)); }
+  .eyebrow { margin: 1vh 0 .6vh; font-size: 10px; }
+  h1 { font-size: min(14vw, 7vh, 72px); }
+  .title-rule { margin: 1vh 0; }
+  .menu-copy { font-size: min(1.9vh, 16px); line-height: 1.4; margin: 0; }
+  #start-button { min-height: 46px; font-size: 12px; }
+  .menu-intro { height: calc(56dvh - 12px - max(12px, env(safe-area-inset-top))); display: flow-root; }
+  .best-line { margin: 1vh 0; }
+  .character-picker { margin-bottom: 1.5vh; min-width: 0; }
+  .character-options { flex-wrap: nowrap; gap: 5px; }
+  .character-option { flex: 1; min-width: 0; padding: 7px 5px; min-height: 46px; letter-spacing: 0; }
+  .character-option .character-subtitle { font-size: 8px; letter-spacing: 0; overflow-wrap: anywhere; }
+  .menu-footer { margin-top: 2vh; }
+  .button-small { min-height: 40px; }
+}
+@media (aspect-ratio < 1) and (max-height: 740px) {
+  .menu-controls, .menu-copy { display: none; }
+  .menu-footer { margin-top: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }

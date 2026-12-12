@@ -56,7 +56,7 @@ func _run() -> void:
 	# engage and every visible screen must still fit the tall window.
 	# Portrait mirrors the web edition exactly: shared 52-degree lens, the
 	# same chase offset as landscape, full-width menu panel with
-	# centred content, world annotations hidden. It also proves the
+	# a clear preview, world annotations hidden. It also proves the
 	# detection channel, because _ready() ran before this resize and
 	# the layout has to flip without a restart.
 	root.size = Vector2i(720, 1280)
@@ -76,6 +76,14 @@ func _run() -> void:
 	assert(title_parts.size() == 2)
 	_assert_rect(scene.hud.menu_start.get_global_rect(), root.get_visible_rect(), "portrait menu start button")
 	_assert_rect(scene.hud.menu_shade.get_global_rect(), root.get_visible_rect(), "portrait menu shade")
+	var header: Rect2 = scene.hud.menu_header_shade.get_global_rect()
+	var controls: Rect2 = scene.hud.menu_shade.get_global_rect()
+	assert(scene.hud.menu_header_shade.visible)
+	assert(scene.hud.menu_subtitle.get_global_rect().end.y <= header.end.y)
+	assert(scene.hud.menu_start.position.y >= controls.position.y)
+	assert(scene.camera.unproject_position(Vector3(0, scene.player.RUNNER_HEIGHT, scene.PLAYER_Z)).y > header.end.y)
+	assert(scene.camera.unproject_position(Vector3(0, 0, scene.PLAYER_Z)).y < controls.position.y)
+	_assert_rect(scene.hud.character_credit.get_global_rect(), root.get_visible_rect(), "portrait credit")
 	assert(not scene.hud.menu_sector.visible, "portrait hides the world annotations like the web narrow layout")
 	assert(scene.hud.menu_shade.get_global_rect().size.x >= root.get_visible_rect().size.x - 1.0, "portrait menu panel is full width like the web")
 	scene.hud.show_game()
@@ -92,6 +100,7 @@ func _run() -> void:
 	assert(not scene.portrait_layout, "landscape aspect restores the landscape layout")
 	assert(is_equal_approx(scene.camera_base_fov, 52.0), "landscape uses the shared camera framing")
 	assert(is_equal_approx(scene.camera_back_distance, 8.5), "landscape uses the shared chase distance")
+	assert(not scene.hud.menu_header_shade.visible)
 	assert(scene.hud.menu_sector.visible, "landscape restores the world annotations")
 	scene.queue_free()
 	await process_frame

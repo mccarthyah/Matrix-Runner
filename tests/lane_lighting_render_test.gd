@@ -41,7 +41,7 @@ func _run() -> void:
 	for geometry in world.find_children("*", "GeometryInstance3D", true, false):
 		geometry.visible = false
 	world.atmosphere.fog_enabled = false
-	world.atmosphere.background_color = Color(0.02, 0.02, 0.02)
+	world.atmosphere.background_color = Color.BLACK
 	DirAccess.make_dir_recursive_absolute("res://test-results")
 	for id in ["yiqi", "police-bot", "operative"]:
 		if not player.set_character(id):
@@ -95,18 +95,64 @@ func _run() -> void:
 				if error > MAX_MEAN_COLOR_ERROR or reference_neon < 1.0 or neon < 0.7:
 					printerr("Neon lighting differs after lane transition: ", id, " ", pose)
 					failures += 1
+		await _check_motion(player, camera, id)
 	scene.queue_free()
 	await process_frame
 	if failures == 0:
 		print("LIGHTING_RENDER_TEST_PASS: all characters retain their colours in reflected run and slide poses")
 	quit(1 if failures else 0)
 
+# Compare the live animation at matching times on opposite routes. Never
+# seek or force a pose here: include lane movement and both slide blends.
+func _check_motion(player, camera: Camera3D, id: String) -> void:
+	var baseline := {}
+	for lane in [2, 0]:
+		player.reset()
+		player.start()
+		for frame in 120:
+			player.tick(1.0 / 60.0, 18.0)
+		player.lane = lane
+		for frame in 131:
+			if frame == 18:
+				player.lane = 1
+			if frame == 36:
+				player.slide()
+			player.tick(1.0 / 60.0, 18.0)
+			if not is_equal_approx(player.visual.scale.x, float(lane - 1)):
+				printerr("Runner compressed during lane change: ", id, " frame=", frame)
+				failures += 1
+			if frame not in [2, 10, 21, 32, 40, 62, 106, 113, 130]:
+				continue
+			player.ring.hide()
+			player.shadow.hide()
+			player.trail.hide()
+			player.powerup_ring.hide()
+			camera.position = player.position + Vector3(0, 1.8, 6)
+			camera.look_at(player.position + Vector3(0, 1.05, 0))
+			await process_frame
+			await RenderingServer.frame_post_draw
+			var energy := _blue_energy(root.get_texture().get_image())
+			var expected := "SlideRight" if frame >= 36 and frame < 105 else "Run"
+			if player.animation_name != expected or player.mirror_side != lane - 1 or energy < 1.0:
+				printerr("Invalid motion sample: ", id, " lane=", lane, " frame=", frame, " animation=", player.animation_name)
+				failures += 1
+			if lane == 2:
+				baseline[frame] = energy
+			else:
+				print("MOTION_NEON ", id, " frame=", frame, " ratio=", energy / maxf(0.001, baseline[frame]))
+			if lane == 0 and energy < 0.7 * baseline[frame]:
+				printerr("Lost neon in motion: ", id, " frame=", frame, " ratio=", energy / maxf(0.001, baseline[frame]))
+				failures += 1
+
 func _blue_energy(image: Image) -> float:
 	var total := 0.0
 	for y in range(0, SIZE, 2):
 		for x in range(0, SIZE, 2):
 			var pixel := image.get_pixel(x, y)
-			total += maxf(0.0, pixel.b - pixel.r)
+			# Exclude the near-black background. On Mobile its quantized bloom
+			# can outweigh the whole character when summed over the viewport.
+			if pixel.b >= 0.06:
+				total += maxf(0.0, pixel.b - pixel.r)
 	return total
 
 func _mean_color_error(left: Image, right: Image, mirrored: bool) -> float:

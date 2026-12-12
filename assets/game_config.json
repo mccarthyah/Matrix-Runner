@@ -16,6 +16,7 @@
     "chase_distance": 8.5,
     "menu_height": 4.8,
     "menu_distance": 12.5,
+    "portrait_menu_target_y": 0.15,
     "menu_turn_rate": 3.4
   },
   "characters": [

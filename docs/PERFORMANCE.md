@@ -45,6 +45,19 @@ godot --headless --path . --script res://tools/profile_world_updates.gd -- 150
 
 - Web Node tests: 54 passed; JavaScript syntax checks passed.
 - Native gameplay, layout, roster and cross-edition contract checks passed.
-- The production web build and browser regression remain unverified locally:
-  npm dependency downloads failed because registry.npmjs.org was unavailable;
-  the offline cache was incomplete. No web FPS or GPU improvement is claimed.
+- Production web build: passed after dependencies were installed.
+- Fixed the browser runner's Windows output path: file URLs now use
+  `fileURLToPath` instead of `.pathname`, which produced `C:\C:\...` paths.
+- The browser regression remains unverified locally because this execution
+  sandbox denies loopback connections (`EACCES` on `127.0.0.1`), including a
+  preview server running in the same process. No web FPS or GPU improvement is
+  claimed. Run the remaining browser check outside this sandbox:
+
+```powershell
+# Terminal 1, from web/
+npm run preview
+
+# Terminal 2, also from web/
+$env:CHROME_BIN = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+npm run test:browser
+```

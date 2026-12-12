@@ -16,7 +16,7 @@ import {
 } from '../src/gameLogic.js';
 
 const baseURL = process.env.TEST_URL || 'http://127.0.0.1:4173/?test=1';
-const output = new URL('../test-results/', import.meta.url).pathname;
+const output = fileURLToPath(new URL('../test-results/', import.meta.url));
 await mkdir(output, { recursive: true });
 
 function maximumDelta(a, b) {
